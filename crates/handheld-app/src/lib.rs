@@ -551,6 +551,14 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
         self.controller.apply_radio_name_settings(name, enabled);
         self.status.view = self.controller.view();
     }
+    pub fn menu_preferences(&self, rf: [u8; 2]) -> [u8; 80] {
+        self.controller.menu_preferences(rf)
+    }
+    pub fn restore_menu_preferences(&mut self, bytes: &[u8; 80]) -> Option<[u8; 2]> {
+        let rf = self.controller.restore_menu_preferences(bytes)?;
+        self.status.view = self.controller.view();
+        Some(rf)
+    }
     pub fn apply_microphone_gain(&mut self, gain: u8) {
         self.controller.apply_microphone_gain(gain);
         self.status.view = self.controller.view();

@@ -14,6 +14,9 @@ const EXT_VOICE: u32 = 2;
 const HAS_POSITIONS: u32 = 1 << 8;
 const VOICE_DIGIT_SHIFT: u32 = 9;
 const VOICE_DISABLED: u8 = 10;
+const MENU_COMMIT: u32 = 0x51A7_6E40;
+const CHUNK_BYTES: usize = 20;
+const MENU_SLOTS: usize = size_of::<crate::MenuBytes>() / CHUNK_BYTES;
 const COMMIT_INDEX: usize = WORDS - 1;
 type Words = [u32; WORDS];
 
@@ -96,6 +99,7 @@ impl Entry {
                 microphone_gain,
                 positions: None,
                 voice_shortcut: None,
+                menu: None,
             },
         })
     }
@@ -207,6 +211,31 @@ fn latest_settings(storage: &mut impl Storage) -> Result<Option<(Page, Entry)>, 
             entry.settings.voice_shortcut = extension.voice_shortcut;
         }
     }
+    // Prefix records are written before their primary commit. CRC binds each
+    // row to this primary generation/CRC; row-specific markers fix the order.
+    if slot >= MENU_SLOTS {
+        let mut bytes = [0; size_of::<crate::MenuBytes>()];
+        for (row, chunk) in bytes
+            .as_chunks_mut::<CHUNK_BYTES>()
+            .0
+            .iter_mut()
+            .enumerate()
+        {
+            let mut words = storage.read(page, slot - MENU_SLOTS + row)?;
+            if words[COMMIT_INDEX] != MENU_COMMIT + row as u32 || words[0] != entry.generation {
+                return Ok(Some((page, entry)));
+            }
+            let stored_crc = words[6];
+            words[6] = crc;
+            if crc32(&words[..7]) != stored_crc {
+                return Ok(Some((page, entry)));
+            }
+            for (dst, word) in chunk.as_chunks_mut::<4>().0.iter_mut().zip(&words[1..6]) {
+                *dst = word.to_le_bytes();
+            }
+        }
+        entry.settings.menu = Some(bytes);
+    }
     Ok(Some((page, entry)))
 }
 
@@ -235,8 +264,13 @@ pub fn save(storage: &mut impl Storage, settings: Settings) -> Result<(), Error>
     // Append on the newest page. Extension records occupy the adjacent slot;
     // primary range scanning still decodes only the unchanged 32-byte format.
     let with_extension = settings.positions.is_some() || settings.voice_shortcut.is_some();
-    if let Some(slot) = find_slot(storage, active, with_extension)? {
-        return commit_entry(storage, active, slot, entry);
+    let prefix = if settings.menu.is_some() {
+        MENU_SLOTS
+    } else {
+        0
+    };
+    if let Some(slot) = find_slot(storage, active, prefix + 1 + usize::from(with_extension))? {
+        return commit_entry(storage, active, slot + prefix, entry);
     }
     // Leave the active page untouched throughout erase and commit.
     let next = active.other();
@@ -246,23 +280,23 @@ pub fn save(storage: &mut impl Storage, settings: Settings) -> Result<(), Error>
             return Err(Error::Verify);
         }
     }
-    commit_entry(storage, next, 0, entry)
+    commit_entry(storage, next, prefix, entry)
 }
 
 fn find_slot(
     storage: &mut impl Storage,
     page: Page,
-    with_extension: bool,
+    required: usize,
 ) -> Result<Option<usize>, Error> {
+    let mut consecutive = 0;
     for slot in 0..SLOTS {
-        if storage.read(page, slot)? != [ERASED; WORDS] {
-            continue;
-        }
-        if !with_extension {
-            return Ok(Some(slot));
-        }
-        if slot + 1 < SLOTS && storage.read(page, slot + 1)? == [ERASED; WORDS] {
-            return Ok(Some(slot));
+        if storage.read(page, slot)? == [ERASED; WORDS] {
+            consecutive += 1;
+            if consecutive == required {
+                return Ok(Some(slot + 1 - required));
+            }
+        } else {
+            consecutive = 0;
         }
     }
     Ok(None)
@@ -275,10 +309,29 @@ fn commit_entry(
     entry: Entry,
 ) -> Result<(), Error> {
     let primary = entry.encode();
+    // Reserve the primary first. A cut can leave committed auxiliary rows,
+    // but no current or legacy writer can reuse their uncommitted primary.
+    stage_words(storage, page, slot, &primary)?;
+    if let Some(bytes) = &entry.settings.menu {
+        for (row, chunk) in bytes.as_chunks::<CHUNK_BYTES>().0.iter().enumerate() {
+            let mut words = [ERASED; WORDS];
+            words[0] = entry.generation;
+            for (word, src) in words[1..6].iter_mut().zip(chunk.as_chunks::<4>().0) {
+                *word = u32::from_le_bytes(*src);
+            }
+            words[6] = primary[6];
+            words[6] = crc32(&words[..7]);
+            words[COMMIT_INDEX] = MENU_COMMIT + row as u32;
+            commit_words(
+                storage,
+                page,
+                slot - MENU_SLOTS + row,
+                &words,
+                words[COMMIT_INDEX],
+            )?;
+        }
+    }
     if entry.settings.positions.is_some() || entry.settings.voice_shortcut.is_some() {
-        // Reserve and verify the primary before placing a committed extension.
-        // This prevents a legacy writer from treating the primary as blank.
-        stage_words(storage, page, slot, &primary)?;
         let extension = Extension {
             generation: entry.generation,
             primary_crc: primary[6],
@@ -287,11 +340,8 @@ fn commit_entry(
         }
         .encode();
         commit_words(storage, page, slot + 1, &extension, EXT_COMMIT)?;
-        commit_marker(storage, page, slot, &primary, COMMIT)?;
-    } else {
-        commit_words(storage, page, slot, &primary, COMMIT)?;
     }
-    Ok(())
+    commit_marker(storage, page, slot, &primary, COMMIT)
 }
 
 fn commit_words(

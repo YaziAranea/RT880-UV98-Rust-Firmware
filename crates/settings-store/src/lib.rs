@@ -13,6 +13,9 @@ pub mod hardware;
 #[cfg(any(test, all(feature = "hardware", target_arch = "arm")))]
 mod journal;
 
+/// Four versioned journal rows, each holding twenty bytes of committed menu data.
+pub type MenuBytes = [u8; 80];
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Settings {
     /// Exactly the stock name field width. The caller selects encoding/padding.
@@ -25,6 +28,7 @@ pub struct Settings {
     pub positions: Option<[u32; 2]>,
     /// None inherits the image's binding; Some(None) explicitly disables it.
     pub voice_shortcut: Option<Option<u8>>,
+    pub menu: Option<MenuBytes>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

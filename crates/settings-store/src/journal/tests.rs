@@ -102,6 +102,7 @@ fn settings(seed: u8) -> Settings {
         microphone_gain: Some(seed & 31),
         positions: None,
         voice_shortcut: None,
+        menu: None,
     }
 }
 
@@ -168,6 +169,7 @@ fn record_round_trip_and_crc_reject_every_single_bit_corruption() {
             microphone_gain: Some(31),
             positions: None,
             voice_shortcut: None,
+            menu: None,
         },
     };
     let words = entry.encode();

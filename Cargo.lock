@@ -3029,6 +3029,7 @@ dependencies = [
  "uv98-band-plan",
  "uv98-codeplug",
  "uv98-keys",
+ "uv98-settings-store",
  "uv98-signaling",
 ]
 

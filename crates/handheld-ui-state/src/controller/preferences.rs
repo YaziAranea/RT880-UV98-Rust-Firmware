@@ -1,0 +1,199 @@
+use super::*;
+use uv98_settings_store::MenuBytes;
+
+// V1 payload in the journal. Every index is part of the on-flash format.
+// Keep volatile RF ownership, RX history and unconfirmed editor buffers out.
+const MDC: usize = 0;
+const TUNING: usize = 6;
+const DISPLAY: usize = 12;
+const KEYPAD: usize = 13;
+const TIMEOUT: usize = 14;
+const BAUD: usize = 15;
+const FLAGS: usize = 16;
+const RF: usize = 17;
+const SIDE: usize = 19;
+const DIGITS: usize = 21;
+const AUX: usize = 31;
+const SPECTRUM: usize = 35;
+const DTMF: usize = 40;
+const LENGTHS: usize = 76;
+const ACTIVE_MEMORY: usize = 79;
+
+const AUX_KEYS: [Option<Key>; 4] = [None, Some(Key::Aux16), Some(Key::Aux17), Some(Key::Aux18)];
+const CAPTURE: [SpectrumCapture; 3] = [
+    SpectrumCapture::Audio,
+    SpectrumCapture::Sweep,
+    SpectrumCapture::Interleaved,
+];
+const MODULATION: [SpectrumModulation; 3] = [
+    SpectrumModulation::Auto,
+    SpectrumModulation::Am,
+    SpectrumModulation::Fm,
+];
+
+impl Controller {
+    /// Capture committed values, including the slot hidden behind a temporary CB session.
+    pub fn menu_preferences(&self, rf: [u8; 2]) -> MenuBytes {
+        let v = &self.view;
+        let mut out = [0; 80];
+        for (i, slot) in [Slot::A, Slot::B].into_iter().enumerate() {
+            let m = v.mdc[i];
+            let at = MDC + 3 * i;
+            out[at] = m.mode;
+            out[at + 1..at + 3].copy_from_slice(&m.id.unwrap_or(0).to_le_bytes());
+            let context = if slot == Slot::A {
+                self.cb_before
+            } else {
+                None
+            }
+            .unwrap_or_else(|| self.context(slot));
+            let at = TUNING + 3 * i;
+            let step = if slot == v.active_slot && !(slot == Slot::A && self.cb_before.is_some()) {
+                self.step_before.unwrap_or(context.step_index)
+            } else {
+                context.step_index
+            };
+            out[at..at + 3].copy_from_slice(&[step, context.shift_index, context.tx_tone_index]);
+            out[SIDE + i] = v.side_bindings[i] as u8;
+        }
+        out[DISPLAY] = v.display_light as u8;
+        out[KEYPAD] = v.key_light as u8;
+        out[TIMEOUT] = v.tx_timeout as u8;
+        out[BAUD] = v.gps_baud;
+        out[FLAGS] = u8::from(v.gps_enabled) | u8::from(v.dtmf_enabled) << 1;
+        out[RF..RF + 2].copy_from_slice(&rf);
+        for (byte, action) in out[DIGITS..DIGITS + 10].iter_mut().zip(v.bindings) {
+            // Stable discriminants, independent of the menu's display order.
+            *byte = action as u8;
+        }
+        for (i, (key, action)) in [(v.top_key, v.top_action), (v.bottom_key, v.bottom_action)]
+            .into_iter()
+            .enumerate()
+        {
+            out[AUX + 2 * i] = AUX_KEYS.iter().position(|&k| k == key).unwrap_or(0) as u8;
+            out[AUX + 2 * i + 1] = action;
+        }
+        out[SPECTRUM..SPECTRUM + 5].copy_from_slice(&[
+            v.spectrum_span_index,
+            v.spectrum_step_index,
+            v.spectrum_trigger,
+            v.spectrum_capture as u8,
+            v.spectrum_modulation as u8,
+        ]);
+        out[DTMF..LENGTHS].copy_from_slice(self.dtmf_memories.as_flattened());
+        out[LENGTHS..ACTIVE_MEMORY].copy_from_slice(&self.dtmf_memory_lengths);
+        out[ACTIVE_MEMORY] = self.active_dtmf_memory;
+        out
+    }
+
+    /// Validate the whole record before changing either slot or any key assignment.
+    pub fn restore_menu_preferences(&mut self, b: &MenuBytes) -> Option<[u8; 2]> {
+        let display = *LIGHT_MODES.get(b[DISPLAY] as usize)?;
+        let keys = *LIGHT_MODES.get(b[KEYPAD] as usize)?;
+        let timeout = *TxTimeout::CHOICES.get(b[TIMEOUT] as usize)?;
+        let capture = *CAPTURE.get(b[SPECTRUM + 3] as usize)?;
+        let modulation = *MODULATION.get(b[SPECTRUM + 4] as usize)?;
+        let top = *AUX_KEYS.get(b[AUX] as usize)?;
+        let bottom = *AUX_KEYS.get(b[AUX + 2] as usize)?;
+        if b[BAUD] >= 10
+            || b[FLAGS] > 3
+            || b[AUX + 1] > 3
+            || b[AUX + 3] > 3
+            || (top.is_none() && b[AUX + 1] != 0)
+            || (bottom.is_none() && b[AUX + 3] != 0)
+            || (top.is_some() && top == bottom)
+            || b[SPECTRUM] as usize >= SPECTRUM_INTERVALS.len()
+            || b[SPECTRUM + 1] as usize >= STEP_10HZ.len()
+            || !(4..=96).contains(&b[SPECTRUM + 2])
+            || b[ACTIVE_MEMORY] >= 3
+        {
+            return None;
+        }
+        let mut bindings = DEFAULT_BINDINGS;
+        for (dst, &code) in bindings.iter_mut().zip(&b[DIGITS..DIGITS + 10]) {
+            // VoiceCall uses the existing optional CPS/journal override.
+            *dst = *SHORTCUT_ACTIONS
+                .iter()
+                .find(|action| **action as u8 == code && code <= ShortcutAction::Cb as u8)?;
+        }
+        let mut mdc = [MdcSettings { mode: 0, id: None }; 2];
+        let mut sides = [SideAction::None; 2];
+        for i in 0..2 {
+            let at = MDC + 3 * i;
+            let id = u16::from_le_bytes([b[at + 1], b[at + 2]]);
+            let at_tune = TUNING + 3 * i;
+            if b[at] > 3
+                || (id != 0 && UnitId::new(id).is_none())
+                || b[at_tune] as usize >= STEP_10HZ.len()
+                || b[at_tune + 1] as usize >= SHIFT_10HZ.len()
+                || b[at_tune + 2] as usize >= TX_CTCSS.len()
+                || b[RF + i] > 8
+            {
+                return None;
+            }
+            mdc[i] = MdcSettings {
+                mode: b[at],
+                id: (id != 0).then_some(id),
+            };
+            sides[i] = *SIDE_ACTIONS.get(b[SIDE + i] as usize)?;
+        }
+        for (i, &len) in b[LENGTHS..ACTIVE_MEMORY].iter().enumerate() {
+            let data = b[DTMF + i * DTMF_MEMORY_LENGTH..].get(..len as usize)?;
+            if len as usize > DTMF_MEMORY_LENGTH
+                || !data
+                    .iter()
+                    .all(|&c| matches!(c, b'0'..=b'9' | b'A'..=b'D' | b'*' | b'#'))
+            {
+                return None;
+            }
+        }
+        for (i, slot) in [Slot::A, Slot::B].into_iter().enumerate() {
+            let at = TUNING + 3 * i;
+            let mut context = self.context(slot);
+            context.step_index = b[at];
+            context.shift_index = b[at + 1];
+            context.tx_tone_index = b[at + 2];
+            if slot == Slot::A && self.cb_before.is_some() {
+                let saved = self.cb_before.as_mut().unwrap();
+                saved.step_index = context.step_index;
+                saved.shift_index = context.shift_index;
+                saved.tx_tone_index = context.tx_tone_index;
+            } else if slot == self.view.active_slot {
+                self.view.step_index = context.step_index;
+                self.view.shift_index = context.shift_index;
+                self.view.tx_tone_index = context.tx_tone_index;
+            } else {
+                self.contexts[i] = context;
+            }
+        }
+        let v = &mut self.view;
+        v.mdc = mdc;
+        v.bindings = bindings;
+        v.side_bindings = sides;
+        v.top_key = top;
+        v.top_action = b[AUX + 1];
+        v.bottom_key = bottom;
+        v.bottom_action = b[AUX + 3];
+        v.display_light = display;
+        v.key_light = keys;
+        v.tx_timeout = timeout;
+        v.gps_baud = b[BAUD];
+        v.gps_enabled = b[FLAGS] & 1 != 0;
+        v.dtmf_enabled = b[FLAGS] & 2 != 0;
+        v.spectrum_span_index = b[SPECTRUM];
+        v.spectrum_step_index = b[SPECTRUM + 1];
+        v.spectrum_trigger = b[SPECTRUM + 2];
+        v.spectrum_capture = capture;
+        v.spectrum_modulation = modulation;
+        self.dtmf_memories
+            .as_flattened_mut()
+            .copy_from_slice(&b[DTMF..LENGTHS]);
+        self.dtmf_memory_lengths
+            .copy_from_slice(&b[LENGTHS..ACTIVE_MEMORY]);
+        self.active_dtmf_memory = b[ACTIVE_MEMORY];
+        if let Some(page) = self.view.dtmf_memory_page.filter(|page| !page.editing) {
+            self.view.dtmf_memory_page = Some(self.dtmf_memory_page(page.slot));
+        }
+        Some([b[RF], b[RF + 1]])
+    }
+}

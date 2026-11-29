@@ -440,6 +440,42 @@ fn apply_saved_name<N: Bus, L: DisplayBus, D: uv98_display::Delay>(
     settings.name = name.map_or([0xff; 16], |name| name.payload());
 }
 
+#[cfg(not(feature = "pa5-audio"))]
+fn rf_preferences(settings: &[policy::Overrides; 2]) -> [u8; 2] {
+    settings.map(|s| {
+        s.power
+            + 3 * match s.modulation {
+                None => 0,
+                Some(Modulation::Fm) => 1,
+                Some(Modulation::Am) => 2,
+            }
+    })
+}
+
+#[cfg(not(feature = "pa5-audio"))]
+fn restore_menu<N: Bus, L: DisplayBus, D: uv98_display::Delay>(
+    app: &mut App<N, L, D>,
+    bytes: &uv98_settings_store::MenuBytes,
+    settings: &mut [policy::Overrides; 2],
+    lights: &mut lighting::Lights,
+    now: u32,
+) -> bool {
+    if let Some(rf) = app.restore_menu_preferences(bytes) {
+        for (slot, value) in settings.iter_mut().zip(rf) {
+            slot.power = value % 3;
+            slot.modulation = match value / 3 {
+                1 => Some(Modulation::Fm),
+                2 => Some(Modulation::Am),
+                _ => None,
+            };
+        }
+        lights.set_display(app.view_ref().display_light, now);
+        lights.set_keys(app.view_ref().key_light, now);
+        return true;
+    }
+    false
+}
+
 #[inline(never)]
 fn profile<N: Bus, L: DisplayBus, D: uv98_display::Delay>(
     app: &App<N, L, D>,
@@ -1008,6 +1044,7 @@ fn main() -> ! {
             microphone_gain: Some(app.view_ref().microphone_gain),
             positions: None,
             voice_shortcut: None,
+            menu: None,
         })
     };
     #[cfg(not(feature = "pa5-audio"))]
@@ -1054,6 +1091,18 @@ fn main() -> ! {
     );
     let mut settings = [policy::Overrides::default(); 2];
     let mut lights = lighting::Lights::new(now);
+    #[cfg(not(feature = "pa5-audio"))]
+    let mut pending_menu = {
+        if let Some(bytes) = &saved_name_settings.menu {
+            restore_menu(&mut app, bytes, &mut settings, &mut lights, now);
+        }
+        // Blank/legacy journals inherit startup defaults until an actual edit.
+        let menu = app.menu_preferences(rf_preferences(&settings));
+        saved_name_settings.menu = Some(menu);
+        menu
+    };
+    #[cfg(not(feature = "pa5-audio"))]
+    let mut menu_changed = false;
     let mut current = None;
     let mut scanner = scan_flow::Scanner::new();
     let mut scope = scope::Scope::new();
@@ -1765,6 +1814,12 @@ fn main() -> ! {
         }
         scope.event(now, spectrum::Event::Ptt(side_activity));
         let update = checked(&mut log, app.sample(input_at, sample), 0xE032);
+        #[cfg(not(feature = "pa5-audio"))]
+        {
+            // Some requests apply later in this pass. Take a snapshot after the
+            // final application, on the next pass without an outstanding request.
+            menu_changed |= update.rendered || update.request.is_some();
+        }
         if app.view_ref().screen != view.screen {
             page_timing = Some((app.view_ref().screen, input_at, None));
             // Show the new page title before the rest of this foreground RX
@@ -1810,7 +1865,11 @@ fn main() -> ! {
 
         #[cfg(not(feature = "pa5-audio"))]
         {
-            let view = app.status().view;
+            if menu_changed && update.request.is_none() {
+                pending_menu = app.menu_preferences(rf_preferences(&settings));
+                menu_changed = false;
+            }
+            let view = app.view_ref();
             let (name, enabled) = view.radio_name_settings();
             let mut desired = uv98_settings_store::Settings {
                 name: name.map_or([0xff; 16], |name| name.payload()),
@@ -1818,6 +1877,7 @@ fn main() -> ! {
                 microphone_gain: Some(view.microphone_gain),
                 positions: saved_name_settings.positions,
                 voice_shortcut: saved_name_settings.voice_shortcut,
+                menu: Some(pending_menu),
             };
             #[cfg(feature = "voice-keyer")]
             {
@@ -1891,7 +1951,14 @@ fn main() -> ! {
                     // A failing final readback may follow a durable commit.
                     // Reconcile from the journal but never report a confirmed save.
                     if let Some(Ok(Some(stored))) = name_store.as_mut().map(|store| store.load()) {
+                        let previous = saved_name_settings.menu;
                         saved_name_settings = stored;
+                        saved_name_settings.menu = stored
+                            .menu
+                            .filter(|bytes| {
+                                restore_menu(&mut app, bytes, &mut settings, &mut lights, now)
+                            })
+                            .or(previous);
                     }
                     if matches!(saved, Some(Err(uv98_settings_store::Error::Protection))) {
                         name_store = None;
@@ -1901,6 +1968,11 @@ fn main() -> ! {
                     position_save.attempted(now, saved_name_settings.positions);
                 }
                 if explicit && !confirmed {
+                    if let Some(bytes) = &saved_name_settings.menu {
+                        restore_menu(&mut app, bytes, &mut settings, &mut lights, now);
+                    }
+                    pending_menu = app.menu_preferences(rf_preferences(&settings));
+                    saved_name_settings.menu = Some(pending_menu);
                     apply_saved_name(
                         &mut app,
                         &mut saved_name_settings,
@@ -2474,6 +2546,8 @@ fn main() -> ! {
                     SpectrumAction::AcceptVfo => {
                         if !policy::aviation_band(request.frequency_10hz) {
                             settings[index].modulation = Some(request.modulation);
+                            #[cfg(not(feature = "pa5-audio"))]
+                            { menu_changed = true; }
                         }
                         checked(
                             &mut log,

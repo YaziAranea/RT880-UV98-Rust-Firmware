@@ -10,6 +10,7 @@ use uv98_signaling::mdc1200::UnitId;
 pub use uv98_signaling::radio_name::RadioName;
 use uv98_signaling::radio_name::NAME_BYTES;
 
+mod preferences;
 mod scan;
 use scan::ScanJournal;
 pub use scan::{
