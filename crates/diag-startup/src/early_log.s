@@ -1,7 +1,7 @@
 /* Pre-RAM TX-only diagnostics. No stack, data RAM, BL or callee-saved registers.
- * r12: bit31 UART ready, bit30 checksum frozen, bits24..28 hex shift,
- * bits16..19 shared failure code nibble or GPIO descriptor index,
- * low16 ASCII sum (low8 transmitted).
+ * r12: bit31 UART ready, bit30 checksum frozen, bits28..29 field index,
+ * bits25..27 digit/prefix index, bits20..24 frame descriptor index,
+ * bits16..19 failure code nibble or GPIO lock index, low16 ASCII sum.
  * LR preserved. Even 255 per frame byte cannot carry out of the sum field.
  * UART byte helper's private tail-branch ABI: r0 byte, r3 Thumb continuation;
  * clobbers r1/r2/r12 only. Clock decode never writes a clock source/divider.
@@ -28,82 +28,152 @@
     diag_send_r0
 .endm
 
-/* kind 0=constant, 1=MMIO word, 2=MMIO halfword, 3=IPSR, 4=CONTROL, 5=MSP,
- * 6=early failure code, 7=GPIO port, 8=GPIO lock readback, 9=GPIO pin mask.
- * Kinds 6..9 use the tag saved in r12.
- * Stackless pre-init leaves CONTROL/MSP unchanged throughout each frame.
- * Identity registers
- * are immutable; fault registers are best-effort samples, not an atomic dump. */
-.macro diag_hex kind, value
-    /* The former eight-way macro expansion repeated this code for every
-     * word of every frame. A bounded loop keeps the identical MMIO rereads,
-     * byte order/checksum and stackless UART ABI while saving flash. */
-    bic r12, r12, #0x1f000000
-    orr r12, r12, #0x1c000000
-.Lhex_digit\@:
-        .if \kind == 3
-            mrs r0, IPSR
-        .elseif \kind == 4
-            mrs r0, CONTROL
-        .elseif \kind == 5
-            mrs r0, MSP
-        .elseif \kind == 6
-            ubfx r0, r12, #16, #4
-            movt r0, #0xe100
-        .elseif \kind >= 7
-            ubfx r1, r12, #16, #4
-            movw r0, #:lower16:.Ldiag_gpio_lock_descriptors
-            movt r0, #:upper16:.Ldiag_gpio_lock_descriptors
-            add r0, r0, r1, lsl #3
-            .if \kind == 9
-                ldr r0, [r0, #4]
-            .else
-                ldr r0, [r0]
-                .if \kind == 8
-                    ldr r0, [r0, #0x1c]
-                .endif
-            .endif
-        .else
-            diag_load r0, \value
-            .if \kind == 1
-                ldr r0, [r0]
-            .elseif \kind == 2
-                ldrh r0, [r0]
-            .endif
-        .endif
-        ubfx r1, r12, #24, #5
-        lsr r0, r0, r1
-        and r0, r0, #15
-        cmp r0, #10
-        ite lo
-        addlo r0, #48
-        addhs r0, #55
-        diag_send_r0
-        tst r12, #0x1f000000
-        beq .Lhex_done\@
-        sub r12, r12, #0x04000000
-        b .Lhex_digit\@
-.Lhex_done\@:
-.endm
+/* Each frame call emits a descriptor into Flash. There are no pointers
+ * in RAM. Local continuations include the Thumb bit and preserve LR. */
+.pushsection .rodata.__diag_uart_frame_descriptors, "a", %progbits
+.balign 4
+.global __diag_uart_frame_descriptors
+.type __diag_uart_frame_descriptors, %object
+__diag_uart_frame_descriptors:
+.popsection
+.set .Ldiag_frame_index, 0
 
+/* Kinds: 0=constant, 1=MMIO word, 2=MMIO halfword, 3=IPSR,
+ * 4=CONTROL, 5=MSP, 6=failure code, 7=GPIO port, 8=GPIO lock,
+ * 9=GPIO pin mask. Kinds 6..9 use the separate fault tag in r12. */
 .macro diag_frame code, ak=1, av=0xe0042000, bk=1, bv=0xe0042020, ck=2, cv=0x1ffff7e0, code_kind=0, tagged=0
+    .if .Ldiag_frame_index > 31
+        .error "UART frame descriptor index exceeds five bits"
+    .endif
+    .pushsection .rodata.__diag_uart_frame_descriptors, "a", %progbits
+    .word (\ck << 12) | (\bk << 8) | (\ak << 4) | \code_kind
+    .word \code, \av, \bv, \cv
+    .word .Lframe_done\@ + 1
+    .word 0, 0
+    .popsection
     tst r12, #0x80000000
-    beq.w .Lframe_done\@
+    beq .Lframe_done\@
     and r12, r12, #0x80000000
     .if \tagged
-        /* Keep the fault tag after the first UART byte overwrites r0. */
         bfi r12, r0, #16, #4
     .endif
-    .irp char,85,86,57,56,68,49,32
-        diag_byte \char
-    .endr
-    diag_hex \code_kind, \code
+    .if .Ldiag_frame_index != 0
+        orr r12, r12, #(.Ldiag_frame_index << 20)
+    .endif
+    .set .Ldiag_frame_index, .Ldiag_frame_index + 1
+    b.w __diag_uart_frame
+.Lframe_done\@:
+.endm
+
+.macro diag_lookup_frame
+    movw r0, #:lower16:__diag_uart_frame_descriptors
+    movt r0, #:upper16:__diag_uart_frame_descriptors
+    ubfx r1, r12, #20, #5
+    add r0, r0, r1, lsl #5
+.endm
+
+.pushsection .rodata.diag_uart_prefix, "a", %progbits
+.Ldiag_uart_prefix:
+    .ascii "UV98D1 "
+.popsection
+
+.section .text.__diag_uart_frame, "ax", %progbits
+.p2align 2
+.global __diag_uart_frame
+.type __diag_uart_frame, %function
+.thumb_func
+__diag_uart_frame:
+.Lframe_prefix:
+    movw r0, #:lower16:.Ldiag_uart_prefix
+    movt r0, #:upper16:.Ldiag_uart_prefix
+    ubfx r1, r12, #25, #3
+    ldrb r0, [r0, r1]
+    diag_send_r0
+    add r12, r12, #0x02000000
+    ubfx r1, r12, #25, #3
+    cmp r1, #7
+    bne .Lframe_prefix
+.Lframe_field:
+    orr r12, r12, #0x0e000000
+.Lframe_digit:
+    /* Reread each source for every digit, as in the original formatter.
+     * CONTROL/MSP are stable, while MMIO fields remain best-effort samples. */
+    diag_lookup_frame
+    ubfx r2, r12, #28, #2
+    ldr r3, [r0]
+    lsls r1, r2, #2
+    lsr r3, r3, r1
+    and r3, r3, #15
+    adds r0, #4
+    ldr r0, [r0, r2, lsl #2]
+    cmp r3, #0
+    beq .Lframe_ascii
+    cmp r3, #1
+    beq .Lframe_word
+    cmp r3, #2
+    beq .Lframe_halfword
+    cmp r3, #3
+    beq .Lframe_ipsr
+    cmp r3, #4
+    beq .Lframe_control
+    cmp r3, #5
+    beq .Lframe_msp
+    ubfx r1, r12, #16, #4
+    cmp r3, #6
+    beq .Lframe_failure
+    movw r0, #:lower16:.Ldiag_gpio_lock_descriptors
+    movt r0, #:upper16:.Ldiag_gpio_lock_descriptors
+    add r0, r0, r1, lsl #3
+    cmp r3, #9
+    beq .Lframe_mask
+    ldr r0, [r0]
+    cmp r3, #8
+    bne .Lframe_ascii
+    ldr r0, [r0, #0x1c]
+    b .Lframe_ascii
+.Lframe_mask:
+    ldr r0, [r0, #4]
+    b .Lframe_ascii
+.Lframe_failure:
+    mov r0, r1
+    movt r0, #0xe100
+    b .Lframe_ascii
+.Lframe_msp:
+    mrs r0, MSP
+    b .Lframe_ascii
+.Lframe_control:
+    mrs r0, CONTROL
+    b .Lframe_ascii
+.Lframe_ipsr:
+    mrs r0, IPSR
+    b .Lframe_ascii
+.Lframe_halfword:
+    ldrh r0, [r0]
+    b .Lframe_ascii
+.Lframe_word:
+    ldr r0, [r0]
+.Lframe_ascii:
+    ubfx r1, r12, #25, #3
+    lsls r1, r1, #2
+    lsr r0, r0, r1
+    and r0, r0, #15
+    cmp r0, #10
+    ite lo
+    addlo r0, #48
+    addhs r0, #55
+    diag_send_r0
+    tst r12, #0x0e000000
+    beq .Lframe_field_done
+    sub r12, r12, #0x02000000
+    b .Lframe_digit
+.Lframe_field_done:
+    ubfx r1, r12, #28, #2
+    cmp r1, #3
+    beq .Lframe_checksum
     diag_byte 32
-    diag_hex \ak, \av
-    diag_byte 32
-    diag_hex \bk, \bv
-    diag_byte 32
-    diag_hex \ck, \cv
+    add r12, r12, #0x10000000
+    b .Lframe_field
+.Lframe_checksum:
     orr r12, r12, #0x40000000
     diag_byte 42
     ubfx r0, r12, #4, #4
@@ -122,18 +192,21 @@
     diag_byte 10
     /* Drain TC before a caller may change APB2. Timeout disables further TX. */
     tst r12, #0x80000000
-    beq .Lframe_done\@
+    beq .Lframe_return
     diag_load r0, 0x40011400
     movw r1, #8192
-.Ldrain\@:
+.Lframe_drain:
     ldr r2, [r0]
     tst r2, #0x40
-    bne .Lframe_done\@
+    bne .Lframe_return
     subs r1, #1
-    bne .Ldrain\@
+    bne .Lframe_drain
     bic r12, r12, #0x80000000
-.Lframe_done\@:
-.endm
+.Lframe_return:
+    diag_lookup_frame
+    ldr r3, [r0, #20]
+    bx r3
+.size __diag_uart_frame, . - __diag_uart_frame
 
 /* Result r3=rounded USART DIV. Accept direct HICK, or exact known HICK PLL
  * parameters (48 MHz); AHB/APB2 prescalers decoded per vendor CRM tables.

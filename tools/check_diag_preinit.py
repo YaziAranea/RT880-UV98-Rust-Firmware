@@ -222,6 +222,7 @@ def run_case(name, image, start, instructions, overrides, expect_return, expecte
     serial_wait = 0
     result = {"termination": "instruction_limit"}
     rf_frames, rf_frame_end_writes = {0: [], 1: []}, []
+    mmio_trace = hashlib.sha256()
     rf_bits, rf_selected = None, None
     rf_buses = [(GPIO[0], 0x100, GPIO[3], 0x40, 0x200),
                 (GPIO[2], 0x80, GPIO[2], 0x100, 0x40)]
@@ -340,6 +341,7 @@ def run_case(name, image, start, instructions, overrides, expect_return, expecte
                     if port != GPIO[0] or not mask or (before ^ value) & ~mask:
                         rf_gpio_writes.append((address, size, value))
             writes.append((address, size, value))
+            mmio_trace.update(struct.pack("<BIII", 1, address, size, value))
             for port in GPIO:
                 if address in (port + 0x18, port + 0x28):
                     current = int.from_bytes(uc.mem_read(port + 0x14, 4), "little")
@@ -408,6 +410,7 @@ def run_case(name, image, start, instructions, overrides, expect_return, expecte
             elif address == UART and UART not in overrides:
                 uc.mem_write(UART, struct.pack("<I", 0xC0))
             reads.append((address, size))
+            mmio_trace.update(struct.pack("<BIII", 0, address, size, 0))
 
     machine.hook_add(unicorn.UC_HOOK_CODE, code_hook)
     machine.hook_add(unicorn.UC_HOOK_MEM_READ | unicorn.UC_HOOK_MEM_WRITE, memory_hook)
@@ -524,6 +527,7 @@ def run_case(name, image, start, instructions, overrides, expect_return, expecte
             "entry_control": control, "entry_ipsr": ipsr,
             "exit_primask": machine.reg_read(arm.UC_ARM_REG_PRIMASK),
             "mmio_read_count": len(reads), "mmio_write_count": len(writes),
+            "mmio_trace_sha256": mmio_trace.hexdigest(),
             "gpio_write_count": len(gpio_writes), "irq_bank_write_count": len(irq_writes),
             "stack_pointer_unchanged": True, "ram_accesses": 0,
             "wire_ascii": wire.decode("ascii"), "frames": frames,
@@ -538,6 +542,31 @@ def run_case(name, image, start, instructions, overrides, expect_return, expecte
                             for a, s, v in writes]}
 
 
+def audit_uart_frame(image, symbols, callers):
+    name = "__diag_uart_frame"
+    if name not in symbols:
+        return [], 0  # Older images expanded each frame in the caller.
+    start, code = disassemble(image, symbols[name])
+    require([i.op_str for i in code if i.mnemonic == "bx"] == ["r3"],
+            "UART frame continuation ABI differs")
+    returns = {i.address + i.size + 1 for i in callers
+               if i.mnemonic == "b.w" and i.operands[0].imm == start}
+    count = len(returns)
+    require(0 < count <= 32, "invalid UART frame descriptor count")
+    descriptor = symbols["__diag_uart_frame_descriptors"]["value"]
+    stride = 32
+    require(FLASH_BASE <= descriptor < descriptor + stride * count <= RETURN_PC
+            and descriptor % 4 == 0, "UART frame descriptors outside aligned Flash")
+    for index in range(count):
+        kinds, _, _, _, _, target, reserved1, reserved2 = struct.unpack_from(
+            "<8I", image, descriptor - FLASH_BASE + stride * index)
+        require(not kinds >> 16 and all(((kinds >> shift) & 15) <= 9 for shift in range(0, 16, 4))
+                and reserved1 == reserved2 == 0, "invalid UART frame descriptor")
+        require(target in returns, "UART frame must return to the call site continuation")
+        returns.remove(target)
+    return code, count
+
+
 def check(path):
     data, image, symbols = read_elf(path)
     require("__pre_init" in symbols, "missing __pre_init symbol")
@@ -546,6 +575,10 @@ def check(path):
     require("__diag_uart_byte" in symbols, "missing stackless UART byte helper")
     uart_start, uart_code = disassemble(image, symbols["__diag_uart_byte"])
     require([i.op_str for i in uart_code if i.mnemonic == "bx"] == ["r3"], "UART continuation ABI differs")
+    terminal_name = "__diag_terminal_fail_stop"
+    require(terminal_name in symbols, "missing ASM terminal export")
+    terminal_start, terminal = disassemble(image, symbols[terminal_name])
+    frame_code, frame_count = audit_uart_frame(image, symbols, instructions + terminal)
     require(not any(i.mnemonic == "bx" and i.op_str != "lr" for i in instructions),
             "pre_init has an unexpected indirect branch")
     # Earlier images expanded these operations directly in each caller.
@@ -556,7 +589,7 @@ def check(path):
             _, code = disassemble(image, symbols[name])
             require(not any(i.mnemonic == "bx" for i in code), f"{name} must use direct branches")
             shared_code.extend(code)
-    pre_decode = instructions + uart_code + shared_code
+    pre_decode = instructions + uart_code + frame_code + shared_code
     cases = [
         ("supported_pid43_four_irq_banks", {}, True, 4, False, False),
         ("supported_pid46_one_irq_bank", {PID: 0x700A3246, ICTR: 0}, True, 1, False, False),
@@ -675,10 +708,7 @@ def check(path):
     require(shared_stop[2].operands[0].type == cs_arm.ARM_OP_IMM and
             shared_stop[2].operands[0].imm == shared_stop[0].address,
             "WFI continuation does not loop back to the terminal block")
-    terminal_name = "__diag_terminal_fail_stop"
-    require(terminal_name in symbols, "missing ASM terminal export")
-    terminal_start, terminal = disassemble(image, symbols[terminal_name])
-    terminal_decode = terminal + shared_stop + uart_code + shared_code
+    terminal_decode = terminal + shared_stop + uart_code + frame_code + shared_code
     terminal_cases = [
         ("terminal_supported_thread", {}, 0, True, False),
         ("terminal_supported_hardfault", {}, 3, True, False),
@@ -748,6 +778,7 @@ def check(path):
             "elf": str(path.resolve()), "elf_sha256": hashlib.sha256(data).hexdigest(),
             "symbol": {"name": "__pre_init", "address": f"0x{start:08x}", "bytes": symbols["__pre_init"]["size"]},
             "static_instruction_count": len(instructions),
+            "uart_frame_descriptor_count": frame_count,
             "reset_prefix_check": reset_prefix,
             "static_checks": {"no_stack_memory_or_sp_writes": True, "no_call_instruction": True,
                               "r0_r3_r12_only_scratch": True, "uart_tail_branch_abi": True, "complete_disassembly": True},
