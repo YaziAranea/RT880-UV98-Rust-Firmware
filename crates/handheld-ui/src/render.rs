@@ -1348,7 +1348,7 @@ pub const VERSION_SHORT: &str = "R54";
 #[cfg(feature = "pa5-audio")]
 pub const VERSION_SHORT: &str = "PA5";
 #[cfg(all(feature = "voice-keyer", not(feature = "pa5-audio")))]
-pub const VERSION_SHORT: &str = "SC5";
+pub const VERSION_SHORT: &str = VERSION;
 
 fn crossband(row: u16, out: &mut Row<'_>, view: &View) {
     let (status, tint) = match view.crossband_probe {
@@ -2891,7 +2891,7 @@ fn about(row: u16, out: &mut Row<'_>) {
         16,
         226,
         1,
-        "VOICE CLIP: HOLD LOWER PTT",
+        "\x1f1AC",
         color::ACCENT,
     );
 }

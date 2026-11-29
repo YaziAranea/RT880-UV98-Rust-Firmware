@@ -10,8 +10,8 @@
 
 #[cfg(all(feature = "hardware", target_arch = "arm"))]
 pub mod hardware;
-#[cfg(any(test, all(feature = "hardware", target_arch = "arm")))]
-mod journal;
+#[cfg(any(test, feature = "simulation", all(feature = "hardware", target_arch = "arm")))]
+pub mod journal;
 
 /// Four versioned journal rows, each holding twenty bytes of committed menu data.
 pub type MenuBytes = [u8; 80];

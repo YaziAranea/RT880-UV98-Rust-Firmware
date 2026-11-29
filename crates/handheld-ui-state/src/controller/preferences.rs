@@ -197,3 +197,94 @@ impl Controller {
         Some([b[RF], b[RF + 1]])
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn committed_preferences_round_trip_in_a_fresh_controller_without_resuming_rf_tools() {
+        let bitmap = [0; 128];
+        let mut original = Controller::new(&bitmap, DEFAULT_FREQUENCY_10HZ);
+        original.view.mdc = [
+            MdcSettings {
+                mode: 2,
+                id: Some(0x1234),
+            },
+            MdcSettings {
+                mode: 3,
+                id: Some(0xdeee),
+            },
+        ];
+        original.view.shift_index = 2;
+        original.view.tx_tone_index = 19;
+        original.view.step_index = 1;
+        original.contexts[1].step_index = 5;
+        original.contexts[1].tx_tone_index = 37;
+        original.view.tx_timeout = TxTimeout::Seconds10;
+        original.view.display_light = LightMode::Seconds10;
+        original.view.key_light = LightMode::Off;
+        original.view.gps_enabled = true;
+        original.view.gps_baud = 7;
+        original.view.dtmf_enabled = true;
+        original.set_side_binding(1, SideAction::Active);
+        original.set_binding(0, ShortcutAction::Crossband);
+        original.view.spectrum_modulation = SpectrumModulation::Am;
+        original.view.spectrum_trigger = 40;
+        original.dtmf_memories[2][..4].copy_from_slice(b"*123");
+        original.dtmf_memory_lengths[2] = 4;
+        original.active_dtmf_memory = 2;
+        original.view.dual_watch = true;
+        original.view.aprs_auto_armed = true;
+
+        let mut restored = Controller::new(&bitmap, DEFAULT_FREQUENCY_10HZ);
+        let bytes = original.menu_preferences([4, 8]);
+        assert_eq!(restored.restore_menu_preferences(&bytes), Some([4, 8]));
+        assert_eq!(restored.view.mdc, original.view.mdc);
+        assert_eq!(restored.view.tx_timeout, TxTimeout::Seconds10);
+        assert_eq!(restored.view.key_light, LightMode::Off);
+        assert_eq!(restored.view.display_light, LightMode::Seconds10);
+        assert_eq!(restored.view.shift_index, 2);
+        assert_eq!(restored.view.tx_tone_index, 19);
+        assert_eq!(restored.view.step_index, 1);
+        assert_eq!(restored.context(Slot::B).tx_tone_index, 37);
+        assert_eq!(restored.context(Slot::B).step_index, 5);
+        assert_eq!(restored.binding(0), Some(ShortcutAction::Crossband));
+        assert_eq!(restored.view.side_bindings[1], SideAction::Active);
+        assert_eq!(restored.dtmf_memory(), b"*123");
+        assert!(!restored.view.aprs_auto_armed && !restored.view.dual_watch);
+        assert_eq!(restored.menu_preferences([4, 8]), bytes);
+    }
+
+    #[test]
+    fn drafts_and_bad_saved_values_cannot_change_committed_preferences() {
+        let bitmap = [0; 128];
+        let mut ui = Controller::new(&bitmap, DEFAULT_FREQUENCY_10HZ);
+        let original = ui.menu_preferences([0, 0]);
+        ui.step_before = Some(ui.view.step_index);
+        ui.view.step_index = 1;
+        ui.view.mdc_draft = Some(MdcDraft::Timing(2));
+        assert_eq!(ui.menu_preferences([0, 0]), original);
+        for offset in [
+            MDC,
+            MDC + 3,
+            TUNING,
+            TUNING + 2,
+            DISPLAY,
+            TIMEOUT,
+            BAUD,
+            RF,
+            SIDE,
+            DIGITS,
+            AUX,
+            SPECTRUM,
+            LENGTHS,
+            ACTIVE_MEMORY,
+        ] {
+            let mut bad = original;
+            bad[offset] = 255;
+            assert_eq!(ui.restore_menu_preferences(&bad), None);
+            assert_eq!(ui.menu_preferences([0, 0]), original);
+        }
+    }
+}

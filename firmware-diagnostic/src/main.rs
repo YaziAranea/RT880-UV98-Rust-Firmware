@@ -1931,16 +1931,16 @@ fn main() -> ! {
                 desired.positions = Some(positions);
             }
             if save_allowed && (explicit || positions.is_some()) {
-                if !explicit {
-                    // Recheck physical input immediately before an automatic
-                    // write, as a sector erase can outlast a short PTT press.
+                if name_store.is_some() {
+                    // A page erase can outlast a short press. Sample both PTT
+                    // inputs again immediately before every Flash transaction.
                     let keys_clear = keys
                         .guard_scan()
                         .is_ok_and(|sample| sample.matrix_clear() && !sample.ptt_pressed());
                     let fresh = checked(&mut log, side.sample(), 0xE055);
                     if !keys_clear
                         || !ptt::side_idle(fresh.raw)
-                        || checked(&mut log, radio.carrier_present(), 0xE05A)
+                        || (!explicit && checked(&mut log, radio.carrier_present(), 0xE05A))
                     {
                         position_save.observe(None, now);
                         continue;

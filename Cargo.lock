@@ -3084,6 +3084,7 @@ dependencies = [
  "uv98-handheld-ui",
  "uv98-keys",
  "uv98-rf-sequence",
+ "uv98-settings-store",
  "uv98-signaling",
  "uv98-smart-beacon",
  "uv98-spectrum",

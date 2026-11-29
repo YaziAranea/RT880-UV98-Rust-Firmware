@@ -442,3 +442,48 @@ fn unreadable_or_conflicting_records_prevent_write() {
     assert_eq!(save(&mut model, settings(4)), Err(Error::Conflict));
     assert_eq!(model.operations, 0);
 }
+
+#[test]
+fn menu_survives_cold_boot_rollover_and_cuts_without_leaking_into_legacy_saves() {
+    let mut previous = settings(75);
+    previous.positions = Some([14550000, 43350000]);
+    previous.voice_shortcut = Some(Some(3));
+    let mut next = previous;
+    next.menu = Some(core::array::from_fn(|i| (i * 3) as u8));
+    for mut initial in [Model::default(), fill_both_pages()] {
+        save(&mut initial, previous).unwrap();
+        initial.reset_operations();
+        let mut good = initial.clone();
+        save(&mut good, next).unwrap();
+        let writes = good.operations;
+        assert!(writes > 32);
+        assert_eq!(load(&mut good), Ok(Some(next)));
+        good.reset_operations();
+        save(&mut good, next).unwrap();
+        assert_eq!(good.operations, 0);
+        for cut_at in 1..=writes {
+            for cut in [Cut::Before, Cut::During, Cut::After] {
+                let mut m = initial.clone();
+                m.cut = Some((cut_at, cut));
+                assert!(save(&mut m, next).is_err());
+                m.reset_operations();
+                let expected = if cut_at == writes && matches!(cut, Cut::After) {
+                    next
+                } else {
+                    previous
+                };
+                assert_eq!(load(&mut m), Ok(Some(expected)));
+                let mut legacy = previous;
+                legacy.positions = Some([14550001, 43350001]);
+                save(&mut m, legacy).unwrap();
+                assert_eq!(load(&mut m), Ok(Some(legacy)), "orphan on cut {cut_at}");
+            }
+        }
+        let (page, slot, _, _) = latest(&mut good).unwrap().unwrap();
+        for i in 0..MENU_SLOTS {
+            let mut bad = good.clone();
+            bad.pages[page as usize][slot - MENU_SLOTS + i][3] ^= 1;
+            assert_eq!(load(&mut bad), Ok(Some(previous)));
+        }
+    }
+}

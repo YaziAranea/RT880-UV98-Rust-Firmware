@@ -7,6 +7,7 @@ description = "Power-cycle storage for UV98 station name and Roger setting"
 
 [features]
 default = []
+simulation = []
 hardware = ["dep:at32f4xx-pac"]
 
 [dependencies]

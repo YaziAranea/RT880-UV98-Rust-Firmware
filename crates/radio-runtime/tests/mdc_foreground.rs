@@ -897,3 +897,129 @@ fn post_tx_receive_burst_can_open_a_short_tone_qualified_reply() {
     }
     assert!(audible);
 }
+#[test]
+fn menu_end_ids_survive_power_cycle_and_emit_the_correct_frame_on_each_ptt() {
+    use uv98_handheld_ui::controller::{menu_entries, menu_location, MenuEntry, MenuItem, Screen};
+    use uv98_handheld_ui::input::InputEvent;
+    use uv98_keys::Key;
+    use uv98_settings_store::{journal, Error, Settings};
+    use uv98_signaling::mdc1200::{Edge, Packet, PttId, UnitId};
+
+    struct Flash([[[u32; 8]; 64]; 2]);
+    impl journal::Storage for Flash {
+        fn read(&mut self, page: journal::Page, slot: usize) -> Result<[u32; 8], Error> {
+            Ok(self.0[page as usize][slot])
+        }
+        fn program(
+            &mut self,
+            page: journal::Page,
+            slot: usize,
+            word: usize,
+            value: u32,
+        ) -> Result<(), Error> {
+            let dst = &mut self.0[page as usize][slot][word];
+            assert_eq!(*dst, u32::MAX);
+            *dst = value;
+            Ok(())
+        }
+        fn erase(&mut self, page: journal::Page) -> Result<(), Error> {
+            self.0[page as usize] = [[u32::MAX; 8]; 64];
+            Ok(())
+        }
+    }
+
+    let bitmap = [0xff; 128];
+    let mut flash = Flash([[[u32::MAX; 8]; 64]; 2]);
+    {
+        let mut ui = Controller::new(&bitmap, 14_550_000);
+        for (slot, digits) in [
+            (
+                Slot::A,
+                [Key::Digit1, Key::Digit2, Key::Digit3, Key::Digit4],
+            ),
+            (
+                Slot::B,
+                [Key::Digit5, Key::Digit6, Key::Digit7, Key::Digit8],
+            ),
+        ] {
+            ui.select_slot(slot);
+            ui.handle(InputEvent::Hold(Key::Exit), &bitmap);
+            let tap = |ui: &mut Controller, key| {
+                ui.handle(InputEvent::Short(key), &bitmap);
+            };
+            tap(&mut ui, Key::Menu);
+            let (group, index) = menu_location(MenuItem::Mdc);
+            let group = group.unwrap();
+            let root = menu_entries(None);
+            for _ in 0..root.len() {
+                if root[ui.view().menu_index as usize] == MenuEntry::Group(group) {
+                    break;
+                }
+                tap(&mut ui, Key::Down);
+            }
+            tap(&mut ui, Key::Menu);
+            for _ in 0..index {
+                tap(&mut ui, Key::Down);
+            }
+            tap(&mut ui, Key::Menu);
+            assert_eq!(ui.view().screen, Screen::Mdc);
+            for key in [
+                Key::Menu,
+                Key::Down,
+                Key::Down,
+                Key::Menu,
+                Key::Down,
+                Key::Menu,
+            ] {
+                tap(&mut ui, key);
+            }
+            for key in digits {
+                tap(&mut ui, key);
+            }
+            tap(&mut ui, Key::Menu);
+        }
+        let record = Settings {
+            name: [0xff; 16],
+            roger_enabled: false,
+            microphone_gain: Some(16),
+            positions: Some(ui.positions()),
+            voice_shortcut: None,
+            menu: Some(ui.menu_preferences([0, 0])),
+        };
+        journal::save(&mut flash, record).unwrap();
+    }
+    let mut restarted = Controller::new(&bitmap, 14_550_000);
+    let from_flash = journal::load(&mut flash).unwrap().unwrap();
+    assert_eq!(
+        restarted.restore_menu_preferences(&from_flash.menu.unwrap()),
+        Some([0, 0])
+    );
+    for (slot, id) in [(Slot::A, 0x1234), (Slot::B, 0x5678)] {
+        for hold_ms in [1, 1500] {
+            let mut h = Harness::keyed(0);
+            h.config = mdc_config(&restarted.view(), slot);
+            if hold_ms > 1 {
+                h.tick(hold_ms, true, false, None);
+            }
+            assert_eq!(h.bus.fifo_words(), 0);
+            assert!(!h.tick(1, false, true, None).tx_ended);
+            h.advance_until_air(false, true);
+            let fifo: Vec<u16> = h
+                .bus
+                .0
+                .borrow()
+                .writes
+                .iter()
+                .filter(|w| w.0 == 0x5f)
+                .map(|w| w.1)
+                .collect();
+            let packet = Packet::encode(PttId {
+                unit: UnitId::new(id).unwrap(),
+                edge: Edge::End,
+            });
+            assert_eq!(fifo, packet.fifo_words().collect::<Vec<_>>());
+            assert!(h.finish_air(200, false, true).tx_ended);
+            h.assert_off();
+        }
+    }
+}
