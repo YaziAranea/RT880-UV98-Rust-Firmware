@@ -1023,7 +1023,10 @@ fn main() -> ! {
     app.apply_microphone_gain(stock_microphone_gain);
     #[cfg(not(feature = "pa5-audio"))]
     let mut name_store = match unsafe { uv98_settings_store::hardware::FlashStore::new(p.FLASH) } {
-        Err(uv98_settings_store::Error::Protection) => None,
+        Err(error @ uv98_settings_store::Error::Protection) => {
+            event(&mut log, 0x125, [0, error as u32, 0]);
+            None
+        }
         result => Some(checked(&mut log, result, 0xE060)),
     };
     #[cfg(not(feature = "pa5-audio"))]
@@ -1032,7 +1035,8 @@ fn main() -> ! {
         // An ambiguous or protected journal cannot be repaired automatically.
         // Keep the radio usable, but disable all journal writes for this boot.
         let stored = match loaded {
-            Err(uv98_settings_store::Error::Conflict) => {
+            Err(error @ uv98_settings_store::Error::Conflict) => {
+                event(&mut log, 0x125, [0, error as u32, 0]);
                 name_store = None;
                 None
             }
@@ -1857,6 +1861,8 @@ fn main() -> ! {
                 // The first status can precede the repeater's carrier or tone.
                 // Keep polling before LCD/UART work until audio opens or the
                 // window expires. The normal input path still runs every pass.
+                #[cfg(not(feature = "pa5-audio"))]
+                position_save.observe(None, input_at);
                 idle.us::<100>();
                 continue;
             }
@@ -1901,25 +1907,30 @@ fn main() -> ! {
                 && update.request.is_none()
                 && !update.cancel_temporary
                 && !update.ptt_tx_requested;
-            let signal_open = last_signal.is_some_and(|s| s.audio_open || s.status_0c & 2 != 0);
-            let quiet_home = name_store.is_some()
+            // Hardware thresholds still run at SQL 0. The speaker can be open
+            // on noise in this mode or in monitor, so use the actual carrier.
+            let forced_open = current.is_some_and(|p| p.audio.monitor || p.audio.squelch == 0);
+            let quiet_radio = radio.state() == RfState::Off
+                || (now.wrapping_sub(signal_at) < 100
+                    && last_signal.is_some_and(|s| {
+                        position_save::rx_quiet(s.status_0c, s.audio_open, forced_open)
+                    }));
+            let position_eligible = save_allowed
+                && name_store.is_some()
                 && quiet_input
+                && quiet_radio
                 && update.pressed.is_none()
                 && !started_release_rx
                 && !css_receive
-                && view.screen == Screen::Home
+                && matches!(view.screen, Screen::Home | Screen::Menu)
                 && view.entry.is_none()
                 && view.cb.is_none()
-                && view.scan == ScanState::Stopped
-                && !radio.tx_active_or_starting()
-                && !signal_open;
-            let positions = position_save.observe(quiet_home.then(|| app.positions()), now);
+                && view.scan == ScanState::Stopped;
+            let positions = position_save.observe(position_eligible.then(|| app.positions()), now);
             if let Some(positions) = positions {
                 desired.positions = Some(positions);
             }
-            let quiet_radio = radio.state() == RfState::Off
-                || (last_signal.is_some() && !signal_open && now.wrapping_sub(signal_at) < 100);
-            if save_allowed && (explicit || (quiet_radio && positions.is_some())) {
+            if save_allowed && (explicit || positions.is_some()) {
                 if !explicit {
                     // Recheck physical input immediately before an automatic
                     // write, as a sector erase can outlast a short PTT press.
@@ -1948,6 +1959,9 @@ fn main() -> ! {
                 if confirmed {
                     saved_name_settings = desired;
                 } else {
+                    if let Some(Err(error)) = saved {
+                        event(&mut log, 0x125, [if explicit { 1 } else { 2 }, error as u32, 0]);
+                    }
                     // A failing final readback may follow a durable commit.
                     // Reconcile from the journal but never report a confirmed save.
                     if let Some(Ok(Some(stored))) = name_store.as_mut().map(|store| store.load()) {
@@ -1984,9 +1998,11 @@ fn main() -> ! {
                 if explicit {
                     checked(&mut log, app.report_name_save(confirmed), 0xE032);
                 }
-                current = None;
-                last_signal = None;
-                continue;
+                if saved.is_some() {
+                    current = None;
+                    last_signal = None;
+                    continue;
+                }
             }
         }
         #[cfg(feature = "pa5-audio")]

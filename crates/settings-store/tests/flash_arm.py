@@ -53,6 +53,7 @@ SRAM_BYTES = 48 * 1024
 RETURN_PC = 0x08002800
 BUSY = 0x01
 ERROR_FLAGS = 0x14
+PROTECTION_ERROR = 0x10
 DONE = 0x20
 LOCKED = 0x80
 PROGRAM = 0x01
@@ -121,6 +122,8 @@ class Controller:
         self.ticks = 0 if frozen_counter else 4
         self.counter = 0xFFFF_FF00
         self.erase_address = None
+        self.program_pending = None
+        self.restore_uncommitted_bus_write = False
         self.keys = []
         self.operations = []
         self.mmio = []
@@ -133,6 +136,10 @@ class Controller:
         self.cpu.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, self._memory)
 
     def _instruction(self, cpu, pc, size, _):
+        if self.restore_uncommitted_bus_write:
+            address, _, old_data = self.program_pending
+            cpu.mem_write(address, old_data)
+            self.restore_uncommitted_bus_write = False
         if pc == RETURN_PC:
             assert not self.status & BUSY
             self.returned = True
@@ -158,6 +165,8 @@ class Controller:
             assert self.control == PROGRAM
             assert JOURNAL_START <= address < JOURNAL_END and address % 4 == 0
             self.operations.append(("program", address, value))
+            self.program_pending = (address, value, bytes(cpu.mem_read(address, size)))
+            self.restore_uncommitted_bus_write = True
             self._start()
             return
         self.mmio.append((access, address, value))
@@ -212,8 +221,12 @@ class Controller:
             self.polls += 1
             if not self.stuck and self.polls == 4:
                 self.status = self.completion
-                if self.erase_address is not None and self.completion == DONE:
-                    self.cpu.mem_write(self.erase_address, b"\xff" * PAGE_BYTES)
+                if self.completion == DONE:
+                    if self.erase_address is not None:
+                        self.cpu.mem_write(self.erase_address, b"\xff" * PAGE_BYTES)
+                    elif self.program_pending is not None:
+                        address, value, _ = self.program_pending
+                        self.cpu.mem_write(address, struct.pack("<I", value))
 
     def run(self, address, mode, *, word=0xABCD0123, masked=0, deadline=128):
         self.cpu.reg_write(UC_ARM_REG_SP, SRAM + SRAM_BYTES - 0x100)
@@ -273,16 +286,29 @@ class FlashAssemblyTests(unittest.TestCase):
                 self.assertEqual(model.operations, [])
 
     def test_error_flags_missing_done_unlock_failure_and_inherited_mode(self):
-        for flags in (0, 0x04, 0x10, 0x24):
+        for flags in (0, 0x04, 0x24):
             with self.subTest(flags=flags):
                 model = Controller(self.code, completion=flags)
                 self.assertEqual(model.run(JOURNAL_START, PROGRAM), 2)
                 self.assertEqual(model.control, LOCKED)
                 self.assertEqual(model.status, 0)
+                self.assertEqual(bytes(model.cpu.mem_read(JOURNAL_START, 4)), b"\xff" * 4)
         for kwargs in ({"ignore_unlock": True}, {"control": 4 | LOCKED}):
             model = Controller(self.code, **kwargs)
             self.assertEqual(model.run(JOURNAL_START, ERASE), 1)
             self.assertEqual(model.operations, [])
+
+    def test_denied_program_or_erase_relocks_and_reports_protection(self):
+        for mode in (PROGRAM, ERASE):
+            for flags in (PROTECTION_ERROR, PROTECTION_ERROR | DONE):
+                with self.subTest(mode=mode, flags=flags):
+                    model = Controller(self.code, completion=flags)
+                    previous = b"\xff" * 4 if mode == PROGRAM else b"\xa5" * 4
+                    model.cpu.mem_write(JOURNAL_START, previous)
+                    self.assertEqual(model.run(JOURNAL_START, mode), 3)
+                    self.assertEqual(model.control, LOCKED)
+                    self.assertEqual(model.status, 0)
+                    self.assertEqual(bytes(model.cpu.mem_read(JOURNAL_START, 4)), previous)
 
     def test_busy_timeout_and_relock_failure_remain_in_masked_sram(self):
         for kwargs in (

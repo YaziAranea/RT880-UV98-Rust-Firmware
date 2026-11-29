@@ -113,6 +113,7 @@ impl FlashStore {
         match unsafe { __uv98_flash_op(address as u32, value, mode, deadline_cycles) } {
             0 => Ok(()),
             1 => Err(Error::Controller),
+            3 => Err(Error::Protection),
             _ => Err(Error::Operation),
         }
     }

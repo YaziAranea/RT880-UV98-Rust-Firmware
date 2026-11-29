@@ -98,12 +98,17 @@ __uv98_flash_op:
 
 .Lcomplete:
     ands    r1, r1, #0x34
+    tst     r1, #0x10               /* EPPERR, including sLib protection */
+    bne     .Lprotected
     cmp     r1, #0x20               /* ODF set and no error */
     bne     .Loperation_fault
     movs    r0, #0
     b       .Llock
 .Loperation_fault:
     movs    r0, #2
+    b       .Llock
+.Lprotected:
+    movs    r0, #3
     b       .Llock
 .Lbad_mode:
     movs    r0, #1
