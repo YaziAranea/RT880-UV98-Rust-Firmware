@@ -556,15 +556,20 @@ fn a_clean_release_during_toneburst_stops_the_tone_before_mdc_tail() {
 #[test]
 fn stock_name_tail_sends_the_original_fifo_words_once_after_clean_release() {
     let name = RadioName::from_payload(*b"AZ QX R0ABC\xFF\xFF\xFF\xFF\xFF").unwrap();
+    let mut ui = Controller::new(&[255; 128], 14_550_000);
+    ui.apply_radio_name_settings(Some(name), true);
     // Numeric PTT-ID end is configured too. The name takes that end slot.
     let mut h = Harness::keyed(2);
-    h.name = Some(name);
+    h.name = ui.view().roger_name();
     h.tick(1, true, false, None);
+    h.tick(1_500, true, false, None);
     assert_eq!(h.bus.fifo_words(), 0);
     assert_eq!(h.bus.reg(0x30) & MIC_ADC, MIC_ADC);
 
     // The accepted name belongs to this voice session, even if UI changes.
-    h.name = None;
+    ui.apply_radio_name_settings(Some(name), false);
+    h.name = ui.view().roger_name();
+    let tail_start = h.bus.0.borrow().writes.len();
     h.tick(1, false, true, None);
     h.advance_until_air(false, true);
     for (reg, word) in [
@@ -580,23 +585,73 @@ fn stock_name_tail_sends_the_original_fifo_words_once_after_clean_release() {
         assert_eq!(h.bus.reg(reg), word, "register {reg:#x}");
     }
     assert_eq!(h.bus.reg(0x30) & MIC_ADC, 0);
-    let words: Vec<_> = h
-        .bus
-        .0
-        .borrow()
-        .writes
+    let fifo: Vec<_> = h.bus.0.borrow().writes[tail_start..]
         .iter()
-        .filter_map(|&(reg, word)| (reg == 0x5f).then_some(word))
+        .copied()
+        .filter(|(reg, _)| matches!(reg, 0x02 | 0x3f | 0x59 | 0x5f))
         .collect();
     assert_eq!(
-        words,
-        [0x415a, 0x2051, 0x5820, 0x5230, 0x4142, 0x43ff, 0xffff, 0xffff]
+        fifo,
+        [
+            (0x59, 0x8028),
+            (0x59, 0x0028),
+            (0x5f, 0x415a),
+            (0x5f, 0x2051),
+            (0x5f, 0x5820),
+            (0x5f, 0x5230),
+            (0x5f, 0x4142),
+            (0x5f, 0x43ff),
+            (0x5f, 0xffff),
+            (0x5f, 0xffff),
+            (0x02, 0x0000),
+            (0x3f, TX_DONE),
+            (0x59, 0x2828),
+        ]
     );
 
     assert!(h.finish_air(167, false, true).tx_ended);
     h.assert_off();
     h.tick(1, false, true, None);
     assert_eq!(h.bus.fifo_words(), 8);
+}
+
+#[test]
+fn first_foreground_sample_after_confirmed_tx_can_send_an_end_only_burst() {
+    let name = RadioName::from_payload(*b"QRST UVWXYZ 0123").unwrap();
+    for (mode, name, control, words, on_air_ms) in [
+        (0, Some(name), 0x2828, 8, 167),
+        (2, None, 0x0838, 11, 200),
+        (2, Some(name), 0x2828, 8, 167),
+    ] {
+        let mut h = Harness::keyed(mode);
+        h.name = name;
+        // The prior Runtime::tick confirmed TX after the last held sample
+        // seen by the foreground sequencer. The next sample is a release.
+        assert!(!h.tick(1, false, true, None).tx_ended);
+        h.advance_until_air(false, true);
+        assert_eq!(h.bus.reg(0x59), control);
+        assert_eq!(h.bus.fifo_words(), words);
+        assert!(h.finish_air(on_air_ms, false, true).tx_ended);
+        h.assert_off();
+    }
+}
+
+#[test]
+fn first_release_does_not_skip_required_bot_or_bypass_tail_permission() {
+    let name = RadioName::from_payload(*b"QRST UVWXYZ 0123").unwrap();
+    for (mode, name, allow_tail) in [
+        (3, None, true),
+        (1, Some(name), true),
+        (0, None, true),
+        (0, Some(name), false),
+        (2, None, false),
+    ] {
+        let mut h = Harness::keyed(mode);
+        h.name = name;
+        assert!(h.tick(1, false, allow_tail, None).tx_ended);
+        h.assert_off();
+        assert_eq!(h.bus.fifo_words(), 0);
+    }
 }
 
 #[test]

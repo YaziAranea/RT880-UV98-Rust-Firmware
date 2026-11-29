@@ -128,7 +128,7 @@ impl Session {
         self.step_with_name(now, input, config, None, progress)
     }
 
-    /// Latch optional stock name at the first keyed voice step. It takes
+    /// Latch optional stock name at the first confirmed TX step. It takes
     /// the single end-burst slot, while a configured MDC begin still runs.
     pub fn step_with_name(
         &mut self,
@@ -147,7 +147,7 @@ impl Session {
             _ => {}
         }
         match self.phase {
-            Phase::Initial if input == Input::Voice => {
+            Phase::Initial => {
                 let end = name.map(Signal::RadioName).or_else(|| {
                     config.end().map(|unit| {
                         Signal::Mdc(PttId {
@@ -157,6 +157,9 @@ impl Session {
                     })
                 });
                 if let Some(unit) = config.begin() {
+                    if input != Input::Voice {
+                        return self.stop();
+                    }
                     self.start(
                         Signal::Mdc(PttId {
                             unit,
@@ -165,12 +168,19 @@ impl Session {
                         now,
                         end,
                     )
-                } else {
+                } else if input == Input::Voice {
                     self.phase = Phase::Voice(end);
                     Action::Idle
+                } else if let Some(signal) = end {
+                    // RF may confirm TX after the last foreground sample
+                    // with PTT held. A qualified release can be the first
+                    // sample in the confirmed TX state.
+                    self.start(signal, now, None)
+                } else {
+                    self.stop()
                 }
             }
-            Phase::Initial | Phase::Terminal => self.stop(),
+            Phase::Terminal => self.stop(),
             Phase::Voice(Some(signal)) if input == Input::Released => self.start(signal, now, None),
             Phase::Voice(_) => Action::Idle,
             Phase::Sending { signal, at, end } => {
