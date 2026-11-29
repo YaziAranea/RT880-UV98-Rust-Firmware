@@ -8,17 +8,17 @@
 
 [English](README.md) · [Deutsch](README.de.md) · **Русский**
 
-[**Выпуск R59**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r59) · [**Начать здесь — бэкап и установка**](docs/GETTING-STARTED.ru.md)
+[**Выпуск R59.2**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r59.2) · [**Начать здесь — бэкап и установка**](docs/GETTING-STARTED.ru.md)
 
-[**Полный комплект R59 (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/R59-RT880-UV98.zip) · [**CPS 0.11.0 для Windows (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/UV98-CPS-0.11.0.zip)
+[**Полный комплект R59.2 (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59.2/R59.2-RT880-UV98.zip) · [**CPS 0.11.1 для Windows (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59.2/UV98-CPS-0.11.1.zip)
 
-BIN R59 [Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/UV98-r59-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/UV98-r59-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/UV98-r59-de.bin) · [Диагностика PA5 RX-only (ZIP, русский)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip)
+BIN R59.2 [Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59.2/UV98-r59.2-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59.2/UV98-r59.2-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59.2/UV98-r59.2-de.bin) · [Диагностика PA5 RX-only (ZIP, русский)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip)
 
-> **Экспериментальная прошивка для исследованного профиля платы AT32F423.** Сначала проверьте совместимость платы. Перед записью подготовьте в CPS персональный образ R59 по проверенному NOR-бэкапу своей станции. CPS привяжет образ к вашим заводским калибровкам. [Инструкция резервирования и подготовки](docs/GETTING-STARTED.ru.md#4-проверьте-совместимость-перед-прошивкой)
+> **Экспериментальная прошивка для исследованного профиля платы AT32F423.** Сначала проверьте совместимость платы. Перед записью подготовьте в CPS персональный образ R59.2 по проверенному NOR-бэкапу своей станции. CPS привяжет образ к вашим заводским калибровкам. [Инструкция резервирования и подготовки](docs/GETTING-STARTED.ru.md#4-проверьте-совместимость-перед-прошивкой)
 
-R59 сохраняет настройки во внутренней Flash и исправляет отправку имени или числового ID при первом отпускании PTT после подтверждённой передачи. [Заметки R59](RELEASE-NOTES-R59.md#русский) · [Настройка голосовой кнопки](RELEASE-NOTES-R57.md#русский)
+R59.2 исправляет пропуски разговоров при скане зоны, приём DTMF и обработку конечной посылки. GPS сохраняет число спутников при получении RMC. CPS 0.11.1 предупреждает о несохранённых изменениях голосовой кнопки. [Заметки R59.2](RELEASE-NOTES-R59.2.md#русский) · [Настройка голосовой кнопки](RELEASE-NOTES-R57.md#русский)
 
-## CPS 0.11.0 для Windows
+## CPS 0.11.1 для Windows
 
 В списке **Язык / Language / Sprache** на панели выберите **Русский**, **English** или **Deutsch**. Все восемь вкладок и уже показанные сообщения меняют язык сразу. Несохранённые правки остаются в формах, а выбор языка запоминается в профиле Windows. Заголовки и фильтры файловых диалогов следуют языку CPS, стандартные кнопки — языку Windows.
 
@@ -92,7 +92,7 @@ R59 сохраняет настройки во внутренней Flash и и�
 1. Оставьте стоковую прошивку и сохраните исходный `.880dmf` / `.98pdmf` своей станции.
 2. Через нашу CPS считайте **калибровки**, **4 МиБ NOR** и **секции настроек/каналов**. Каждая операция читает данные дважды и сравнивает их.
 3. Сохраните целые папки снимков и подходящий заводской BIN в двух местах. Публичный комплект не содержит прошивку производителя.
-4. Проверьте совместимость платы, затем подготовьте в CPS персональный образ R59 по проверенному снимку NOR. Компилятор Rust для этого не нужен.
+4. Проверьте совместимость платы, затем подготовьте в CPS персональный образ R59.2 по проверенному снимку NOR. Компилятор Rust для этого не нужен.
 
 В [пошаговой инструкции](docs/GETTING-STARTED.ru.md) указаны кнопки CPS, ожидаемые файлы, проверка результата и откат. **Дамп NOR 4 МиБ не содержит прошивку MCU и загрузчик.**
 

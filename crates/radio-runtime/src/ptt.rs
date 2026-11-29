@@ -31,6 +31,177 @@ enum Source {
     Lower,
 }
 
+/// Matrix/PB6 evidence at a foreground or fresh modem guard sample.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReleaseKeys {
+    Stable {
+        upper: bool,
+        matrix_clear: bool,
+        tone_qualified: bool,
+    },
+    UpperTransition,
+    Invalid,
+}
+
+impl ReleaseKeys {
+    pub fn stable(upper: bool, matrix_clear: bool, tone_qualified: bool) -> Self {
+        Self::Stable {
+            upper,
+            matrix_clear,
+            tone_qualified,
+        }
+    }
+
+    pub fn immediate(self, adc: u16, lower_enabled: bool) -> Input {
+        let lower = lower_enabled && lower_pressed(adc);
+        let (upper, clean_matrix) = match self {
+            Self::Stable {
+                upper,
+                matrix_clear,
+                tone_qualified,
+            } => (upper, matrix_clear || tone_qualified),
+            _ => (false, false),
+        };
+        Input {
+            upper,
+            lower,
+            clean: clean_matrix && (side_idle(adc) || lower),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReleaseAction {
+    Voice,
+    /// Keep existing RF on briefly without advancing tones or signalling.
+    Wait,
+    Tail,
+    Abort,
+}
+
+const RELEASE_STABLE_MS: u32 = 8;
+const RELEASE_TRANSITION_LIMIT_MS: u32 = 16;
+
+/// Release qualification for an authorized physical TX with a configured EOT.
+/// The ordinary PTT guard still owns arming. This state never arms RF.
+#[derive(Default)]
+pub struct EndRelease {
+    source: Option<Source>,
+    transition_at: Option<u32>,
+    released_at: Option<u32>,
+    confirmed: bool,
+}
+
+impl EndRelease {
+    pub fn arm(&mut self, input: Input) {
+        *self = Self::default();
+        if input.clean && input.upper != input.lower {
+            self.source = Some(if input.upper {
+                Source::Upper
+            } else {
+                Source::Lower
+            });
+        }
+    }
+
+    pub fn active(&self) -> bool {
+        self.source.is_some()
+    }
+
+    pub fn waiting(&self) -> bool {
+        self.transition_at.is_some() && !self.confirmed
+    }
+
+    pub fn finish(&mut self) {
+        *self = Self::default();
+    }
+
+    #[cfg_attr(target_arch = "arm", inline(never))]
+    pub fn observe(
+        &mut self,
+        now: u32,
+        keys: ReleaseKeys,
+        adc: u16,
+        permitted: bool,
+    ) -> ReleaseAction {
+        use ReleaseAction::*;
+        let lower = lower_pressed(adc);
+        let idle = side_idle(adc);
+        let action = match (self.source, keys) {
+            _ if !permitted => Abort,
+            (
+                Some(source),
+                ReleaseKeys::Stable {
+                    upper,
+                    matrix_clear,
+                    tone_qualified,
+                },
+            ) => {
+                if ((source == Source::Upper && upper && idle)
+                    || (source == Source::Lower && !upper && lower))
+                    && (matrix_clear || tone_qualified)
+                {
+                    Voice
+                } else if !upper && idle && matrix_clear {
+                    Tail
+                } else if source == Source::Lower
+                    && !upper
+                    && matrix_clear
+                    && (2601..4000).contains(&adc)
+                    && uv98_keys::stock_auxiliary_code(adc) != 0x18
+                {
+                    // A sample between the isolated held and idle windows is
+                    // inconclusive. A lower ADC code can be a button chord.
+                    Wait
+                } else {
+                    Abort
+                }
+            }
+            (Some(Source::Upper), ReleaseKeys::UpperTransition) if idle => Wait,
+            _ => Abort,
+        };
+        if self.confirmed {
+            // After EOT admission every modem step still needs a fresh clean
+            // release. An uncertain or renewed press aborts the burst.
+            return if action == Tail { Tail } else { self.abort() };
+        }
+        if self
+            .transition_at
+            .is_some_and(|at| now.wrapping_sub(at) >= RELEASE_TRANSITION_LIMIT_MS)
+        {
+            return self.abort();
+        }
+        match action {
+            Voice => {
+                self.transition_at = None;
+                self.released_at = None;
+                Voice
+            }
+            Wait => {
+                self.transition_at.get_or_insert(now);
+                self.released_at = None;
+                Wait
+            }
+            Tail => {
+                self.transition_at.get_or_insert(now);
+                let released = *self.released_at.get_or_insert(now);
+                if now.wrapping_sub(released) >= RELEASE_STABLE_MS {
+                    self.confirmed = true;
+                    Tail
+                } else {
+                    Wait
+                }
+            }
+            Abort => self.abort(),
+        }
+    }
+
+    fn abort(&mut self) -> ReleaseAction {
+        self.finish();
+        ReleaseAction::Abort
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Guard {
     block_until_release: bool,
@@ -116,6 +287,142 @@ impl Default for Guard {
 
 #[cfg(test)]
 mod tests {
+    fn release_keys(upper: bool) -> super::ReleaseKeys {
+        super::ReleaseKeys::Stable {
+            upper,
+            matrix_clear: true,
+            tone_qualified: false,
+        }
+    }
+
+    fn active_release(upper: bool) -> super::EndRelease {
+        let mut end = super::EndRelease::default();
+        end.arm(super::Input {
+            upper,
+            lower: !upper,
+            clean: true,
+        });
+        end
+    }
+
+    #[test]
+    fn immediate_guard_still_drops_uncertain_input_without_an_eot_tracker() {
+        use super::{Guard, ReleaseKeys};
+        for (pressed, adc, transition, transition_adc) in [
+            (release_keys(true), 4092, ReleaseKeys::UpperTransition, 4092),
+            (release_keys(false), 2458, release_keys(false), 2700),
+        ] {
+            let mut guard = Guard::new();
+            assert!(!guard.observe(release_keys(false).immediate(4092, true), false));
+            let held = pressed.immediate(adc, true);
+            assert!(guard.arm(held));
+            assert!(guard.observe(held, false));
+            assert!(!guard.observe(transition.immediate(transition_adc, true), false));
+            assert!(!guard.observe(held, false));
+        }
+    }
+
+    #[test]
+    fn upper_release_spans_foreground_and_fresh_checks_after_a_long_hold() {
+        use super::{ReleaseAction::*, ReleaseKeys::UpperTransition};
+        let mut end = active_release(true);
+        assert_eq!(end.observe(1500, release_keys(true), 4092, true), Voice);
+        // PB6 changes during the initial scan. The old main would see
+        // raw=None and call tick(false) before observing a clean release.
+        assert_eq!(end.observe(1501, UpperTransition, 4092, true), Wait);
+        assert!(end.waiting());
+        // Two fresh observations in the same millisecond cannot qualify EOT.
+        assert_eq!(end.observe(1501, release_keys(false), 4092, true), Wait);
+        assert_eq!(end.observe(1501, release_keys(false), 4092, true), Wait);
+        assert_eq!(end.observe(1508, release_keys(false), 4092, true), Wait);
+        assert_eq!(end.observe(1509, release_keys(false), 4092, true), Tail);
+        assert!(!end.waiting());
+        assert_eq!(end.observe(1509, release_keys(false), 4092, true), Tail);
+        // A renewed press during the next modem operation cannot resume TX.
+        assert_eq!(end.observe(1510, release_keys(true), 4092, true), Abort);
+        assert_eq!(end.observe(1518, release_keys(false), 4092, true), Abort);
+    }
+
+    #[test]
+    fn short_clean_gaps_and_uncertainty_do_not_start_a_tail() {
+        use super::{ReleaseAction::*, ReleaseKeys::UpperTransition};
+        let mut end = active_release(true);
+        assert_eq!(end.observe(1500, release_keys(true), 4092, true), Voice);
+        // A fresh modem/programmed-tone check can be the first to see release.
+        assert_eq!(end.observe(1500, release_keys(false), 4092, true), Wait);
+        assert_eq!(end.observe(1504, UpperTransition, 4092, true), Wait);
+        assert_eq!(end.observe(1505, release_keys(false), 4092, true), Wait);
+        assert_eq!(end.observe(1510, release_keys(true), 4092, true), Voice);
+        assert!(!end.waiting());
+        // The next release has its own confirmation clock.
+        assert_eq!(end.observe(1511, release_keys(false), 4092, true), Wait);
+        assert_eq!(end.observe(1518, release_keys(false), 4092, true), Wait);
+        assert_eq!(end.observe(1519, release_keys(false), 4092, true), Tail);
+    }
+
+    #[test]
+    fn lower_ladder_transition_is_bounded_and_foreign_ptt_aborts() {
+        use super::ReleaseAction::*;
+        let mut end = active_release(false);
+        assert_eq!(end.observe(1500, release_keys(false), 2458, true), Voice);
+        assert_eq!(end.observe(1501, release_keys(false), 2601, true), Wait);
+        assert_eq!(end.observe(1502, release_keys(false), 3900, true), Wait);
+        assert_eq!(end.observe(1503, release_keys(false), 4092, true), Wait);
+        assert_eq!(end.observe(1511, release_keys(false), 4092, true), Tail);
+
+        let mut end = active_release(false);
+        assert_eq!(end.observe(1501, release_keys(false), 3999, true), Wait);
+        assert_eq!(end.observe(1516, release_keys(false), 3999, true), Wait);
+        assert_eq!(end.observe(1517, release_keys(false), 3999, true), Abort);
+
+        let mut end = active_release(false);
+        assert_eq!(end.observe(1501, release_keys(false), 2601, true), Wait);
+        assert_eq!(end.observe(1502, release_keys(true), 4092, true), Abort);
+
+        let mut end = active_release(false);
+        assert_eq!(end.observe(1501, release_keys(false), 2010, true), Abort);
+        for adc in [2717, 2987, 2988, 3541] {
+            let mut end = active_release(false);
+            assert_eq!(end.observe(1501, release_keys(false), adc, true), Abort);
+        }
+    }
+
+    #[test]
+    fn invalid_input_or_expired_authorization_abort_even_in_the_wait_window() {
+        use super::{ReleaseAction::*, ReleaseKeys};
+        for (keys, adc, permitted) in [
+            (release_keys(false), 4092, false),
+            (ReleaseKeys::Invalid, 4092, true),
+            (release_keys(false), 2458, true),
+            (
+                ReleaseKeys::Stable {
+                    upper: false,
+                    matrix_clear: false,
+                    tone_qualified: true,
+                },
+                4092,
+                true,
+            ),
+        ] {
+            let mut end = active_release(true);
+            assert_eq!(
+                end.observe(u32::MAX - 6, release_keys(false), 4092, true),
+                Wait
+            );
+            assert_eq!(end.observe(1, keys, adc, permitted), Abort);
+        }
+        let mut end = active_release(true);
+        assert_eq!(
+            end.observe(u32::MAX - 6, release_keys(false), 4092, true),
+            Wait
+        );
+        assert_eq!(end.observe(1, release_keys(false), 4092, true), Tail);
+        assert_eq!(
+            end.observe(2, ReleaseKeys::UpperTransition, 4092, true),
+            Abort
+        );
+    }
+
     #[test]
     fn ambiguous_stock_idle_never_releases_or_sustains_a_ptt() {
         use super::*;

@@ -458,9 +458,9 @@ pub(super) fn menu(row: u16, out: &mut Row<'_>, model: &Model<'_>, cache: &mut M
             Some(MenuItem::Mode | MenuItem::Modulation) => Symbol::Wave,
             Some(MenuItem::Cb | MenuItem::Channels | MenuItem::ChannelDetails) => Symbol::Channels,
             Some(MenuItem::Zones) => Symbol::Bank,
-            Some(MenuItem::Scan | MenuItem::ScanRange | MenuItem::ScanJournal | MenuItem::Spectrum) => {
-                Symbol::Scan
-            }
+            Some(
+                MenuItem::Scan | MenuItem::ScanRange | MenuItem::ScanJournal | MenuItem::Spectrum,
+            ) => Symbol::Scan,
             Some(MenuItem::Monitor) => Symbol::Monitor,
             Some(MenuItem::Power) => Symbol::Power,
             Some(MenuItem::Reverse) => Symbol::Reverse,

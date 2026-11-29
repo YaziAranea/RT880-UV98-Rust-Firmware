@@ -25,10 +25,27 @@ function Invoke-Checked {
     if ($code -ne 0) { throw "$Executable exited with code $code" }
 }
 
+function Get-DiagnosticSourceCommit {
+    # A dirty or unversioned source tree is still valid for a local build.
+    if (-not (Test-Path -LiteralPath '.git') -or
+        -not (Get-Command git -ErrorAction SilentlyContinue)) { return }
+    try {
+        $changes = & git --no-optional-locks status --porcelain=v1 --untracked-files=no 2>$null
+        if ($LASTEXITCODE -ne 0 -or $changes) { return }
+        $commit = & git rev-parse HEAD 2>$null
+        if ($LASTEXITCODE -eq 0 -and $commit -cmatch '^(?:[0-9a-f]{40}|[0-9a-f]{64})$') {
+            return $commit
+        }
+    } catch {
+        return
+    }
+}
+
 try {
     if ($UpperExoTxTrial -and $ChannelTx) { throw 'Select exactly one TX profile.' }
     if ($Pa5Audio -and ($UpperExoTxTrial -or $ChannelTx)) { throw 'PA5 audio requires an RX-only build.' }
     Set-Location -LiteralPath $PSScriptRoot
+    $sourceCommit = Get-DiagnosticSourceCommit
     $captureTools = if (Test-Path -LiteralPath 'tools/boot-log/capture_boot_log.py') { 'tools/boot-log' } else { '../live-hardware' }
     if (-not $OutputDirectory) {
         $OutputDirectory = Join-Path 'validation' ('diag-image-build-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
@@ -91,8 +108,9 @@ try {
     $firmwareLanguage = $Language.ToLowerInvariant()
     $firmwareFeatures += "locale-$firmwareLanguage"
     $featureArgs = @('--features', ($firmwareFeatures -join ','))
-    Invoke-Checked $runner ($prefix + @('build', '--locked', '--offline', '--release', '--target', 'thumbv7em-none-eabi', '-p', 'uv98-diag-firmware') + $featureArgs)
-    $linkedElf = 'target/thumbv7em-none-eabi/release/uv98-diag-firmware'
+    . (Join-Path $PSScriptRoot 'tools/cargo-build-output.ps1')
+    $built = Get-CargoBuildOutput -Binary 'uv98-diag-firmware' -BuildArgs (@('--locked', '--offline', '--release', '--target', 'thumbv7em-none-eabi', '-p', 'uv98-diag-firmware') + $featureArgs)
+    $linkedElf = $built.Executable
     $budgetProfile = if ($ChannelTx) { 'channel-tx' }
         elseif ($UpperExoTxTrial) { 'upper-exo-trial' }
         elseif ($Pa5Audio) { 'pa5-audio' }
@@ -101,6 +119,7 @@ try {
     $stagedElf = Join-Path $destination 'uv98-diag-firmware.staged.elf'
     try {
         Copy-Item -LiteralPath $linkedElf -Destination $stagedElf
+        $exportedElfHash = (Get-FileHash -LiteralPath $stagedElf -Algorithm SHA256).Hash.ToLowerInvariant()
         Invoke-Checked 'python' @('tools/check_flash_budget.py', $stagedElf,
             '--language', $firmwareLanguage, '--profile', $budgetProfile,
             '--report', (Join-Path $destination 'flash-budget.json'))
@@ -124,21 +143,26 @@ try {
     $preflight = & python research/recovery/image_preflight.py (Join-Path $imageDirectory 'UV98-diag-0.1.8.bin')
     if ($LASTEXITCODE -ne 0) { throw 'BIN preflight failed' }
     $preflight | Set-Content -LiteralPath (Join-Path $imageDirectory 'bin-preflight.json') -Encoding utf8
-    $map = Get-ChildItem -Path 'target/thumbv7em-none-eabi/release/build/uv98-diag-firmware-*/out/diagnostic.map' |
-        Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
-    if (-not $map) { throw 'Linker map missing' }
-    Copy-Item -LiteralPath $map.FullName -Destination (Join-Path $imageDirectory 'diagnostic.map')
+    if (-not $built.BuildScriptDir) { throw 'Missing firmware build-script output directory' }
+    $map = Join-Path $built.BuildScriptDir 'diagnostic.map'
+    Copy-Item -LiteralPath $map -Destination (Join-Path $imageDirectory 'diagnostic.map')
     Invoke-Checked 'cargo' @('run', '--locked', '--offline', '--release', '-p', 'uv98-handheld-image-sim', '--', $nor, (Join-Path $destination 'preview'))
     if ((Get-FileHash -LiteralPath $nor).Hash.ToLowerInvariant() -ne $expectedNor -or
         (Get-FileHash -LiteralPath $fixture).Hash.ToLowerInvariant() -ne $expectedCal) {
         throw 'Preserved input changed during build.'
     }
+    $verifiedElf = Join-Path $imageDirectory 'UV98-diag-0.1.8.elf'
+    if ($exportedElfHash -ne (Get-FileHash -LiteralPath $verifiedElf -Algorithm SHA256).Hash.ToLowerInvariant()) {
+        throw 'The verified ELF differs from the staged build.'
+    }
+    if ($sourceCommit -cne (Get-DiagnosticSourceCommit)) { $sourceCommit = $null }
     [ordered]@{
         schema = 1; status = 'passed'; started_at = $started
         completed_at = (Get-Date).ToUniversalTime().ToString('o')
         rustc = $rustInfo; target = 'thumbv7em-none-eabi'
         package = 'uv98-diag-firmware'; commands = $steps
         firmware_features = $firmwareFeatures; firmware_language = $firmwareLanguage
+        source_commit = $sourceCommit; source_elf_sha256 = $exportedElfHash
         preserved_nor_sha256 = $expectedNor; preserved_calibration_sha256 = $expectedCal
         preserved_inputs_unchanged = $true; device_accessed = $false; flash_performed = $false
         hardware_qualified = $false; recovery_verified = $false

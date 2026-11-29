@@ -29,6 +29,7 @@ struct Chip {
     registers: [u16; 128],
     writes: Vec<(u8, u16)>,
     irq: u16,
+    acknowledged_irq: u16,
     transactions: usize,
 }
 
@@ -41,6 +42,7 @@ impl Bus {
             registers: [0; 128],
             writes: Vec::new(),
             irq: 0,
+            acknowledged_irq: 0,
             transactions: 0,
         })))
     }
@@ -69,7 +71,7 @@ impl Io for Bus {
     fn read(&mut self, register: u8) -> Result<u16, Self::Error> {
         self.0.borrow_mut().transactions += 1;
         Ok(match register {
-            0x02 => std::mem::take(&mut self.0.borrow_mut().irq),
+            0x02 => self.0.borrow().acknowledged_irq,
             0x0c => self.reg(0x0c) | u16::from(self.0.borrow().irq != 0),
             _ => self.reg(register),
         })
@@ -78,6 +80,9 @@ impl Io for Bus {
     fn write(&mut self, register: u8, value: u16) -> Result<(), Self::Error> {
         let mut chip = self.0.borrow_mut();
         chip.transactions += 1;
+        if register == 0x02 && value == 0 {
+            chip.acknowledged_irq = std::mem::take(&mut chip.irq);
+        }
         chip.registers[usize::from(register)] = value;
         chip.writes.push((register, value));
         Ok(())
@@ -282,6 +287,130 @@ fn both_edges_are_once_per_real_tx() {
     assert_eq!(h.bus.fifo_words(), 22);
     assert!(h.finish_air(200, false, true).tx_ended);
     h.assert_off();
+}
+
+#[test]
+fn release_just_after_bot_restores_the_microphone_still_sends_the_end_id() {
+    let name = RadioName::from_payload([b'A'; 16]).unwrap();
+    for (mode, end_name, end_words) in [(3, None, 11), (1, Some(name), 8)] {
+        let mut h = Harness::keyed(mode);
+        h.name = end_name;
+        h.tick(1, true, false, None);
+        h.advance_until_air(true, false);
+        h.finish_air(279, true, false);
+        for _ in 0..32 {
+            if h.radio.mdc_progress().is_none() {
+                break;
+            }
+            h.step_authorized(true, false);
+        }
+        assert_eq!(h.radio.mdc_progress(), None);
+        assert_ne!(h.bus.reg(0x30) & MIC_ADC, 0);
+        assert!(!h.tick(1, false, true, None).tx_ended);
+        h.advance_until_air(false, true);
+        assert_eq!(h.bus.fifo_words(), 11 + end_words);
+        assert!(h.finish_air(190, false, true).tx_ended);
+        h.assert_off();
+    }
+}
+
+#[test]
+fn numeric_end_id_keeps_the_channel_access_tone_until_rf_off() {
+    for tone in [0, 0x1000 | 770, 0x2000 | 0o23, 0x3000 | 0o23] {
+        let mut h = Harness::keyed_with_tone(2, tone);
+        h.tick(1, true, false, None);
+        let css = h.bus.reg(0x51);
+        assert_eq!(css != 0, tone != 0);
+        let start = h.bus.0.borrow().writes.len();
+        h.tick(700, false, true, None);
+        h.advance_until_air(false, true);
+        assert_eq!(h.bus.reg(0x51), css);
+        assert!(h.bus.0.borrow().writes[start..]
+            .iter()
+            .all(|&(reg, val)| reg != 0x51 || val == css));
+        assert_eq!(h.bus.fifo_words(), 11);
+        assert!(h.finish_air(200, false, true).tx_ended);
+        h.assert_off();
+    }
+}
+
+#[test]
+fn complete_voice_then_one_end_packet_across_physical_release_samples() {
+    use uv98_radio_runtime::ptt::{EndRelease, Input, ReleaseAction, ReleaseKeys};
+    for upper in [false, true] {
+        for name in [None, RadioName::from_payload([b'R'; 16])] {
+            for hold_ms in [750, 1500, 4000] {
+                let mut h = Harness::keyed_with_tone(2, 0x1000 | 770);
+                h.name = name;
+                h.foreground.begin_ptt_id_trace(h.now, h.config, h.name);
+                let mut owner = EndRelease::default();
+                owner.arm(Input {
+                    upper,
+                    lower: !upper,
+                    clean: true,
+                });
+                let stable = |pb6| ReleaseKeys::stable(pb6, true, false);
+                let mut poll = |h: &mut Harness, elapsed, keys, adc| {
+                    let action = owner.observe(h.now + elapsed, keys, adc, true);
+                    if action == ReleaseAction::Wait {
+                        h.now += elapsed;
+                        assert!(!h.radio.tick(h.now, true).unwrap().tx_ended);
+                    } else {
+                        assert!(
+                            !h.tick(
+                                elapsed,
+                                action == ReleaseAction::Voice,
+                                action == ReleaseAction::Tail,
+                                None
+                            )
+                            .tx_ended
+                        );
+                    }
+                    action
+                };
+                let held_adc = if upper { 4092 } else { 2458 };
+                let edge = if upper {
+                    ReleaseKeys::UpperTransition
+                } else {
+                    stable(false)
+                };
+                let edge_adc = if upper { 4092 } else { 3820 };
+                assert_eq!(
+                    poll(&mut h, 1, stable(upper), held_adc),
+                    ReleaseAction::Voice
+                );
+                // One open-contact sample during speech must not start a packet.
+                assert_eq!(poll(&mut h, 40, stable(false), 4092), ReleaseAction::Wait);
+                assert_eq!(
+                    poll(&mut h, 3, stable(upper), held_adc),
+                    ReleaseAction::Voice
+                );
+                assert_eq!(
+                    poll(&mut h, hold_ms, stable(upper), held_adc),
+                    ReleaseAction::Voice
+                );
+                assert_ne!(h.bus.reg(0x30) & MIC_ADC, 0);
+                assert_eq!(h.bus.fifo_words(), 0);
+                assert_eq!(poll(&mut h, 1, edge, edge_adc), ReleaseAction::Wait);
+                assert_eq!(poll(&mut h, 2, stable(false), 4092), ReleaseAction::Wait);
+                assert_eq!(poll(&mut h, 8, stable(false), 4092), ReleaseAction::Tail);
+                h.advance_until_air(false, true);
+                assert_ne!(h.bus.reg(0x51), 0);
+                assert_eq!(h.bus.fifo_words(), if name.is_some() { 8 } else { 11 });
+                assert!(h.finish_air(190, false, true).tx_ended);
+                h.assert_off();
+                let trace = h.foreground.take_ptt_id_trace().unwrap();
+                assert_eq!(
+                    trace.map(|v| v & 15),
+                    if name.is_some() {
+                        [0, 0, 15]
+                    } else {
+                        [0, 15, 0]
+                    }
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -1022,4 +1151,59 @@ fn menu_end_ids_survive_power_cycle_and_emit_the_correct_frame_on_each_ptt() {
             h.assert_off();
         }
     }
+}
+
+#[test]
+fn ptt_trace_reports_the_actual_bot_and_name_arm_and_finished_events() {
+    let mut h = Harness::keyed(3);
+    h.name = RadioName::from_payload(*b"QRST UVWXYZ 0123");
+    let started = h.radio.tx_timer().unwrap().start_ms();
+    h.foreground.begin_ptt_id_trace(started, h.config, h.name);
+    h.tick(1, true, false, None);
+    h.advance_until_air(true, false);
+    let bot_at = h.now;
+    h.finish_air(280, true, false);
+    for _ in 0..16 {
+        h.step_authorized(true, false);
+    }
+    h.tick(1, false, true, None);
+    h.advance_until_air(false, true);
+    let name_at = h.now;
+    assert!(h.finish_air(167, false, true).tx_ended);
+    assert_eq!(
+        h.foreground.take_ptt_id_trace(),
+        Some([
+            ((bot_at - started) << 16) | 15,
+            0,
+            ((name_at - started) << 16) | 15
+        ])
+    );
+    assert_eq!(h.foreground.take_ptt_id_trace(), None);
+}
+
+#[test]
+fn ptt_trace_distinguishes_expected_only_from_an_aborted_on_air_tail() {
+    let mut no_air = Harness::keyed(2);
+    assert_eq!(no_air.foreground.take_ptt_id_trace(), None);
+    let started = no_air.radio.tx_timer().unwrap().start_ms();
+    no_air
+        .foreground
+        .begin_ptt_id_trace(started, no_air.config, None);
+    assert!(no_air.tick(1, false, false, None).tx_ended);
+    assert_eq!(no_air.foreground.take_ptt_id_trace(), Some([0, 1, 0]));
+
+    let mut aborted = Harness::keyed(2);
+    let started = aborted.radio.tx_timer().unwrap().start_ms();
+    aborted
+        .foreground
+        .begin_ptt_id_trace(started, aborted.config, None);
+    aborted.tick(1, true, false, None);
+    aborted.tick(1, false, true, None);
+    aborted.advance_until_air(false, true);
+    let arm_at = aborted.now;
+    assert!(aborted.tick(1, true, false, None).tx_ended);
+    assert_eq!(
+        aborted.foreground.take_ptt_id_trace(),
+        Some([0, ((arm_at - started) << 16) | 7, 0])
+    );
 }

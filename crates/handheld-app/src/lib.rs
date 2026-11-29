@@ -4,7 +4,7 @@
 
 use sha2::{Digest, Sha256};
 use uv98_codeplug::{
-    channels::{Channel, OperationMode, Tone, CHANNEL_COUNT, CHANNEL_LEN},
+    channels::{Channel, Tone, CHANNEL_COUNT, CHANNEL_LEN},
     zones::{Zone, MEMBER_COUNT, RECORD_LEN, ZONE_COUNT},
 };
 pub use uv98_diag_app::{StartStage, PRESERVED_CALIBRATION_SHA256};
@@ -1016,7 +1016,10 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
         if awaiting_tune
             && self.status.view.screen == Screen::Home
             && self.status.view.mode == Mode::Channel
-            && matches!(radio.state, render::RadioState::Starting | render::RadioState::Unavailable)
+            && matches!(
+                radio.state,
+                render::RadioState::Starting | render::RadioState::Unavailable
+            )
             && old_slot.is_none()
         {
             return Ok(());
@@ -1256,12 +1259,7 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
             if channel.is_active() {
                 let bit = 1 << (index % 8);
                 self.bitmap[index / 8] |= bit;
-                if !channel.scan_add()
-                    || !matches!(
-                        channel.operation_mode(),
-                        Some(OperationMode::ReceiveTransmit | OperationMode::ReceiveOnly)
-                    )
-                {
+                if !uv98_radio_runtime::policy::channel_scan_eligible(channel) {
                     scan_excluded[index / 8] |= bit;
                 }
             }

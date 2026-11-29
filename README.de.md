@@ -8,17 +8,17 @@ Die quelloffene Rust-Firmware für Radtel RT-880 (RT880) und iRadio UV-98 Plus (
 
 [English](README.md) · **Deutsch** · [Русский](README.ru.md)
 
-[**Version R59**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r59) · [**Hier beginnen — Sicherung und Installation**](docs/GETTING-STARTED.de.md)
+[**Version R59.2**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r59.2) · [**Hier beginnen — Sicherung und Installation**](docs/GETTING-STARTED.de.md)
 
-[**R59-Komplettpaket (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/R59-RT880-UV98.zip) · [**CPS 0.11.0 für Windows (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/UV98-CPS-0.11.0.zip)
+[**R59.2-Komplettpaket (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59.2/R59.2-RT880-UV98.zip) · [**CPS 0.11.1 für Windows (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59.2/UV98-CPS-0.11.1.zip)
 
-R59-BIN [Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/UV98-r59-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/UV98-r59-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/UV98-r59-de.bin) · [PA5-Empfangsdiagnose (ZIP, Russisch)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip)
+R59.2-BIN [Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59.2/UV98-r59.2-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59.2/UV98-r59.2-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59.2/UV98-r59.2-de.bin) · [PA5-Empfangsdiagnose (ZIP, Russisch)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip)
 
-> **Experimentelle Firmware für das untersuchte AT32F423-Platinenprofil.** Zuerst die Platinenkompatibilität prüfen. Vor dem Flashen mit CPS ein persönliches R59-Image aus der geprüften NOR-Sicherung des eigenen Geräts erstellen. CPS bindet das Image an die eigenen Werkskalibrierungen. [Sicherungs- und Vorbereitungsanleitung](docs/GETTING-STARTED.de.md#4-kompatibilität-vor-dem-flashen-prüfen)
+> **Experimentelle Firmware für das untersuchte AT32F423-Platinenprofil.** Zuerst die Platinenkompatibilität prüfen. Vor dem Flashen mit CPS ein persönliches R59.2-Image aus der geprüften NOR-Sicherung des eigenen Geräts erstellen. CPS bindet das Image an die eigenen Werkskalibrierungen. [Sicherungs- und Vorbereitungsanleitung](docs/GETTING-STARTED.de.md#4-kompatibilität-vor-dem-flashen-prüfen)
 
-R59 speichert Einstellungen im internen Flash und korrigiert die Übertragung des Funkgerätenamens oder der numerischen ID beim ersten Loslassen der PTT nach bestätigter Sendung. [Versionshinweise R59](RELEASE-NOTES-R59.md#deutsch) · [Sprachtaste einrichten](RELEASE-NOTES-R57.md#deutsch)
+R59.2 verbessert den Prioritätssuchlauf, den DTMF-Empfang und die Signalisierung am Sendeende. Beim Eingang von RMC bleibt die GPS-Satellitenzahl erhalten. CPS 0.11.1 warnt vor dem Verwerfen ungespeicherter Änderungen an der Sprachtaste. [Versionshinweise R59.2](RELEASE-NOTES-R59.2.md#deutsch) · [Sprachtaste einrichten](RELEASE-NOTES-R57.md#deutsch)
 
-## Windows-CPS 0.11.0
+## Windows-CPS 0.11.1
 
 Wählen Sie in der Symbolleiste unter **Язык / Language / Sprache** zwischen **Русский**, **English** und **Deutsch**. Alle acht Reiter und bereits angezeigte Statusmeldungen wechseln sofort die Sprache. Ungespeicherte Änderungen bleiben erhalten. CPS speichert die Sprachwahl im Windows-Benutzerprofil. Titel und Filter der Dateidialoge folgen der CPS-Sprache. Die Standardschaltflächen folgen der Windows-Sprache.
 
@@ -92,7 +92,7 @@ Der originale Modus „800 MHz“ beginnt bei **840 MHz**. Die Vorgabe wählt 85
 1. Die Originalfirmware beibehalten und die ursprüngliche `.880dmf`-/`.98pdmf`-Datei des eigenen Geräts sichern.
 2. Mit unserer CPS **Kalibrierung**, **4 MiB NOR** sowie **Einstellungs-/Kanalsektionen** lesen. Jeder Vorgang liest zweimal und vergleicht die Daten.
 3. Die vollständigen Sicherungsordner und eine passende originale Wiederherstellungsdatei an zwei Orten aufbewahren. Das öffentliche Paket enthält keine Herstellerfirmware.
-4. Die Platinenkompatibilität prüfen und anschließend in CPS ein persönliches R59-Image aus der geprüften NOR-Sicherung erstellen. Dafür wird kein Rust-Compiler benötigt.
+4. Die Platinenkompatibilität prüfen und anschließend in CPS ein persönliches R59.2-Image aus der geprüften NOR-Sicherung erstellen. Dafür wird kein Rust-Compiler benötigt.
 
 Die [Schritt-für-Schritt-Anleitung](docs/GETTING-STARTED.de.md) nennt die CPS-Schaltflächen, erwarteten Dateien, Prüfkriterien und den Rückweg. **Der 4-MiB-NOR-Dump enthält weder MCU-Firmware noch Bootloader.**
 

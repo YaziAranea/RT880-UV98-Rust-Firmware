@@ -176,6 +176,11 @@ impl Gps {
             .motion_snapshot(now_ms, 5_000)
             .filter(|_| self.enabled)
     }
+    pub fn satellites(&self, now_ms: u32) -> Option<u8> {
+        self.parser
+            .satellite_snapshot(now_ms, 5_000)
+            .filter(|_| self.enabled)
+    }
     pub fn last_report(&self) -> Option<nmea::Report> {
         self.parser.last_report()
     }

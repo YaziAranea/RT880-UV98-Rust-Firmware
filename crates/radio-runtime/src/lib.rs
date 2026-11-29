@@ -808,11 +808,9 @@ impl<I: Io> Runtime<I> {
         if status & 1 != 0 {
             // Stock samples CRC before acknowledgement. This can be stale
             // if FSK finishes while an unrelated IRQ is already pending.
-            let flags_before = if capture_name || !capture_dtmf {
-                self.read(0x0b)?
-            } else {
-                0
-            };
+            // REG0B also holds the live DTMF digit. A second detection can
+            // replace it as soon as the previous interrupt is acknowledged.
+            let flags_before = self.read(0x0b)?;
             self.write(0x02, 0)?;
             let causes = if capture_dtmf || capture_name {
                 self.read(0x02)?
@@ -826,15 +824,23 @@ impl<I: Io> Runtime<I> {
             } else {
                 0
             };
+            let carrier_before_ack = status & 2 != 0;
+            status = self.read(0x0c)?;
             if dtmf_found {
+                // If another IRQ is already pending, leave its live digit
+                // for the next poll and report the snapshot from before ACK.
+                let flags = if status & 1 != 0 {
+                    flags_before
+                } else {
+                    flags_after
+                };
                 detected.dtmf = Some(dtmf_rx::Detected {
-                    code: ((flags_after >> 8) & 0xf) as u8,
-                    carrier_before_ack: status & 2 != 0,
+                    code: ((flags >> 8) & 0xf) as u8,
+                    carrier_before_ack,
                 });
             }
             // A new pending IRQ can make the post-ACK flags belong to a
             // newer packet. Neither ambiguous sample qualifies a frame.
-            status = self.read(0x0c)?;
             if fsk_finished {
                 detected.name_crc =
                     Some(status & 1 == 0 && flags_before & flags_after & radio_name::CRC_PASS != 0);

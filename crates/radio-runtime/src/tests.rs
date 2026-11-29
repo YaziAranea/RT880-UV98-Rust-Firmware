@@ -22,6 +22,7 @@ struct Mock {
     pending_irq_cause: u16,
     fifo: VecDeque<u16>,
     fsk_arrives_at_ack: Option<u16>,
+    dtmf_after_ack: Option<u8>,
     fsk_arrives_during_drain: bool,
     drop_carrier_on_ack: bool,
     muted: bool,
@@ -41,6 +42,7 @@ impl Mock {
             pending_irq_cause: 0,
             fifo: VecDeque::new(),
             fsk_arrives_at_ack: None,
+            dtmf_after_ack: None,
             fsk_arrives_during_drain: false,
             drop_carrier_on_ack: false,
             muted: true,
@@ -89,6 +91,11 @@ impl Io for Mock {
             // Acknowledge latches the IRQ flags for the following read.
             self.words[0x02] = core::mem::take(&mut self.pending_irq_cause);
             self.words[0x0c] &= !1;
+            if let Some(code) = self.dtmf_after_ack.take() {
+                self.pending_irq_cause |= dtmf_rx::DTMF_IRQ;
+                self.words[0x0b] = u16::from(code) << 8;
+                self.words[0x0c] |= 1;
+            }
             if self.drop_carrier_on_ack {
                 self.words[0x0c] &= !2;
             }
@@ -460,6 +467,31 @@ fn dtmf_rx_updates_audio_before_warmup_and_arming() {
 }
 
 #[test]
+fn dtmf_irq_arriving_after_ack_does_not_replace_the_previous_digit() {
+    for combined in [false, true] {
+        let (mut r, now) = dtmf_ready();
+        let observe = |r: &mut Runtime<Mock>| {
+            if combined {
+                r.observe_signaling_for_slot(audio(), 0, uv98_handheld_ui::controller::Slot::A)
+            } else {
+                r.observe_dtmf(audio(), 0)
+            }
+            .unwrap();
+        };
+        for _ in 0..32 {
+            observe(&mut r);
+        }
+        r.io.words[0x0c] = 3;
+        r.io.words[0x0b] = 0x0100;
+        r.io.pending_irq_cause = dtmf_rx::DTMF_IRQ;
+        r.io.dtmf_after_ack = Some(2);
+        observe(&mut r);
+        observe(&mut r);
+        assert_eq!(r.received_dtmf(now), "12");
+    }
+}
+
+#[test]
 fn dtmf_rx_requires_the_dtmf_irq_cause_and_repeats_distinct_digits() {
     let (mut r, mut now) = dtmf_ready();
     for (status, cause, decoder, text) in [
@@ -481,14 +513,19 @@ fn dtmf_rx_requires_the_dtmf_irq_cause_and_repeats_distinct_digits() {
         assert_eq!(r.received_dtmf(now), text);
         if status & 1 != 0 {
             assert_eq!(
-                &r.io.events[..3],
-                &[Event::Read(0x0c), Event::Write(0x02, 0), Event::Read(0x02),]
+                &r.io.events[..4],
+                &[
+                    Event::Read(0x0c),
+                    Event::Read(0x0b),
+                    Event::Write(0x02, 0),
+                    Event::Read(0x02),
+                ]
             );
             if cause & 0x0800 != 0 {
-                assert_eq!(&r.io.events[3..5], &[Event::Read(0x0b), Event::Read(0x0c)]);
+                assert_eq!(&r.io.events[4..6], &[Event::Read(0x0b), Event::Read(0x0c)]);
             } else {
-                assert!(!r.io.events.contains(&Event::Read(0x0b)));
-                assert_eq!(r.io.events[3], Event::Read(0x0c));
+                assert!(!r.io.events[4..].contains(&Event::Read(0x0b)));
+                assert_eq!(r.io.events[4], Event::Read(0x0c));
             }
         }
     }

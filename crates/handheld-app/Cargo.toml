@@ -19,8 +19,8 @@ uv98-display = { path = "../display" }
 uv98-keys = { path = "../keys" }
 uv98-keyscan-at32 = { path = "../keyscan-at32" }
 uv98-nor-read = { path = "../nor-read" }
+uv98-radio-runtime = { path = "../radio-runtime" }
 sha2 = { version = "=0.10.9", default-features = false }
 
 [dev-dependencies]
-uv98-radio-runtime = { path = "../radio-runtime" }
 uv98-rf-sequence = { path = "../rf-sequence" }

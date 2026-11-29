@@ -25,8 +25,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'rustc unavailable' }
     $env:CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER = Join-Path $sysroot 'lib/rustlib/x86_64-pc-windows-gnullvm/bin/rust-lld.exe'
     Invoke-Checked 'cargo' @('fmt','-p','uv98-uart-probe','--','--check')
-    Invoke-Checked 'rtk' @('cargo','build','--locked','--offline','--release','--target','thumbv7em-none-eabi','-p','uv98-uart-probe')
-    $elf = 'target/thumbv7em-none-eabi/release/uv98-uart-probe'
+    . (Join-Path $PSScriptRoot 'tools/cargo-build-output.ps1')
+    $built = Get-CargoBuildOutput -Binary 'uv98-uart-probe' -BuildArgs @('--locked','--offline','--release','--target','thumbv7em-none-eabi','-p','uv98-uart-probe')
+    $elf = $built.Executable
     $audit = Join-Path $destination 'linked-audit.json'
     Invoke-Checked 'python' @('tools/check_uart_probe.py',$elf,'--report',$audit)
     Invoke-Checked 'python' @('tools/export_uart_probe.py',$elf,$audit,(Join-Path $destination 'image'))

@@ -3,6 +3,7 @@
 use uv98_handheld_ui::controller::{Slot, View};
 use uv98_radio_runtime::mdc1200::{self, Action, Config, Input, Mode, Progress};
 use uv98_radio_runtime::{Fault, Io, Runtime, State};
+use uv98_signaling::mdc1200::Edge;
 use uv98_signaling::radio_name::RadioName;
 pub use uv98_signaling::tones::TxKey;
 use uv98_signaling::tones::{BkToneSession, ToneRegisters, TxTones};
@@ -83,12 +84,58 @@ pub struct ToneInput<'a> {
     pub matrix_stable: bool,
 }
 
+#[derive(Clone, Copy)]
+enum IdKind {
+    MdcBot = 0,
+    MdcEot = 1,
+    NameEot = 2,
+}
+
+/// UART 0x178 carries these three words in IdKind order. Each word has
+/// expected, staged, armed and TX-finished bits (0..3), then arm time relative
+/// to TX start in bits 16..31. Arm and finish are BK4819 state observations.
+struct IdTrace {
+    started_at: u32,
+    active: Option<IdKind>,
+    words: [u32; 3],
+}
+
+impl IdTrace {
+    fn new(started_at: u32, config: Config, name: Option<RadioName>) -> Self {
+        let mut words = [0; 3];
+        words[IdKind::MdcBot as usize] = u32::from(config.begin().is_some());
+        if name.is_some() {
+            words[IdKind::NameEot as usize] = 1;
+        } else if config.unit.is_some() && matches!(config.mode, Mode::End | Mode::Both) {
+            words[IdKind::MdcEot as usize] = 1;
+        }
+        Self {
+            started_at,
+            active: None,
+            words,
+        }
+    }
+
+    fn staged(&mut self, kind: IdKind) {
+        self.active = Some(kind);
+        self.words[kind as usize] |= 2;
+    }
+
+    fn observe(&mut self, progress: Option<Progress>) {
+        if let (Some(kind), Some(Progress::OnAir { since, finished })) = (self.active, progress) {
+            let elapsed = since.wrapping_sub(self.started_at).min(u16::MAX.into());
+            self.words[kind as usize] |= (elapsed << 16) | 4 | (u32::from(finished) << 3);
+        }
+    }
+}
+
 pub struct TransmitTones {
     generator: BkToneSession,
     sequencer: TxTones,
     mic_muted: bool,
     timed_step_applied: bool,
     mdc: mdc1200::Session,
+    id_trace: Option<IdTrace>,
 }
 impl TransmitTones {
     pub const fn new() -> Self {
@@ -98,7 +145,17 @@ impl TransmitTones {
             mic_muted: false,
             timed_step_applied: false,
             mdc: mdc1200::Session::new(),
+            id_trace: None,
         }
+    }
+
+    pub fn begin_ptt_id_trace(&mut self, started_at: u32, config: Config, name: Option<RadioName>) {
+        let trace = IdTrace::new(started_at, config, name);
+        self.id_trace = (trace.words != [0; 3]).then_some(trace);
+    }
+
+    pub fn take_ptt_id_trace(&mut self) -> Option<[u32; 3]> {
+        self.id_trace.take().map(|trace| trace.words)
     }
 
     pub fn programmed_pending(&self, key: Option<TxKey>) -> bool {
@@ -197,10 +254,22 @@ impl TransmitTones {
                 if self.generator.active() {
                     radio.signaling_write(0x70, 0)?;
                 }
-                match action {
-                    Action::Start(id) => radio.start_mdc(id)?,
-                    Action::StartName(name) => radio.start_radio_name(name)?,
+                let kind = match action {
+                    Action::Start(id) => {
+                        radio.start_mdc(id)?;
+                        match id.edge {
+                            Edge::Begin => IdKind::MdcBot,
+                            Edge::End => IdKind::MdcEot,
+                        }
+                    }
+                    Action::StartName(name) => {
+                        radio.start_radio_name(name)?;
+                        IdKind::NameEot
+                    }
                     _ => unreachable!(),
+                };
+                if let Some(trace) = &mut self.id_trace {
+                    trace.staged(kind);
                 }
                 return Ok(true);
             }
@@ -211,6 +280,9 @@ impl TransmitTones {
             }
             Action::Keep => {
                 radio.step_mdc(now)?;
+                if let Some(trace) = &mut self.id_trace {
+                    trace.observe(radio.mdc_progress());
+                }
                 return Ok(true);
             }
             Action::RestoreVoice => {

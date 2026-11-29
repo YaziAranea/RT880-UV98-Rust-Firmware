@@ -196,28 +196,33 @@ impl Session {
                     Some(Progress::Preparing) if now.wrapping_sub(at) < SETUP_TIMEOUT_MS => {
                         Action::Keep
                     }
-                    Some(Progress::OnAir { since, finished })
-                        if now.wrapping_sub(since) < signal.timeout_ms() =>
-                    {
-                        if !finished {
-                            Action::Keep
-                        } else if signal.begin() {
-                            self.phase = Phase::Restoring { at: now, end };
-                            Action::RestoreVoice
-                        } else {
-                            self.stop()
-                        }
+                    // The driver qualified this interrupt when it serviced it.
+                    // A delayed foreground poll must still restore BOT audio.
+                    Some(Progress::OnAir { finished: true, .. }) if signal.begin() => {
+                        self.phase = Phase::Restoring { at: now, end };
+                        Action::RestoreVoice
                     }
+                    Some(Progress::OnAir {
+                        since,
+                        finished: false,
+                    }) if now.wrapping_sub(since) < signal.timeout_ms() => Action::Keep,
                     _ => self.stop(),
                 }
             }
             Phase::Restoring { at, end } => {
-                if input != Input::Voice || now.wrapping_sub(at) >= SETUP_TIMEOUT_MS {
-                    return self.stop();
-                }
-                match progress {
-                    Some(Progress::Restoring) => Action::Keep,
-                    None => {
+                match (progress, input) {
+                    (Some(Progress::Restoring), Input::Voice)
+                        if now.wrapping_sub(at) < SETUP_TIMEOUT_MS =>
+                    {
+                        Action::Keep
+                    }
+                    // The last restore write already reopened the microphone.
+                    // A release before our next poll belongs to the voice phase.
+                    (None, Input::Released) => match end {
+                        Some(signal) => self.start(signal, now, None),
+                        None => self.stop(),
+                    },
+                    (None, Input::Voice) => {
                         self.phase = Phase::Voice(end);
                         Action::Idle
                     }
@@ -276,11 +281,18 @@ pub enum Progress {
 }
 
 #[derive(Clone, Copy)]
+enum Irq {
+    Poll,
+    Early,
+    Eligible,
+}
+
+#[derive(Clone, Copy)]
 enum ModemPhase {
     Capture(usize),
     Prepare(usize),
     Arm,
-    OnAir { since: u32, acknowledge_irq: bool },
+    OnAir { since: u32, irq: Irq },
     Finished(u32),
     Restore(usize),
 }
@@ -297,6 +309,19 @@ pub(super) struct Modem {
 }
 
 impl Modem {
+    // At 1200 bit/s the programmed preamble and payload alone take this
+    // long. Omit the four sync bytes and hardware CRC from the floor to
+    // tolerate clock and timestamp error. Only a real TX-finished IRQ
+    // can complete the burst, even after this interval.
+    fn minimum_air_ms(&self) -> u32 {
+        let preamble_bytes = u32::from((self.control() >> 4 & 15) + 1);
+        let payload_bytes = match &self.burst {
+            Burst::Mdc { packet, .. } => packet.fifo_bytes().len(),
+            Burst::RadioName(_) => uv98_signaling::radio_name::NAME_BYTES,
+        };
+        (preamble_bytes + payload_bytes as u32) * 8_000 / 1_200
+    }
+
     fn control(&self) -> u16 {
         match self.burst {
             Burst::Mdc {
@@ -324,10 +349,12 @@ impl Modem {
         let common = [(0x30, link & !MIC_ADC), (0x50, mute & !0x8000)];
         let tail = [(0x02, 0), (0x3f, FSK_TX_FINISHED)];
         match self.burst {
-            Burst::Mdc { packet, .. } => common
+            Burst::Mdc { packet, edge } => common
                 .into_iter()
+                // The end ID is part of the established voice transmission.
+                // Keep its repeater access tone through the last FIFO word.
+                .chain((edge == Edge::Begin).then_some((0x51, 0)))
                 .chain([
-                    (0x51, 0),
                     (0x2b, filters | 0x0005),
                     (0x58, FSK_MODE),
                     (0x72, oscillator_word(1200)),
@@ -483,31 +510,36 @@ impl<I: Io> Runtime<I> {
                 self.write(0x59, control)?;
                 ModemPhase::OnAir {
                     since: now,
-                    acknowledge_irq: false,
+                    irq: Irq::Poll,
                 }
             }
             ModemPhase::OnAir {
                 since,
-                acknowledge_irq: true,
+                irq: Irq::Poll,
             } => {
+                let irq = if self.read(0x0c)? & 1 == 0 {
+                    Irq::Poll
+                } else if now.wrapping_sub(since)
+                    >= self.mdc_modem.as_ref().unwrap().minimum_air_ms()
+                {
+                    Irq::Eligible
+                } else {
+                    Irq::Early
+                };
+                ModemPhase::OnAir { since, irq }
+            }
+            ModemPhase::OnAir { since, irq } => {
                 // REG02 supplies the captured IRQ vector after acknowledgement.
                 self.write(0x02, 0)?;
-                if self.read(0x02)? & FSK_TX_FINISHED != 0 {
+                if self.read(0x02)? & FSK_TX_FINISHED != 0 && matches!(irq, Irq::Eligible) {
                     ModemPhase::Finished(since)
                 } else {
                     ModemPhase::OnAir {
                         since,
-                        acknowledge_irq: false,
+                        irq: Irq::Poll,
                     }
                 }
             }
-            ModemPhase::OnAir {
-                since,
-                acknowledge_irq: false,
-            } => ModemPhase::OnAir {
-                since,
-                acknowledge_irq: self.read(0x0c)? & 1 != 0,
-            },
             ModemPhase::Finished(_) => return Err(self.reject(Error::State)),
             ModemPhase::Restore(index) => {
                 let modem = self.mdc_modem.as_ref().unwrap();
@@ -596,6 +628,24 @@ mod tests {
     }
 
     #[test]
+    fn restore_timeout_only_aborts_an_unfinished_microphone_restore() {
+        for (progress, input, action) in [
+            (RESTORING, Input::Voice, Action::StopTx),
+            (None, Input::Voice, Action::Idle),
+            (None, Input::Released, Action::Start(END)),
+            (None, Input::Abort, Action::StopTx),
+        ] {
+            let mut tx = Session::new();
+            assert_eq!(tx.step(0, Input::Voice, BOTH, None), Action::Start(BEGIN));
+            assert_eq!(
+                tx.step(300, Input::Voice, BOTH, air(20, true)),
+                Action::RestoreVoice
+            );
+            assert_eq!(tx.step(601, input, BOTH, progress), action);
+        }
+    }
+
+    #[test]
     fn abort_timeout_and_short_press_never_run_tail() {
         for unsafe_input in [Input::Abort, Input::Released] {
             let mut tx = Session::new();
@@ -627,7 +677,7 @@ mod tests {
                 BOTH,
                 air(start.wrapping_add(80), true)
             ),
-            Action::StopTx
+            Action::RestoreVoice
         );
     }
 
@@ -678,6 +728,7 @@ mod tests {
         registers: [u16; 128],
         writes: Vec<(u8, u16)>,
         irq: u16,
+        acknowledged_irq: u16,
         transactions: usize,
         fail_next_read: Option<u8>,
         fail_next_write: Option<u8>,
@@ -695,7 +746,7 @@ mod tests {
             }
             match register {
                 0x0c => Ok(u16::from(self.irq != 0)),
-                0x02 => Ok(core::mem::take(&mut self.irq)),
+                0x02 => Ok(self.acknowledged_irq),
                 _ => Ok(self.registers[usize::from(register)]),
             }
         }
@@ -706,6 +757,9 @@ mod tests {
             if self.fail_next_write == Some(register) {
                 self.fail_next_write = None;
                 return Err(());
+            }
+            if register == 0x02 && value == 0 {
+                self.acknowledged_irq = core::mem::take(&mut self.irq);
             }
             self.registers[usize::from(register)] = value;
             Ok(())
@@ -745,6 +799,7 @@ mod tests {
             registers: [0; 128],
             writes: Vec::new(),
             irq: 0,
+            acknowledged_irq: 0,
             transactions: 0,
             fail_next_read: None,
             fail_next_write: None,
@@ -828,6 +883,34 @@ mod tests {
         );
         assert!(matches!(gated[index + 1], Step::TxGates(_)));
         assert_eq!(&normal[index + 1..], &gated[index + 1..]);
+    }
+
+    #[test]
+    fn early_or_stale_tx_finished_cannot_complete_a_new_fifo_packet() {
+        let name = RadioName::from_payload([b'R'; 16]).unwrap();
+        for (id, wire_ms) in [(Some(BEGIN), 280), (Some(END), 200), (None, 167)] {
+            let mut radio = transmitting();
+            if let Some(id) = id {
+                radio.start_mdc(id).unwrap();
+            } else {
+                radio.start_radio_name(name).unwrap();
+            }
+            radio.io.irq = FSK_TX_FINISHED; // Left over from the preceding session.
+            let since = advance_until_air(&mut radio);
+            step_mdc(&mut radio, since + 1);
+            step_mdc(&mut radio, since + 2);
+            assert_eq!(radio.mdc_progress(), air(since, false));
+            radio.io.irq = FSK_TX_FINISHED;
+            step_mdc(&mut radio, since + 3);
+            // The firmware was busy after polling: a late ACK must not turn
+            // the early interrupt it saw at +3 ms into a valid completion.
+            step_mdc(&mut radio, since + wire_ms);
+            assert_eq!(radio.mdc_progress(), air(since, false));
+            radio.io.irq = FSK_TX_FINISHED;
+            step_mdc(&mut radio, since + wire_ms + 1);
+            step_mdc(&mut radio, since + wire_ms + 2);
+            assert_eq!(radio.mdc_progress(), air(since, true));
+        }
     }
 
     #[test]

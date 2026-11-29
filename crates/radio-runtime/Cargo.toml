@@ -16,6 +16,7 @@ uv98-spectrum = { path = "../spectrum" }
 uv98-calibration = { path = "../calibration" }
 uv98-rf-sequence = { path = "../rf-sequence" }
 uv98-signaling = { path = "../signaling" }
+uv98-keys = { path = "../keys" }
 at32f4xx-pac = { version = "=0.4.0", default-features = false, features = ["at32f423"], optional = true }
 uv98-board-pins = { path = "../board-pins", optional = true }
 uv98-diag-quiesce = { path = "../diag-quiesce", optional = true }
@@ -28,5 +29,4 @@ uv98-band-plan = { path = "../band-plan" }
 [dev-dependencies]
 uv98-settings-store = { path = "../settings-store", features = ["simulation"] }
 uv98-gps-nmea = { path = "../gps-nmea" }
-uv98-keys = { path = "../keys" }
 uv98-smart-beacon = { path = "../smart-beacon" }

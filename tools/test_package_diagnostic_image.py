@@ -3,7 +3,9 @@
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import struct
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -176,6 +178,81 @@ class PackageTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             packaging.package(self.folder, self.root)
         self.assertEqual(packaging.digest(archive_path), original_hash)
+
+    def commit_source_tree(self):
+        if not shutil.which("git"):
+            self.skipTest("public packaging needs Git")
+
+        def git(*args):
+            return subprocess.check_output(
+                ["git", "-C", str(self.root), "-c", "core.hooksPath=.no-hooks",
+                 "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "-c", "commit.gpgsign=false", *args],
+                text=True,
+            ).strip()
+
+        git("init", "--quiet")
+        git("add", "-f", ".")
+        git("commit", "--quiet", "-m", "Public package fixture")
+        elf = self.folder / f"image/UV98-diag-{VERSION}.elf"
+        self.mutate_json("verification.json", source_commit=git("rev-parse", "HEAD"),
+                         source_elf_sha256=packaging.digest(elf))
+        return git
+
+    def test_public_package_uses_only_approved_outputs_and_committed_sources(self):
+        git = self.commit_source_tree()
+        stray_source = self.root / "tools/private-copy.txt"
+        stray_source.write_text("untracked fixture data")
+        for name in ("preview/report.json", "image/local-note.txt", "build-log.txt"):
+            output = self.folder / name
+            output.parent.mkdir(exist_ok=True)
+            output.write_text("private operator data")
+
+        result = packaging.package(self.folder, self.root, exclude_private_fixture=True)
+        with zipfile.ZipFile(result["zip"]) as archive:
+            names = set(archive.namelist())
+            expected = {
+                f"image/UV98-diag-{VERSION}.bin", "image/image-layout.json",
+                "README-RU.txt", "RECOVERY-PREPARATION-RU.txt", "source.zip",
+                "manifest.json",
+            } | {f"capture/{p.name}" for p in (self.root / "tools/boot-log").iterdir()}
+            self.assertEqual(names, expected)
+            manifest = json.loads(archive.read("manifest.json"))
+            self.assertFalse(manifest["private_calibration_fixture_included"])
+            self.assertEqual(manifest["source_provenance"]["commit"], git("rev-parse", "HEAD"))
+            for entry in manifest["files"]:
+                self.assertEqual(hashlib.sha256(archive.read(entry["path"])).hexdigest(), entry["sha256"])
+        with zipfile.ZipFile(self.folder / "source.zip") as archive:
+            self.assertNotIn("tools/private-copy.txt", archive.namelist())
+            self.assertNotIn(self.calibration.relative_to(self.root).as_posix(), archive.namelist())
+        self.assertTrue(stray_source.exists())
+        self.assertTrue((self.folder / "preview/report.json").exists())
+
+    def test_public_package_rejects_missing_provenance(self):
+        with self.assertRaisesRegex(ValueError, "source provenance"):
+            packaging.package(self.folder, self.root, exclude_private_fixture=True)
+        self.assertFalse((self.folder / "source.zip").exists())
+
+    def test_public_package_rejects_dirty_and_post_build_commits(self):
+        ptt = self.root / "crates/radio-runtime/src/ptt.rs"
+        ptt.parent.mkdir(parents=True)
+        ptt.write_text("original")
+        git = self.commit_source_tree()
+        ptt.write_text('compile_error!("changed after linking");')
+        with self.assertRaisesRegex(ValueError, "tracked changes"):
+            packaging.package(self.folder, self.root, exclude_private_fixture=True)
+        git("add", str(ptt))
+        git("commit", "--quiet", "-m", "Change after build")
+        with self.assertRaisesRegex(ValueError, "source commit"):
+            packaging.package(self.folder, self.root, exclude_private_fixture=True)
+        self.assertFalse((self.folder / "source.zip").exists())
+
+    def test_public_package_rejects_elf_different_from_build_provenance(self):
+        self.commit_source_tree()
+        self.mutate_json("verification.json", source_elf_sha256="f" * 64)
+        with self.assertRaisesRegex(ValueError, "ELF.*source provenance"):
+            packaging.package(self.folder, self.root, exclude_private_fixture=True)
+        self.assertFalse((self.folder / "source.zip").exists())
 
     def test_rejected_package_creates_no_outputs(self):
         self.build(policy_fixture((0x108, 1, 0xFFFFFFFF, 0x52584331)))

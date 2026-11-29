@@ -420,6 +420,14 @@ mod tests {
             delay_ms: 5,
         });
         assert!(pane.voice.config_changed(pane.image.as_ref().unwrap()));
+        let mut app = crate::App {
+            firmware: pane,
+            ..crate::App::default()
+        };
+        app.request_action(crate::Action::Close, &egui::Context::default());
+        assert!(matches!(app.pending_action, Some(crate::Action::Close)));
+        assert!(!app.close_allowed);
+        let mut pane = app.firmware;
         pane.port = "offline".to_owned();
         pane.armed = true;
         assert!(pane

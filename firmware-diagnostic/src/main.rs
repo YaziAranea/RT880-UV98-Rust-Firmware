@@ -1126,6 +1126,7 @@ fn main() -> ! {
     let mut tx_slot = None;
     let mut tx_authorization: Option<tx_policy::Authorization> = None;
     let mut ptt_guard = ptt::Guard::new();
+    let mut end_release = ptt::EndRelease::default();
     #[cfg(feature = "voice-keyer")]
     let mut voice_hold = voice_keyer_logic::Hold::default();
     #[cfg(feature = "voice-keyer")]
@@ -1166,6 +1167,8 @@ fn main() -> ! {
         app.enable_fast_ptt_input();
     }
     let mut tx_tones = signaling::TransmitTones::new();
+    #[cfg(not(feature = "pa5-audio"))]
+    let mut pending_ptt_id_report = None;
     let mut tx_key_latched = false;
     let mut uncertain_tx_since: Option<u32> = None;
     let mut programmed_uncertain_since: Option<u32> = None;
@@ -1276,7 +1279,7 @@ fn main() -> ! {
                     valid: position.is_some(),
                     latitude_e7: position.map_or(0, |p| p.latitude_e7),
                     longitude_e7: position.map_or(0, |p| p.longitude_e7),
-                    satellites: report.and_then(|r| r.satellites).unwrap_or(0),
+                    satellites: gps.satellites(input_at).unwrap_or(0),
                     age_seconds: report
                         .map_or(0, |r| input_at.wrapping_sub(r.received_at_ms) / 1000),
                 }),
@@ -1321,6 +1324,24 @@ fn main() -> ! {
             && matrix == Some(0)
             && uncertain_tx_since.is_none()
             && ptt::side_idle(adc.raw);
+        let release_action = if end_release.active() && radio.state() == RfState::Transmitting {
+            let keys = if matches!(key_sample, Err(uv98_keyscan_at32::Error::UnstablePtt)) {
+                ptt::ReleaseKeys::UpperTransition
+            } else if let Some((matrix, upper)) = raw {
+                // Preserve the existing bounded matrix bridge only for a
+                // still-held source. It cannot prove a clean release.
+                ptt::ReleaseKeys::stable(
+                    upper,
+                    matrix == 0 && uncertain_tx_since.is_none(),
+                    tx_key.is_some() || uncertain_tx_since.is_some(),
+                )
+            } else {
+                ptt::ReleaseKeys::Invalid
+            };
+            Some(end_release.observe(now, keys, adc.raw, tail_permitted))
+        } else {
+            None
+        };
         // An automatic session belongs to the operator-selected simplex channel.
         // Re-evaluate ownership before every RF tick, even during modem startup.
         let auto_channel_ready = cfg!(feature = "channel-tx")
@@ -1450,7 +1471,11 @@ fn main() -> ! {
             }
             let fresh_first = programmed
                 || modem_active
-                || (radio.state() == RfState::Transmitting && allow_tail);
+                || (radio.state() == RfState::Transmitting && allow_tail)
+                || matches!(
+                    release_action,
+                    Some(ptt::ReleaseAction::Wait | ptt::ReleaseAction::Tail)
+                );
             #[cfg(feature = "voice-keyer")]
             let fresh_first = fresh_first
                 || (voice_session.is_some() && playback == voice_keyer::Playback::Complete);
@@ -1473,23 +1498,29 @@ fn main() -> ! {
                         },
                         None,
                         true,
+                        false,
                     );
                 }
                 let mut signal_voice = physical_held;
                 let mut signal_tail = admitted_tail;
                 let mut key = tx_key;
                 let mut matrix_stable = uncertain_tx_since.is_none();
+                let mut release = release_action;
                 if fresh {
                     // A programmed tone or modem operation needs a fresh
                     // physical guard before it can change the RF signal.
                     let fresh_adc = checked(&mut log, side.sample(), 0xE055);
-                    let (fresh_upper, clean_matrix) = if programmed && tx_key.is_some() {
+                    let release_keys = if programmed && tx_key.is_some() {
                         match keys.scan_idle_or_full() {
                             Ok(scan) => {
                                 programmed_uncertain_since = None;
                                 let matrix = scan.matrix_raw();
                                 key = signaling::keypad(matrix);
-                                (scan.ptt_pressed(), matrix == 0 || key == tx_key)
+                                ptt::ReleaseKeys::stable(
+                                    scan.ptt_pressed(),
+                                    matrix == 0,
+                                    key == tx_key,
+                                )
                             }
                             Err(uv98_keyscan_at32::Error::UnstableMatrix { .. }) => {
                                 matrix_stable = false;
@@ -1497,28 +1528,35 @@ fn main() -> ! {
                                 let since = *programmed_uncertain_since.get_or_insert(at);
                                 match keys.guard_scan() {
                                     Ok(guard) if at.wrapping_sub(since) < 32 => {
-                                        (guard.ptt_pressed(), true)
+                                        ptt::ReleaseKeys::stable(guard.ptt_pressed(), false, true)
                                     }
-                                    _ => (false, false),
+                                    _ => ptt::ReleaseKeys::Invalid,
                                 }
                             }
-                            Err(_) => (false, false),
+                            Err(uv98_keyscan_at32::Error::UnstablePtt) => {
+                                ptt::ReleaseKeys::UpperTransition
+                            }
+                            Err(_) => ptt::ReleaseKeys::Invalid,
                         }
                     } else {
-                        let guard = keys.guard_scan();
-                        let clear = guard.as_ref().is_ok_and(|s| s.matrix_clear());
-                        if programmed && clear {
-                            programmed_uncertain_since = None;
+                        match keys.guard_scan() {
+                            Ok(guard) => {
+                                if programmed && guard.matrix_clear() {
+                                    programmed_uncertain_since = None;
+                                }
+                                ptt::ReleaseKeys::stable(
+                                    guard.ptt_pressed(),
+                                    guard.matrix_clear(),
+                                    false,
+                                )
+                            }
+                            Err(uv98_keyscan_at32::Error::UnstablePtt) => {
+                                ptt::ReleaseKeys::UpperTransition
+                            }
+                            Err(_) => ptt::ReleaseKeys::Invalid,
                         }
-                        (guard.as_ref().is_ok_and(|s| s.ptt_pressed()), clear)
                     };
-                    let input = ptt::Input {
-                        upper: fresh_upper,
-                        lower: LOWER_PTT_ENABLED && ptt::lower_pressed(fresh_adc.raw),
-                        clean: clean_matrix
-                            && (ptt::side_idle(fresh_adc.raw)
-                                || (LOWER_PTT_ENABLED && ptt::lower_pressed(fresh_adc.raw))),
-                    };
+                    let input = release_keys.immediate(fresh_adc.raw, LOWER_PTT_ENABLED);
                     let same_source = ptt_guard.observe(input, tx_context_blocked);
                     signal_voice &= same_source && input.clean;
                     if programmed {
@@ -1531,6 +1569,19 @@ fn main() -> ! {
                         && !input.upper
                         && !input.lower
                         && ptt::side_idle(fresh_adc.raw);
+                    if release.is_some() {
+                        let at = sample_time(&mut time);
+                        release = Some(end_release.observe(
+                            at,
+                            release_keys,
+                            fresh_adc.raw,
+                            tail_permitted,
+                        ));
+                    }
+                }
+                if let Some(action) = release {
+                    signal_voice = action == ptt::ReleaseAction::Voice && tx_slot == view.ptt_slot;
+                    signal_tail = action == ptt::ReleaseAction::Tail;
                 }
                 let now = sample_time(&mut time);
                 let within_limit = tx_timer.is_some_and(|timer| tx_hold_within_limit(timer, now));
@@ -1542,31 +1593,38 @@ fn main() -> ! {
                     },
                     key,
                     matrix_stable,
+                    within_limit && release == Some(ptt::ReleaseAction::Wait),
                 )
             };
-            let (first, key, matrix_stable) = tx_sample(fresh_first, programmed, allow_tail);
+            let (first, key, matrix_stable, waiting) =
+                tx_sample(fresh_first, programmed, allow_tail);
             // A release observed by the newer programmed-key check may start
             // an end burst. Carry that permission through its fresh slices.
             let admitted_tail = first.allow_tail;
             let slice_at = DWT::cycle_count();
-            let result = tx_tones.step_pass(
-                &mut radio,
-                first,
-                signaling::ToneInput {
-                    key,
-                    memory: app.dtmf_memory(),
-                    matrix_stable,
-                },
-                signaling::mdc_config(&view, tx_slot.unwrap_or(view.active_slot)),
-                view.roger_name(),
-                || {
-                    if DWT::cycle_count().wrapping_sub(slice_at) >= 384_000 {
-                        return None;
-                    }
-                    feed();
-                    Some(tx_sample(true, false, admitted_tail).0)
-                },
-            );
+            let result = if waiting {
+                Ok(true)
+            } else {
+                tx_tones.step_pass(
+                    &mut radio,
+                    first,
+                    signaling::ToneInput {
+                        key,
+                        memory: app.dtmf_memory(),
+                        matrix_stable,
+                    },
+                    signaling::mdc_config(&view, tx_slot.unwrap_or(view.active_slot)),
+                    view.roger_name(),
+                    || {
+                        if DWT::cycle_count().wrapping_sub(slice_at) >= 384_000 {
+                            return None;
+                        }
+                        feed();
+                        let (sample, _, _, waiting) = tx_sample(true, false, admitted_tail);
+                        (!waiting).then_some(sample)
+                    },
+                )
+            };
             checked(&mut log, result, 0xE065)
         };
         #[cfg(feature = "voice-keyer")]
@@ -1596,6 +1654,13 @@ fn main() -> ! {
         let now = sample_time(&mut time);
         tx_tones.applied_at(now);
         let mut tx_ended = checked(&mut log, radio.tick(now, tx_held), 0xE056).tx_ended;
+        if !tx_ended && (end_release.waiting() || release_action == Some(ptt::ReleaseAction::Wait))
+        {
+            // Even if the fresh guard recovered a held button, the earlier
+            // ambiguous scan must not force a PTT-up event in the UI tracker.
+            idle.us::<100>();
+            continue;
+        }
         // Keep the short TX configuration slice and fresh guard per operation.
         let burst_started = DWT::cycle_count();
         for _ in 0..7 {
@@ -1659,6 +1724,11 @@ fn main() -> ! {
             voice_tx_confirmed_cycle = Some(DWT::cycle_count());
         }
         if tx_ended {
+            end_release.finish();
+            #[cfg(not(feature = "pa5-audio"))]
+            if let Some(report) = tx_tones.take_ptt_id_trace() {
+                pending_ptt_id_report = Some(report);
+            }
             #[cfg(feature = "voice-keyer")]
             {
                 voice_tx_confirmed_cycle = None;
@@ -1960,7 +2030,11 @@ fn main() -> ! {
                     saved_name_settings = desired;
                 } else {
                     if let Some(Err(error)) = saved {
-                        event(&mut log, 0x125, [if explicit { 1 } else { 2 }, error as u32, 0]);
+                        event(
+                            &mut log,
+                            0x125,
+                            [if explicit { 1 } else { 2 }, error as u32, 0],
+                        );
                     }
                     // A failing final readback may follow a durable commit.
                     // Reconcile from the journal but never report a confirmed save.
@@ -2563,7 +2637,9 @@ fn main() -> ! {
                         if !policy::aviation_band(request.frequency_10hz) {
                             settings[index].modulation = Some(request.modulation);
                             #[cfg(not(feature = "pa5-audio"))]
-                            { menu_changed = true; }
+                            {
+                                menu_changed = true;
+                            }
                         }
                         checked(
                             &mut log,
@@ -3163,6 +3239,7 @@ fn main() -> ! {
                     {
                         checked(&mut log, radio.stop(), 0xE057);
                         let started_at = sample_time(&mut time);
+                        let mdc = signaling::mdc_config(target, slot);
                         checked(
                             &mut log,
                             radio.transmit_with_mdc_limit(
@@ -3170,7 +3247,7 @@ fn main() -> ! {
                                 tx,
                                 started_at,
                                 true,
-                                signaling::mdc_config(target, slot),
+                                mdc,
                                 if cfg!(feature = "channel-tx") {
                                     target.tx_timeout.milliseconds()
                                 } else {
@@ -3179,6 +3256,13 @@ fn main() -> ! {
                             ),
                             0xE059,
                         );
+                        if voice_authorization.is_none() {
+                            tx_tones.begin_ptt_id_trace(
+                                started_at,
+                                mdc,
+                                app.view_ref().roger_name(),
+                            );
+                        }
                         tx_slot = Some(slot);
                         battery_sag.begin_tx(started_at);
                         tx_authorization = voice_authorization.or_else(|| {
@@ -3190,6 +3274,19 @@ fn main() -> ! {
                             )
                             .ok()
                         });
+                        if cfg!(feature = "channel-tx")
+                            && manual_requested
+                            && tx_authorization.is_some()
+                            && (app.view_ref().roger_name().is_some()
+                                || (mdc.unit.is_some()
+                                    && matches!(
+                                        mdc.mode,
+                                        uv98_radio_runtime::mdc1200::Mode::End
+                                            | uv98_radio_runtime::mdc1200::Mode::Both
+                                    )))
+                        {
+                            end_release.arm(launch_ptt);
+                        }
                         current = Some(*tx_profile);
                         last_signal = None;
                     }
@@ -3936,6 +4033,30 @@ fn main() -> ! {
             0xE032,
         );
         let now = sample_time(&mut time);
+        // Retain the latest manual TX report while RX is busy. Logging may
+        // block, so wait for a quiet sample after the fast reply window.
+        #[cfg(not(feature = "pa5-audio"))]
+        if pending_ptt_id_report.is_some()
+            && !reply_window.active()
+            && radio.state() == RfState::Receiving
+            && app.view_ref().screen == Screen::Home
+            && !drawn.pending
+            && quiet_input
+            && !scanner.active()
+            && !scope.active()
+            && !relay_active
+            && !beacon.active()
+            && !aprs_open
+            && now.wrapping_sub(signal_at) < 100
+            && last_signal.is_some_and(|s| {
+                let forced_open = current.is_some_and(|p| p.audio.monitor || p.audio.squelch == 0);
+                position_save::rx_quiet(s.status_0c, s.audio_open, forced_open)
+            })
+        {
+            if let Some(report) = pending_ptt_id_report.take() {
+                event(&mut log, 0x178, report);
+            }
+        }
         if let Some((screen, start, first)) = &mut page_timing {
             if *screen != app.view_ref().screen {
                 page_timing = None;

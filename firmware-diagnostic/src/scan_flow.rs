@@ -153,7 +153,12 @@ impl Scanner {
         }
         if let Some(sample) = sample {
             let hz = sample.frequency_10hz;
-            self.ignore_current = audio_open && app.scan_frequency_ignored(hz);
+            self.ignore_current = audio_open
+                && matches!(
+                    self.scheduler.status().target,
+                    Some(scan::Target::Vfo { .. })
+                )
+                && app.scan_frequency_ignored(hz);
             if let Some((raw, opened)) = self.scheduler.observe_find(sample) {
                 app.record_scan_find(hz, raw, opened, now);
             }

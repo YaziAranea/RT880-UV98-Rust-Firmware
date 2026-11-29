@@ -80,6 +80,18 @@ class DecoderTests(unittest.TestCase):
         self.assertEqual(record["decoded_details"], {
             "screen": 4, "first_render_batch_ms": 8, "drained_ms": 123})
 
+    def test_ptt_trace_separates_bot_and_both_tail_formats(self):
+        record = capture.parse_frame(frame(0x178, (31 << 16) | 15, 1, (1420 << 16) | 6))
+        self.assertEqual(record["label"], "ptt_id_trace")
+        self.assertEqual(record["decoded_details"], {
+            "mdc_bot": {"expected": True, "staged": True, "armed": True,
+                        "tx_finished": True, "arm_ms_from_tx_start": 31},
+            "mdc_eot": {"expected": True, "staged": False, "armed": False,
+                        "tx_finished": False, "arm_ms_from_tx_start": None},
+            "name_eot": {"expected": False, "staged": True, "armed": True,
+                         "tx_finished": False, "arm_ms_from_tx_start": 1420},
+        })
+
     def test_radio018_rx_signal_and_register_readbacks(self):
         d = capture.StreamDecoder()
         records = d.feed(frame(0x174,12640000,(167<<16)|0x0402,7|(90<<8)) +

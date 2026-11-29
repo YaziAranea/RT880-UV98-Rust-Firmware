@@ -1,10 +1,12 @@
 """Package a completed offline diagnostic build, preserving old outputs."""
 import argparse
 import hashlib
+from io import BytesIO
 import json
 from pathlib import Path
 import re
 import struct
+import subprocess
 import tomllib
 import zipfile
 
@@ -26,6 +28,11 @@ LOCALE_FEATURES = {f"locale-{code}": [f"uv98-handheld-ui/locale-{code}"] for cod
 VOICE_FEATURE = "voice-keyer"
 VOICE_DEPS = ["dep:uv98-voice-clip", "uv98-radio-runtime/voice-keyer", "uv98-handheld-app/voice-keyer"]
 CHANNEL_PROFILES = ("channel-tx", VOICE_FEATURE)
+PRIVATE_FIXTURE = "crates/calibration/tests/fixtures/uv98-plus-stock-1.16.bin"
+CAPTURE_NAMES = ("capture_boot_log.py", "test_capture_boot_log.py", "verify_boot_log_emulation.py",
+                 "BOOT-LOG-CAPTURE-RU.txt")
+DOC_NAMES = (("DIAGNOSTIC-IMAGE-RU.txt", "README-RU.txt"),
+             ("RECOVERY-PREPARATION-RU.txt", "RECOVERY-PREPARATION-RU.txt"))
 PROFILES = {
     VOICE_FEATURE: ((0x108, 1, 0x16, 0x564B3033), [CHANNEL_TX_FEATURE, VOICE_FEATURE], "manual FM TX with configurable voice-key delay"),
     "rx": (RX_CANDIDATE_POLICY, [], "RX candidate"),
@@ -275,38 +282,127 @@ def validate_inputs(folder, root, profile="rx"):
             "hardware_qualified": False, "live_test_performed": False}
 
 
+def committed_source_archive(folder, root, elf_data):
+    verification = json.loads((folder / "verification.json").read_text(encoding="utf-8-sig"))
+    commit = verification.get("source_commit")
+    if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit):
+        raise ValueError("Public package needs source provenance from a clean Git build")
+    elf_sha256 = hashlib.sha256(elf_data).hexdigest()
+    if elf_sha256 != verification.get("source_elf_sha256"):
+        raise ValueError("ELF differs from build source provenance")
+
+    def git(*args):
+        try:
+            return subprocess.check_output(
+                ["git", "--no-optional-locks", "-C", str(root), *args], stderr=subprocess.PIPE)
+        except (OSError, subprocess.CalledProcessError) as error:
+            raise ValueError("Public source provenance requires the original Git checkout") from error
+
+    if git("rev-parse", "--show-prefix").strip():
+        raise ValueError("Public source provenance requires the Git checkout root")
+    if git("rev-parse", "HEAD").decode("ascii").strip() != commit:
+        raise ValueError("Current Git source commit differs from the diagnostic build")
+    if git("status", "--porcelain=v1", "--untracked-files=no"):
+        raise ValueError("Public source has tracked changes since the diagnostic build")
+
+    required = {name for name, _ in DOC_NAMES} | {f"tools/boot-log/{name}" for name in CAPTURE_NAMES}
+    contents = {}
+    source_data = BytesIO()
+    with zipfile.ZipFile(BytesIO(git("archive", "--format=zip", commit))) as committed:
+        with zipfile.ZipFile(source_data, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as output:
+            for entry in committed.infolist():
+                name = entry.filename
+                if entry.is_dir() or name == PRIVATE_FIXTURE:
+                    continue
+                data = committed.read(entry)
+                output.writestr(entry, data)
+                if name in required:
+                    contents[name] = data
+    if contents.keys() != required:
+        raise ValueError("Committed source lacks the public documentation or capture helpers")
+    with zipfile.ZipFile(source_data) as output:
+        if output.testzip() is not None:
+            raise ValueError("Public source ZIP readback failed")
+        count = len(output.namelist())
+    provenance = {"commit": commit, "elf_sha256": elf_sha256,
+                  "scope": "local build report, not a signed or reproducible build attestation"}
+    return source_data.getvalue(), contents, count, provenance
+
+
+def package_public(folder, root, runtime):
+    # Re-export only the BIN and machine-readable layout. The debug ELF, map,
+    # transcripts, simulation and private verification JSON stay in the build.
+    elf_data = (folder / f"image/UV98-diag-{VERSION}.elf").read_bytes()
+    source, committed, count, provenance = committed_source_archive(folder, root, elf_data)
+    binary, layout = export(elf_data)
+    files = {
+        f"image/UV98-diag-{VERSION}.bin": binary,
+        "image/image-layout.json": (json.dumps(layout, indent=2) + "\n").encode(),
+        "source.zip": source,
+    }
+    files.update((dest, committed[src]) for src, dest in DOC_NAMES)
+    files.update((f"capture/{name}", committed[f"tools/boot-log/{name}"]) for name in CAPTURE_NAMES)
+    manifest = {"kind": "offline_diagnostic_image_package", "version": VERSION,
+                "device_accessed": False, "flash_performed": False, "hardware_qualified": False,
+                "runtime": runtime,
+                "full_calibration_block_embedded_in_bin": False,
+                "private_calibration_fixture_included": False,
+                "source_provenance": provenance,
+                "source_files": count,
+                "files": [{"path": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+                          for name, data in sorted(files.items())]}
+    files["manifest.json"] = (json.dumps(manifest, indent=2) + "\n").encode()
+    output = Path(str(folder) + ".zip")
+    checksum_path = output.with_suffix(".zip.sha256")
+    generated = [(folder / name, data) for name, data in files.items() if not name.startswith("image/")]
+    for path in [output, checksum_path, folder / "capture", *(path for path, _ in generated)]:
+        if path.exists():
+            raise FileExistsError(path)
+    (folder / "capture").mkdir()
+    for path, data in generated:
+        with path.open("xb") as stream:
+            stream.write(data)
+    with zipfile.ZipFile(output, "x", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+        for name, data in sorted(files.items()):
+            archive.writestr(name, data)
+    with zipfile.ZipFile(output) as archive:
+        if archive.testzip() is not None or any(archive.read(name) != data for name, data in files.items()):
+            raise ValueError("Public package ZIP readback failed")
+    with checksum_path.open("x", encoding="ascii") as stream:
+        stream.write(f"{digest(output)}  {output.name}\n")
+    return {"zip": str(output), "bytes": output.stat().st_size, "sha256": digest(output),
+            "source_files": count, "device_accessed": False, "flash_performed": False}
+
+
 def package(folder, root=ROOT, profile="rx", exclude_private_fixture=False):
     folder, root = folder.resolve(), root.resolve()
     runtime = validate_inputs(folder, root, profile)
+    if exclude_private_fixture:
+        return package_public(folder, root, runtime)
     source_files = [p for name in ("crates", "apps", "firmware", "firmware-diagnostic", "firmware-uart-probe",
                     "tools", "research", "reference", ".cargo", "docs", ".github")
                     for p in (root / name).rglob("*")
                     if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"]
     source_files += [p for p in root.iterdir() if p.is_file() and
                      (p.suffix in (".toml", ".lock", ".ps1", ".txt", ".md") or p.name in (".gitignore", ".gitattributes", "LICENSE"))]
-    private_fixture = (root / "crates/calibration/tests/fixtures/uv98-plus-stock-1.16.bin").resolve()
-    if exclude_private_fixture:
-        source_files = [p for p in source_files if p.resolve() != private_fixture]
-    capture_names = ("capture_boot_log.py", "test_capture_boot_log.py", "verify_boot_log_emulation.py", "BOOT-LOG-CAPTURE-RU.txt")
     capture_source = root / "tools/boot-log"
     if not capture_source.is_dir():
         capture_source = root.parent / "live-hardware"
     with zipfile.ZipFile(folder / "source.zip", "x", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for path in sorted(set(source_files)):
             archive.write(path, path.relative_to(root).as_posix())
-        for name in capture_names:
+        for name in CAPTURE_NAMES:
             if capture_source / name not in source_files:
                 archive.write(capture_source / name, "tools/boot-log/" + name)
     with zipfile.ZipFile(folder / "source.zip") as archive:
         if archive.testzip() is not None:
             raise ValueError("Source ZIP readback failed")
-    for source, name in (("DIAGNOSTIC-IMAGE-RU.txt", "README-RU.txt"),
-                         ("RECOVERY-PREPARATION-RU.txt", "RECOVERY-PREPARATION-RU.txt")):
+    for source, name in DOC_NAMES:
         with (folder / name).open("xb") as stream:
             stream.write((root / source).read_bytes())
     capture = folder / "capture"
     capture.mkdir(exist_ok=False)
-    for name in capture_names:
+    for name in CAPTURE_NAMES:
         source = capture_source / name
         with (capture / name).open("xb") as stream:
             stream.write(source.read_bytes())
@@ -314,8 +410,8 @@ def package(folder, root=ROOT, profile="rx", exclude_private_fixture=False):
                 "device_accessed": False, "flash_performed": False, "hardware_qualified": False,
                 "runtime": runtime,
                 "full_calibration_block_embedded_in_bin": False,
-                "private_calibration_fixture_included": not exclude_private_fixture,
-                "source_files": len(set(source_files)) + sum(capture_source / name not in source_files for name in capture_names),
+                "private_calibration_fixture_included": True,
+                "source_files": len(set(source_files)) + sum(capture_source / name not in source_files for name in CAPTURE_NAMES),
                 "files": [{"path": p.relative_to(folder).as_posix(), "bytes": p.stat().st_size,
                            "sha256": digest(p)} for p in sorted(folder.rglob("*")) if p.is_file()]}
     with (folder / "manifest.json").open("x", encoding="utf-8") as stream:
@@ -345,7 +441,7 @@ def main():
     parser.add_argument("build_directory", type=Path)
     parser.add_argument("--profile", choices=tuple(PROFILES), default="rx")
     parser.add_argument("--exclude-private-fixture", action="store_true",
-                        help="omit the personal calibration fixture from source.zip and mark the manifest")
+                        help="package only approved public files from a clean, verified Git build")
     args = parser.parse_args()
     print(json.dumps(package(args.build_directory, profile=args.profile,
                              exclude_private_fixture=args.exclude_private_fixture), indent=2))

@@ -2078,7 +2078,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(app.status().view.spectrum_cursor, manual_cursor);
     assert_eq!(app.status().view.spectrum_rx_bin(), 42);
     frames.push(capture(
-        &mut app, &panel, output, "53b-SIMULATED-cursor-and-received-peak.png",
+        &mut app,
+        &panel,
+        output,
+        "53b-SIMULATED-cursor-and-received-peak.png",
         milliseconds.get(),
     )?);
     app.set_spectrum_listening(false).unwrap();
@@ -2208,14 +2211,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             before[..] != panel.borrow().pixels[190 * WIDTH..254 * WIDTH],
             "held carrier froze the waterfall at observation {sequence}"
         );
-        for (original, current) in history_before_listen.chunks_exact(WIDTH)
+        for (original, current) in history_before_listen
+            .chunks_exact(WIDTH)
             .zip(panel.borrow().pixels[190 * WIDTH..254 * WIDTH].chunks_exact(WIDTH))
         {
             assert_eq!(original[12..held_x.start], current[12..held_x.start]);
             assert_eq!(original[held_x.end..228], current[held_x.end..228]);
         }
         let name = format!("57-held-{sequence:02}.png");
-        frames.push(capture(&mut app, &panel, output, &name, milliseconds.get())?);
+        frames.push(capture(
+            &mut app,
+            &panel,
+            output,
+            &name,
+            milliseconds.get(),
+        )?);
     }
     // Overlay must still say audio is on and must not stop Listen.
     assert_eq!(tap_request(&mut app, &mut now, Key::Menu), None);

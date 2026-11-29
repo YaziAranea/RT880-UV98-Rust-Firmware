@@ -36,8 +36,9 @@ try {
     [string[]]$prefix = @()
     if ($runner -eq 'rtk') { $prefix = @('cargo') }
     Invoke-Checked $runner ($prefix + @('test','--locked','-p','uv98-calibration-edit','-p','uv98-codeplug','-p','uv98-cps-core','-p','uv98-radio-read','-p','uv98-cps','--target',$hostTriple))
-    Invoke-Checked $runner ($prefix + @('build','--locked','-p','uv98-cps','--release','--target',$hostTriple))
-    $exe = Join-Path $projectRoot "target\$hostTriple\release\uv98-cps.exe"
+    . (Join-Path $PSScriptRoot 'tools/cargo-build-output.ps1')
+    $built = Get-CargoBuildOutput -Binary 'uv98-cps' -BuildArgs @('--locked','-p','uv98-cps','--release','--target',$hostTriple)
+    $exe = $built.Executable
     $portable = Join-Path $projectRoot 'target\cps-portable'
     New-Item -ItemType Directory -Path $portable -Force | Out-Null
     Copy-Item -LiteralPath $exe -Destination (Join-Path $portable 'UV98-CPS.exe')

@@ -155,7 +155,13 @@ mod tests {
         assert!(!lead_in_ready(None, 0, confirmed, true, true));
         assert!(lead_in_ready(Some(confirmed), 0, confirmed, true, true));
         // Crossing a millisecond boundary by one cycle is not a full millisecond.
-        assert!(!lead_in_ready(Some(confirmed), 1, confirmed + 1, true, true));
+        assert!(!lead_in_ready(
+            Some(confirmed),
+            1,
+            confirmed + 1,
+            true,
+            true
+        ));
         for delay in [1u16, 437, 3_000] {
             let due = confirmed + u32::from(delay) * CYCLES_PER_MS;
             assert!(!lead_in_ready(Some(confirmed), delay, due - 1, true, true));

@@ -229,7 +229,10 @@ fn automatic_capture_at_the_edge_preserves_the_manual_cursor_and_its_arrow() {
         ..Panel::default()
     };
     let mut app = App::new(
-        Memory::new(), panel, NoDelay, Timing::new(30, 600).unwrap(),
+        Memory::new(),
+        panel,
+        NoDelay,
+        Timing::new(30, 600).unwrap(),
         PRESERVED_CALIBRATION_SHA256,
     );
     app.start(0).unwrap();
@@ -264,7 +267,9 @@ fn automatic_capture_at_the_edge_preserves_the_manual_cursor_and_its_arrow() {
     drain_spectrum_rows(&mut app);
     grid.state = SpectrumState::Listening;
     grid.plot.held_sample = Some(HeldSample {
-        bin: 0, raw: 57, sequence: NonZeroU32::MIN,
+        bin: 0,
+        raw: 57,
+        sequence: NonZeroU32::MIN,
     });
     assert!(app.set_spectrum(grid).unwrap());
     drain_spectrum_rows(&mut app);

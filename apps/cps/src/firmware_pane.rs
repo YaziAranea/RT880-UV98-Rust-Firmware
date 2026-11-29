@@ -84,7 +84,7 @@ impl FirmwarePane {
         self.receiver.is_some()
     }
 
-    fn has_voice_edits(&self) -> bool {
+    pub(crate) fn has_voice_edits(&self) -> bool {
         self.voice.pending()
             || self
                 .image

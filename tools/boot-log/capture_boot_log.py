@@ -46,6 +46,7 @@ STAGES = {
     0x175: "receive_gain_audio_registers",
     0x176: "loop_work_and_redraw_backlog",
     0x177: "ui_page_paint",
+    0x178: "ptt_id_trace",
     0xE001: "error_watchdog_feed", 0xE002: "error_zero_constant",
     0xE00F: "error_early_quiesce", 0xE010: "error_initialize",
     0xE011: "error_mcu_peripherals_taken", 0xE012: "error_core_peripherals_taken",
@@ -151,6 +152,13 @@ def parse_frame(raw):
             "max_redraw_backlog_ms": c}
     elif code == 0x177:
         result["decoded_details"] = {"screen": a, "first_render_batch_ms": b, "drained_ms": c}
+    elif code == 0x178:
+        result["decoded_details"] = {
+            kind: {"expected": bool(word & 1), "staged": bool(word & 2),
+                   "armed": bool(word & 4), "tx_finished": bool(word & 8),
+                   "arm_ms_from_tx_start": word >> 16 if word & 4 else None}
+            for kind, word in zip(("mdc_bot", "mdc_eot", "name_eot"), (a, b, c))
+        }
     return result
 
 

@@ -44,12 +44,12 @@ use navigation::{current_setting_label, setting_options, MENU_LABEL_X, SHIFT_TX_
 pub use navigation::{
     menu_group_label, menu_item_rows, menu_label, shortcut_label, side_action_label, MenuCache,
 };
-#[path = "scan_pages.rs"]
-mod scan_pages;
 #[path = "font.rs"]
 mod font;
 #[path = "frequency_font.rs"]
 mod frequency_font;
+#[path = "scan_pages.rs"]
+mod scan_pages;
 #[path = "utility.rs"]
 mod utility;
 pub use utility::ShortwaveScope;
@@ -545,7 +545,11 @@ pub fn render_home_channel_digit<B: DisplayBus, D: Delay>(
     let x = 6 + HOME_DIGIT_LEFT_MARGIN + u16::from(place) * 27 + dot * 12;
     let top = home_frequency_rows(slot).0;
     let byte = frequency(value).bytes[usize::from(place) + usize::from(dot)];
-    let glyph = if byte == b'-' { 11 } else { usize::from(byte - b'0') };
+    let glyph = if byte == b'-' {
+        11
+    } else {
+        usize::from(byte - b'0')
+    };
     // Four raster lines fit in 176 bytes and share one synchronous SPI burst.
     const LINES: usize = 4;
     const { assert!(HOME_DIGIT_HEIGHT as usize % LINES == 0) };
@@ -558,7 +562,11 @@ pub fn render_home_channel_digit<B: DisplayBus, D: Delay>(
         for (dy, line) in tile.chunks_exact_mut(usize::from(count)).enumerate() {
             let bitmap = frequency_font::row(glyph, y + dy);
             for (dx, pixel) in line.iter_mut().enumerate() {
-                *pixel = home_digit_pixel(bitmap, usize::from(first + HOME_DIGIT_LEFT_MARGIN) + dx, &ACTIVE_DIGITS);
+                *pixel = home_digit_pixel(
+                    bitmap,
+                    usize::from(first + HOME_DIGIT_LEFT_MARGIN) + dx,
+                    &ACTIVE_DIGITS,
+                );
             }
         }
         display.write_pixels(tile).map_err(RenderError::Display)?;
@@ -843,7 +851,7 @@ fn header(row: u16, out: &mut Row<'_>, model: &Model<'_>) {
         rect(row, out, 173, 16, 60, 10, color::WARNING);
         text(row, out, 187, 18, 1, "\x1f041", color::BACKGROUND);
     } else {
-        text(row, out, 212, 18, 1, VERSION_SHORT, color::MUTED);
+        text(row, out, VERSION_X, 18, 1, VERSION_SHORT, color::MUTED);
     }
     battery(row, out, model.battery_mv);
     radio_banner(row, out, model);
@@ -1341,7 +1349,7 @@ pub const VERSION: &str = "0.1.8-r54";
 #[cfg(feature = "pa5-audio")]
 pub const VERSION: &str = "R55-CT";
 #[cfg(all(feature = "voice-keyer", not(feature = "pa5-audio")))]
-pub const VERSION: &str = "R59";
+pub const VERSION: &str = "R59.2";
 /// Header has a fixed 42 px slot; About shows the full string.
 #[cfg(not(any(feature = "pa5-audio", feature = "voice-keyer")))]
 pub const VERSION_SHORT: &str = "R54";
@@ -1349,6 +1357,8 @@ pub const VERSION_SHORT: &str = "R54";
 pub const VERSION_SHORT: &str = "PA5";
 #[cfg(all(feature = "voice-keyer", not(feature = "pa5-audio")))]
 pub const VERSION_SHORT: &str = VERSION;
+// ASCII revision labels use six pixels per character, including spacing.
+const VERSION_X: usize = WIDTH - 10 - 6 * VERSION_SHORT.len();
 
 fn crossband(row: u16, out: &mut Row<'_>, view: &View) {
     let (status, tint) = match view.crossband_probe {
@@ -1603,11 +1613,27 @@ fn spectrum_menu_overlay(
     let index = (row - GRAPH_TOP) / STEP;
     let y = GRAPH_TOP + index * STEP;
     let selected = index as u8 == model.view.spectrum_option;
-    let background = if selected && row < y + BAND { color::ACCENT } else { color::PANEL };
+    let background = if selected && row < y + BAND {
+        color::ACCENT
+    } else {
+        color::PANEL
+    };
     out[GRAPH_X..GRAPH_X + GRAPH_WIDTH].fill(background);
     if (y + 4..y + 11).contains(&row) {
-        let foreground = if selected { color::BACKGROUND } else { color::TEXT };
-        text(row, out, 18, y + 4, 1, SPECTRUM_MENU_LABELS[usize::from(index)], foreground);
+        let foreground = if selected {
+            color::BACKGROUND
+        } else {
+            color::TEXT
+        };
+        text(
+            row,
+            out,
+            18,
+            y + 4,
+            1,
+            SPECTRUM_MENU_LABELS[usize::from(index)],
+            foreground,
+        );
         let value = spectrum_menu_value(model, view, index as u8);
         text(row, out, 148, y + 4, 1, value.as_str(), foreground);
     }
@@ -2885,15 +2911,7 @@ fn about(row: u16, out: &mut Row<'_>) {
         text(row, out, 16, y, 1, label, color::MUTED);
     }
     #[cfg(feature = "voice-keyer")]
-    text(
-        row,
-        out,
-        16,
-        226,
-        1,
-        "\x1f1AC",
-        color::ACCENT,
-    );
+    text(row, out, 16, 226, 1, "\x1f1AC", color::ACCENT);
 }
 
 fn notice_label(value: Notice) -> Option<&'static str> {
@@ -3304,7 +3322,11 @@ const fn home_digit_palette(ink: u16, base: u16) -> [u16; 4] {
 const ACTIVE_DIGITS: [u16; 4] = home_digit_palette(color::ACCENT, color::PANEL);
 const PEER_DIGITS: [u16; 4] = home_digit_palette(color::TEXT, color::BACKGROUND);
 
-fn home_digit_pixel(bitmap: &[u8; frequency_font::INK_BYTES], column: usize, palette: &[u16; 4]) -> u16 {
+fn home_digit_pixel(
+    bitmap: &[u8; frequency_font::INK_BYTES],
+    column: usize,
+    palette: &[u16; 4],
+) -> u16 {
     palette[usize::from(bitmap[column / 4] >> ((column % 4) * 2) & 3)]
 }
 
@@ -6409,7 +6431,7 @@ mod tests {
         );
         #[cfg(not(any(feature = "pa5-audio", feature = "voice-keyer")))]
         assert_eq!(VERSION.rsplit_once("-r").unwrap().1, &VERSION_SHORT[1..]);
-        assert!(212 + text_width(VERSION_SHORT, 1) <= WIDTH - 10);
+        assert!(VERSION_X + text_width(VERSION_SHORT, 1) <= WIDTH - 10);
         assert!(16 + text_width("ВЕРСИЯ ", 2) + text_width(VERSION, 2) <= WIDTH - 8);
         let mut old = model(Screen::Shortcuts);
         old.view.binding_index = 8;

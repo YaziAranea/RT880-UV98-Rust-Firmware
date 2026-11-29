@@ -84,11 +84,21 @@ Use real local paths and a new output directory for each language. Select `-Lang
 
 ## Public packaging
 
-Use `--exclude-private-fixture` with `tools/package_diagnostic_image.py` when preparing a shareable source archive. The legacy packager otherwise includes the owner's fixture in `source.zip`. That switch alone is not a public-release privacy or licensing audit: inspect archive entries, logs and reports as well.
+For a shareable diagnostic ZIP, run `build-diagnostic-image.ps1` from a clean Git commit and pass `--exclude-private-fixture` to `tools/package_diagnostic_image.py`. The packager checks the recorded commit and ELF digest, then exports committed source and a fixed set of files for distribution. The device preview, build logs and debug ELF stay in the local build directory. Rebuild older diagnostic directories that lack the commit and ELF digest. Review the committed material before distribution. The default diagnostic package is local and can contain the owner's fixture.
 
 Keep a compatible CPS catalog with each flashable BIN. The public kit excludes manufacturer recovery firmware and personal calibration, NOR and codeplug files. The [getting-started guide](docs/GETTING-STARTED.en.md#where-to-get-the-stock-recovery-file) links the separate stock recovery file and its hash.
 
 ### Optional runtime UART diagnostics
+
+R59.1 reports manual PTT identification in frame `0x178` after returning
+to quiet RX. Each of its three words describes a numeric beginning ID, a
+numeric ending ID, or a stock name, in that order. Bits 0–3 mark the expected
+packet, accepted modem setup, BK4819 arm, and observed TX-finished interrupt.
+Bits 16–31 give milliseconds from TX request to arm, capped at 65535.
+Only the latest pending report is retained. An exhausted UART frame budget
+or continuously busy RX can leave a capture without this frame.
+R59.2 uses the hardware carrier indication to recognize idle RX while the
+speaker is held open by monitor mode or a squelch setting of zero.
 
 The firmware feature `verbose-runtime` enables key snapshots (0x132), extra
 RX/register snapshots (0x174/0x175), and timing/profiling frames (0x172/0x176).

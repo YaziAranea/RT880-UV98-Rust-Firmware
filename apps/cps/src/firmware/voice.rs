@@ -70,9 +70,10 @@ pub(super) fn layout(bytes: &[u8]) -> Option<Layout> {
         POLICY_VK03 => {
             // Compressed nibbles and unused padding may both spell CONFIG_MAGIC.
             // A marker crossing the slot boundary is still invalid.
-            let at = unique(offsets(bytes, CONFIG_MAGIC).filter(|&at| {
-                !(at >= clip && at + CONFIG_MAGIC.len() <= clip + SLOT_BYTES)
-            }))?;
+            let at = unique(
+                offsets(bytes, CONFIG_MAGIC)
+                    .filter(|&at| !(at >= clip && at + CONFIG_MAGIC.len() <= clip + SLOT_BYTES)),
+            )?;
             if !writable(at, CONFIG_BYTES)
                 || overlap(at, CONFIG_BYTES, clip, SLOT_BYTES)
                 || overlap(at, CONFIG_BYTES, policy, POLICY_BYTES)

@@ -129,7 +129,10 @@ fn hardware_sample_reaches_the_journal_and_marked_first_vfo_point_is_not_tuned()
 }
 
 #[test]
-fn priority_visit_waits_for_closed_audio_and_can_be_skipped_until_restart() {
+fn priority_visit_waits_for_closed_audio_even_with_matching_vfo_marks_and_can_be_skipped() {
+    use uv98_radio_runtime::{Audio, Signal};
+    use uv98_rf_sequence::Modulation;
+
     let mut memory = Memory::new();
     add_channel(&mut memory, 2, 43_350_000);
     add_channel(&mut memory, 7, 43_375_000);
@@ -147,6 +150,33 @@ fn priority_visit_waits_for_closed_audio_and_can_be_skipped_until_restart() {
     event(&mut app, InputEvent::Short(Key::Menu));
     assert_eq!(app.scan_zone_priority(), Some(20));
 
+    for frequency in [14_550_000, 43_400_000] {
+        app.record_scan_find(frequency, 170, true, 0);
+        menu(&mut app, controller::MenuItem::ScanJournal);
+        event(&mut app, InputEvent::Short(Key::Hash));
+        event(&mut app, InputEvent::Hold(Key::Exit));
+        assert!(app.scan_frequency_ignored(frequency));
+    }
+    let open_sample = |frequency| {
+        scan::FindSample::measured(
+            frequency,
+            Signal {
+                rssi: 170,
+                squelch_open: true,
+                audio_open: true,
+                status_0c: 2,
+                am_gain_index: 0,
+            },
+            Audio {
+                modulation: Modulation::Fm,
+                gain: 4,
+                dac: 4,
+                squelch: 2,
+                monitor: false,
+                tone_required: false,
+            },
+        )
+    };
     let mut scanner = Scanner::new();
     assert!(start(&mut app, &mut scanner, 0));
     assert_eq!(app.status().view.channel, Some(0));
@@ -164,13 +194,16 @@ fn priority_visit_waits_for_closed_audio_and_can_be_skipped_until_restart() {
     assert_eq!(app.status().view.scan, ScanState::Running);
     assert!(!scanner.awaiting_tune());
     for now in [3, 155, 2000] {
-        assert!(!tick(
-            &mut app,
-            &mut scanner,
-            now,
-            RadioState::Receiving,
-            true
-        ));
+        assert!(!scanner
+            .advance(
+                &mut app,
+                now,
+                RadioState::Receiving,
+                true,
+                Some(open_sample(14_550_000))
+            )
+            .unwrap());
+        app.set_scan_paused(scanner.paused()).unwrap();
         assert_eq!(app.status().view.scan, ScanState::Paused);
         assert_eq!(app.status().view.channel, Some(0));
     }
@@ -199,13 +232,16 @@ fn priority_visit_waits_for_closed_audio_and_can_be_skipped_until_restart() {
     ));
     assert_eq!(app.status().view.channel, Some(20));
 
-    assert!(!tick(
-        &mut app,
-        &mut scanner,
-        resume_at + 1,
-        RadioState::Receiving,
-        true
-    ));
+    assert!(!scanner
+        .advance(
+            &mut app,
+            resume_at + 1,
+            RadioState::Receiving,
+            true,
+            Some(open_sample(43_400_000))
+        )
+        .unwrap());
+    app.set_scan_paused(scanner.paused()).unwrap();
     let skip = event(&mut app, InputEvent::Short(Key::Star));
     assert_eq!(skip.request, Some(Request::SkipScanTarget));
     assert!(!skip.ptt_tx_requested);
@@ -490,12 +526,68 @@ fn either_side_bound_to_scan_can_start_hold_and_stop_without_arming_ptt() {
 }
 
 #[test]
+fn unsupported_imported_rx_channels_stay_in_the_catalog_but_out_of_scan() {
+    let mut memory = Memory::new();
+    for channel in [2, 7, 11, 12, 13, 20] {
+        add_channel(&mut memory, channel, 43_350_000 + channel as u32 * 100);
+    }
+    let base = |index| CHANNELS_ADDRESS as usize + index * CHANNEL_LEN;
+    // Such bytes can come from stock CPS or an imported working copy.
+    memory.bytes[base(2) + 6..base(2) + 10].copy_from_slice(&70_000_000u32.to_le_bytes());
+    memory.bytes[base(7) + 4..base(7) + 6].copy_from_slice(&0xffffu16.to_le_bytes());
+    memory.bytes[base(11)] = 7;
+    memory.bytes[base(12) + 3] = 7;
+    memory.bytes[base(13) + 18] = 0xe0;
+    // This record has a supported RX half. An invalid TX frequency must not
+    // hide it from scan.
+    memory.bytes[base(20) + 10..base(20) + 14].copy_from_slice(&70_000_000u32.to_le_bytes());
+    add_zone(&mut memory, 0, b"Mixed", &[0, 2, 7, 11, 12, 13, 20]);
+    add_zone(&mut memory, 1, b"Unsupported", &[2, 7, 11, 12, 13]);
+    let original = memory.bytes.clone();
+    let mut app = app(memory, PRESERVED_CALIBRATION_SHA256);
+    app.start(0).unwrap();
+    let mut scanner = Scanner::new();
+    assert!(start(&mut app, &mut scanner, 1));
+    assert_eq!(app.status().view.channel, Some(20));
+    scanner.stop(&mut app).unwrap();
+
+    menu(&mut app, controller::MenuItem::Zones);
+    event(&mut app, InputEvent::Short(Key::Down));
+    event(&mut app, InputEvent::Short(Key::Menu));
+    assert_eq!(app.status().view.zone, Some(0));
+    assert!(start(&mut app, &mut scanner, 2));
+    assert_eq!(app.status().view.channel, Some(20));
+    scanner.stop(&mut app).unwrap();
+
+    for channel in [13, 12, 11, 7, 2] {
+        event(&mut app, InputEvent::Short(Key::Up));
+        assert_eq!(app.status().view.channel, Some(channel));
+        assert!(app.selected_channel().unwrap().is_active());
+    }
+    menu(&mut app, controller::MenuItem::ScanPriority);
+    event(&mut app, InputEvent::Short(Key::Down));
+    event(&mut app, InputEvent::Short(Key::Menu));
+    assert_eq!(app.status().view.notice, Notice::ScanChannelExcluded);
+    assert_eq!(app.scan_zone_priority(), None);
+
+    menu(&mut app, controller::MenuItem::Zones);
+    event(&mut app, InputEvent::Short(Key::Down));
+    event(&mut app, InputEvent::Short(Key::Menu));
+    assert_eq!(app.status().view.zone, Some(1));
+    assert!(!start(&mut app, &mut scanner, 3));
+    assert!(!scanner.active());
+    assert_eq!(app.status().view.scan, ScanState::Stopped);
+    let (memory, _) = app.into_parts();
+    assert_eq!(memory.bytes, original);
+}
+
+#[test]
 fn codeplug_exclusions_apply_to_all_zone_and_priority_without_hiding_manual_channels() {
     let mut memory = Memory::new();
     for channel in [2, 7, 11, 20] {
         add_channel(&mut memory, channel, 43_350_000 + channel as u32 * 100);
     }
-    use uv98_codeplug::channels::{patch_record, ChannelPatch};
+    use uv98_codeplug::channels::{patch_record, ChannelPatch, OperationMode};
     for (channel, patch) in [
         (
             2,

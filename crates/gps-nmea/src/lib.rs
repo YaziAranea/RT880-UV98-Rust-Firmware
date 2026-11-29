@@ -117,6 +117,7 @@ pub struct Parser {
     awaiting_lf: bool,
     last: Option<Report>,
     motion: Option<MotionFix>,
+    gga_satellites: Option<(u32, u8)>,
 }
 
 impl Parser {
@@ -128,6 +129,7 @@ impl Parser {
             awaiting_lf: false,
             last: None,
             motion: None,
+            gga_satellites: None,
         }
     }
     pub const fn buffered_len(&self) -> usize {
@@ -164,6 +166,13 @@ impl Parser {
         (max_age_ms < HALF_CLOCK && age <= max_age_ms).then_some(fix)
     }
 
+    /// Satellites in use from the latest GGA with a fix. RMC provides no
+    /// satellite count and cannot replace or refresh this observation.
+    pub fn satellite_snapshot(&self, now_ms: u32, max_age_ms: u32) -> Option<u8> {
+        let (at, count) = self.gga_satellites?;
+        (max_age_ms < HALF_CLOCK && now_ms.wrapping_sub(at) <= max_age_ms).then_some(count)
+    }
+
     /// Each byte performs bounded work. A new '$' resynchronizes immediately;
     /// overflow discards the partial sentence until another '$'. No partial,
     /// malformed or unsupported sentence overwrites the last accepted report.
@@ -197,6 +206,12 @@ impl Parser {
                     } else {
                         if report.kind == Kind::Rmc || !report.valid {
                             self.motion = motion;
+                        }
+                        if report.kind == Kind::Gga {
+                            self.gga_satellites = report
+                                .satellites
+                                .filter(|_| report.valid)
+                                .map(|count| (now_ms, count));
                         }
                         self.last = Some(report);
                         Event::Accepted(report)

@@ -67,6 +67,29 @@ fn fixed_known_checksums_coordinates_and_metadata() {
 }
 
 #[test]
+fn satellite_count_keeps_gga_age_after_rmc_and_clears_on_gga_loss() {
+    let mut parser = Parser::new();
+    let at = u32::MAX - 100;
+    accepted(&mut parser, GGA, at);
+    accepted(&mut parser, RMC, 100);
+    assert_eq!(parser.last_report().unwrap().satellites, None);
+    assert_eq!(parser.satellite_snapshot(at.wrapping_sub(1), 800), None);
+    assert_eq!(parser.satellite_snapshot(699, 800), Some(8));
+    assert_eq!(parser.satellite_snapshot(700, 800), None);
+    assert!(parser.snapshot(700, 800).is_some());
+
+    accepted(&mut parser, GGA, 701);
+    let loss = sentence("GPGGA,123520,,,,,0,00,,,,,,,");
+    assert!(!accepted(&mut parser, &loss, 702).valid);
+    accepted(&mut parser, RMC, 703);
+    assert_eq!(parser.satellite_snapshot(703, 800), None);
+
+    accepted(&mut parser, GGA, 704);
+    assert_eq!(parser.satellite_snapshot(704, 800), Some(8));
+    assert_eq!(Parser::new().satellite_snapshot(704, 800), None);
+}
+
+#[test]
 fn motion_keeps_the_exact_rmc_position_and_age_across_valid_gga() {
     let mut parser = Parser::new();
     let rmc_at = u32::MAX - 100;

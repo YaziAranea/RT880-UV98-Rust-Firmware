@@ -114,6 +114,31 @@ pub enum Error {
     Power,
 }
 
+/// A memory-scan target always clears reverse, so only the stored RX half
+/// needs a supported frequency and tone. The channel remains in the catalog.
+pub fn channel_scan_eligible(channel: Channel<'_>) -> bool {
+    channel.is_active()
+        && channel.scan_add()
+        && matches!(
+            channel.operation_mode(),
+            Some(OperationMode::ReceiveTransmit | OperationMode::ReceiveOnly)
+        )
+        && matches!(channel.raw()[0], 0 | 1)
+        && channel.bandwidth().is_some()
+        && validate_rx_fields(
+            channel.rx_frequency_code(),
+            channel.rx_tone_raw(),
+            channel.raw()[18] >> 5,
+        )
+        .is_ok()
+}
+
+fn validate_rx_fields(frequency: u32, tone: u16, tone_mode: u8) -> Result<(), Error> {
+    uv98_rf_sequence::tone(tone, tone_mode).map_err(|_| Error::Tone)?;
+    range(frequency).ok_or(Error::Frequency)?;
+    Ok(())
+}
+
 pub fn profile(
     view: View,
     channel: Option<Channel<'_>>,
@@ -214,8 +239,7 @@ pub fn profile(
     let receive = if mode == OperationMode::TransmitOnly {
         None
     } else {
-        uv98_rf_sequence::tone(rx_tone, tone_mode).map_err(|_| Error::Tone)?;
-        range(rx).ok_or(Error::Frequency)?;
+        validate_rx_fields(rx, rx_tone, tone_mode)?;
         Some(RxRequest {
             frequency_10hz: rx,
             width,

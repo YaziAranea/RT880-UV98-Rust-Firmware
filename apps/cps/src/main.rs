@@ -483,6 +483,13 @@ impl App {
             });
         }
     }
+    fn needs_confirmation(&self, action: Action) -> bool {
+        self.pending_form()
+            || self.unsaved()
+            || (matches!(action, Action::Close)
+                && (self.calibrations.unsaved() || self.firmware.has_voice_edits()))
+            || matches!(action, Action::Reset)
+    }
     fn request_action(&mut self, action: Action, ctx: &egui::Context) {
         if self.firmware.busy() {
             self.firmware.close_blocked();
@@ -499,11 +506,7 @@ impl App {
             );
             return;
         }
-        if self.pending_form()
-            || self.unsaved()
-            || (matches!(action, Action::Close) && self.calibrations.unsaved())
-            || matches!(action, Action::Reset)
-        {
+        if self.needs_confirmation(action) {
             self.pending_action = Some(action);
         } else {
             self.perform_action(action, ctx);
@@ -1395,6 +1398,7 @@ impl App {
             } else {
                 if self.pending_form() { ui.label(tr!(language, "В форме есть неприменённые правки. Они будут потеряны.", "The form has unapplied edits. They will be lost.", "Das Formular enthält nicht übernommene Änderungen. Diese gehen verloren.")); }
                 if self.unsaved() { ui.label(tr!(language, "Последние применённые изменения ещё не сохранены в отдельную копию.", "The latest applied changes have not been saved to a separate copy.", "Die letzten übernommenen Änderungen wurden noch nicht als separate Kopie gespeichert.")); }
+                if matches!(action, Action::Close) && self.firmware.has_voice_edits() { ui.label(tr!(language, "Голосовая запись или настройки кнопки ещё не сохранены в BIN.", "The voice recording or key settings have unsaved changes.", "Die Sprachaufnahme oder die Tasteneinstellungen sind noch nicht gespeichert.")); }
                 if matches!(action, Action::Close) && self.calibrations.unsaved() { ui.label(tr!(language, "Есть несохранённая рабочая копия калибровок. Сохраните её на вкладке «Калибровки» перед закрытием.", "Calibration working copy is unsaved. Save it on the Calibration tab before closing.", "Die Arbeitskopie der Kalibrierung ist ungespeichert. Vor dem Schließen im Reiter Kalibrierung speichern.")); }
                 ui.label(if matches!(action, Action::Close) { tr!(language, "Закрыть приложение без сохранения?", "Close the application without saving?", "Anwendung ohne Speichern schließen?") } else { tr!(language, "Продолжить открытие другого файла без сохранения текущих правок?", "Open another file without saving current edits?", "Andere Datei öffnen, ohne die aktuellen Änderungen zu speichern?") });
             }
@@ -1429,7 +1433,7 @@ impl eframe::App for App {
                 self.radio.cancel();
                 self.pending_action = None;
                 self.message(msg!("Чтение отменяется. Дождитесь завершения и закрытия COM-порта, затем закройте окно снова.", "Reading is being cancelled. Wait for completion and COM port closure, then close the window again.", "Lesen wird abgebrochen. Abschluss und Schließen des COM-Ports abwarten, dann das Fenster erneut schließen."), true);
-            } else if self.pending_form() || self.unsaved() || self.calibrations.unsaved() {
+            } else if self.needs_confirmation(Action::Close) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.pending_action = Some(Action::Close);
             }
