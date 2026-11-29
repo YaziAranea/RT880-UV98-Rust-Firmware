@@ -6,7 +6,7 @@
 
 Diese Anleitung beschreibt die erste Vorbereitung eines UV-98 Plus / der untersuchten RT-880-Plattform. **Die Originaldaten zunächst mit installierter Originalfirmware auslesen. Erst nach der Kompatibilitätsprüfung ein Firmware-Image wählen.** Die Sicherung ist auch ohne Installation der Rust-Firmware möglich.
 
-R58-SC5 bietet getrennte BINs für RU, EN und DE. Ein vollständiges Firmware-Update löscht das Einstellungsjournal samt gespeicherter A/B-Position. [Versionsseite](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r58-sc5) · [Versionshinweise R58-SC5](../RELEASE-NOTES-R58-SC5.md#deutsch) · [Sprachtaste einrichten](../RELEASE-NOTES-R57.md#deutsch)
+R59 bietet getrennte BINs für RU, EN und DE. Ein vollständiges Firmware-Update löscht das Einstellungsjournal samt gespeicherter A/B-Position. [Versionsseite](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r59) · [Versionshinweise R59](../RELEASE-NOTES-R59.md#deutsch) · [Sprachtaste einrichten](../RELEASE-NOTES-R57.md#deutsch)
 
 ## 1. Funkgerät und Ordner vorbereiten
 
@@ -15,7 +15,7 @@ R58-SC5 bietet getrennte BINs für RU, EN und DE. Ein vollständiges Firmware-Up
 3. Mit der originalen CPS für das eigene Modell das Gerät auslesen und die ursprüngliche `.880dmf`- oder `.98pdmf`-Datei speichern. Eine vorhandene Originaldatei wie `999.880dmf` unverändert aufbewahren.
 4. Original-CPS, Radio Tuning Software und andere Programme schließen, die das Kabel verwenden. Vor dem ersten Auslesen mit unserer CPS das Gerät für 3 Sekunden ausschalten und wieder normal starten.
 5. Einen Ordner anlegen, etwa `Dokumente/UV98-backup-2026-11-16`. Sinnvolle Unterordner: `01-original`, `02-calibration`, `03-nor`, `04-settings`, `05-recovery`. Die ursprüngliche CPS-Datei in `01-original` ablegen.
-6. [CPS 0.11.0 für Windows](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r58-sc5/UV98-CPS-0.11.0.zip) oder das [R58-SC5-Komplettpaket](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r58-sc5/R58-SC5-RT880-UV98.zip) entpacken. `libunwind.dll` neben `UV98-CPS.exe` belassen. CPS starten, unter **Язык / Language / Sprache** die Option **Deutsch** wählen und **Sicherungen** öffnen. Den tatsächlichen COM-Port über **Liste aktualisieren → Verfügbare Ports** wählen. Portnummern in älteren Screenshots und Protokollen können abweichen.
+6. [CPS 0.11.0 für Windows](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/UV98-CPS-0.11.0.zip) oder das [R59-Komplettpaket](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/R59-RT880-UV98.zip) entpacken. `libunwind.dll` neben `UV98-CPS.exe` belassen. CPS starten, unter **Язык / Language / Sprache** die Option **Deutsch** wählen und **Sicherungen** öffnen. Den tatsächlichen COM-Port über **Liste aktualisieren → Verfügbare Ports** wählen. Portnummern in älteren Screenshots und Protokollen können abweichen.
 
 Die Sprachwahl ist stets in der Symbolleiste sichtbar. Alle acht Reiter und bereits angezeigte Statusmeldungen wechseln sofort die Sprache. Ungespeicherte Änderungen bleiben erhalten. CPS speichert die Sprachwahl im Windows-Benutzerprofil. Titel und Filter der Dateidialoge folgen der CPS-Sprache. Die Standardschaltflächen folgen der Windows-Sprache.
 
@@ -79,11 +79,11 @@ Die Datei mit dem Namen `RT-880_Upgrade_V1_16_250915.bin` im Ordner `recovery` n
 
 ## 4. Kompatibilität vor dem Flashen prüfen
 
-R58-SC5 ist für das untersuchte AT32F423-Platinenprofil vorgesehen. Vor dem Flashen die Platinenrevision prüfen. Die öffentlichen R58-SC5-BINs enthalten einen Nullwert für den Kalibrierungs-Hash. CPS setzt den Hash des eigenen Geräts ein, wenn es das persönliche Image aus der Sicherung vorbereitet.
+R59 ist für das untersuchte AT32F423-Platinenprofil vorgesehen. Vor dem Flashen die Platinenrevision prüfen. Die öffentlichen R59-BINs enthalten einen Nullwert für den Kalibrierungs-Hash. CPS setzt den Hash des eigenen Geräts ein, wenn es das persönliche Image aus der Sicherung vorbereitet.
 
 Für eine bestätigte kompatible Platine eine persönliche BIN vorbereiten. **Ein Rust-Compiler wird dafür nicht benötigt.**
 
-1. Die ursprüngliche R58-SC5-BIN für die gewünschte Sprache aus dem Ordner `firmware` des Komplettpakets wählen oder separat herunterladen. [RU](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r58-sc5/UV98-r58-sc5-ru.bin) · [EN](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r58-sc5/UV98-r58-sc5-en.bin) · [DE](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r58-sc5/UV98-r58-sc5-de.bin) Die Datei in CPS unter **Firmware → BIN auswählen…** öffnen. Für eine kompatible ursprüngliche Anwendungs-BIN mit Kalibrierprofil ist der Versionskatalog optional.
+1. Die ursprüngliche R59-BIN für die gewünschte Sprache aus dem Ordner `firmware` des Komplettpakets wählen oder separat herunterladen. [RU](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/UV98-r59-ru.bin) · [EN](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/UV98-r59-en.bin) · [DE](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/UV98-r59-de.bin) Die Datei in CPS unter **Firmware → BIN auswählen…** öffnen. Für eine kompatible ursprüngliche Anwendungs-BIN mit Kalibrierprofil ist der Versionskatalog optional.
 2. **Image für mein Funkgerät vorbereiten…** anklicken.
 3. **`manifest.json` der vollständigen 4-MiB-NOR-Sicherung** auswählen, die mit „Einstellungsspeicher lesen (4 MiB)“ erstellt wurde. Das Manifest auswählen, nicht `storage-address-space.bin` selbst. Eine reine Kalibrierungssicherung reicht nicht aus.
 4. Einen übergeordneten Ordner für neue Images wählen, etwa `Dokumente/UV98-personal`. CPS erstellt darin ein neues Verzeichnis `UV98-personal-…`.
@@ -94,7 +94,7 @@ CPS prüft den Status der zwei Lesevorgänge, Größen und SHA256-Werte der Sich
 
 Der Katalog enthält den SHA256-Wert der persönlichen BIN sowie Personalisierungsdaten im Schema 2 mit den Hashes von Quelle und Sicherung. CPS prüft Aufbau und Integrität der Datei. Quelle der Version, Herausgeber und Platinenrevision separat bestätigen.
 
-Wird die Vorbereitung abgelehnt, die Auswahl prüfen. Erforderlich sind die vollständige NOR-Sicherung des eigenen Geräts mit zwei übereinstimmenden Lesevorgängen und die ursprüngliche R58-SC5-BIN. Das Originalmanifest bei den Dateien der Sicherung aufbewahren.
+Wird die Vorbereitung abgelehnt, die Auswahl prüfen. Erforderlich sind die vollständige NOR-Sicherung des eigenen Geräts mit zwei übereinstimmenden Lesevorgängen und die ursprüngliche R59-BIN. Das Originalmanifest bei den Dateien der Sicherung aufbewahren.
 
 Erst nach erfolgreicher Vorbereitung, bestätigter Platinenkompatibilität und Sicherung der geprüften Daten sowie der richtigen Werks-BIN an zwei Orten fortfahren.
 
@@ -107,13 +107,23 @@ Erst nach erfolgreicher Vorbereitung, bestätigter Platinenkompatibilität und S
 5. Auf die ausdrückliche Abschlussmeldung warten. Während des Schreibens weder ausschalten noch das Kabel abziehen oder CPS schließen.
 6. Nach Abschluss für 3 Sekunden ausschalten und **ohne PTT** starten. Anzeige, Tasten und Empfang prüfen. Das Vorgangsprotokoll aufbewahren.
 
-**Anzeigesprache.** Vor dem Flashen die BIN für die gewünschte Sprache wählen. Jede R58-SC5-BIN enthält eine Anzeigesprache. Die CPS-Sprache wird getrennt in der Symbolleiste gewählt.
+**Anzeigesprache.** Vor dem Flashen die BIN für die gewünschte Sprache wählen. Jede R59-BIN enthält eine Anzeigesprache. Die CPS-Sprache wird getrennt in der Symbolleiste gewählt.
 
-In der Standardbelegung fordert die obere PTT eine Sendung über A an, die untere über B. Der grüne Rahmen markiert den Empfang, der rote TX-Rahmen hat Vorrang. Ein großes rotes **L**, gelbes **M** oder grünes **H** zeigt die eingestellte Leistung des sendenden VFOs, auch wenn B sendet und A ausgewählt ist. Nach dem Einschalten steht die Leistung auf LOW. Änderungen bleiben im RAM. Das Akkusymbol zeigt den ungefähren Stand mit bis zu vier Balken und die Spannung in Schritten von 0,1 V (`--.-V`, wenn kein Messwert verfügbar ist). [Nachweise zur unteren PTT](../research/r37/ptt.md)
+In der Standardbelegung fordert die obere PTT eine Sendung über A an, die untere über B. Der grüne Rahmen markiert den Empfang, der rote TX-Rahmen hat Vorrang. Ein großes rotes **L**, gelbes **M** oder grünes **H** zeigt die eingestellte Leistung des sendenden VFOs, auch wenn B sendet und A ausgewählt ist. Das Gerät speichert die Leistung getrennt für A und B. Bei leerem Journal steht sie auf beiden VFOs auf LOW. Das Akkusymbol zeigt den ungefähren Stand mit bis zu vier Balken und die Spannung in Schritten von 0,1 V (`--.-V`, wenn kein Messwert verfügbar ist). [Nachweise zur unteren PTT](../research/r37/ptt.md)
 
 Bootloader-Bestätigungen belegen die Dateiübertragung. Start, Empfang, beide PTT-Tasten bei kurzem Druck, Relaisantwort und Zonenscan am Funkgerät prüfen.
 
-Unter **SYSTEM / TX → ÜBER FIRMWARE** steht **R58-SC5**. Die Kopfzeile der Menüseiten zeigt **SC5**.
+Unter **SYSTEM / TX → ÜBER FIRMWARE** und in der Kopfzeile des Menüs steht **R59**.
+
+### Einstellungen speichern
+
+Das interne Journal speichert die A/B-Positionen (VFO oder Kanal und Zone), den gewählten VFO sowie Schrittweite, Ablage, TX-Ton, Leistung, FM/AM-Wahl und MDC1200-Zeitpunkt und -ID je VFO. Es speichert auch Sendezeitlimit, Display- und Tastenbeleuchtung, GPS-Schalter und Baudrate, Seiten- und Zusatztasten, Belegungen für langes Drücken der Zifferntasten, DTMF und alle drei DTMF-Speicher samt Auswahl. Hinzu kommen Spektrumeinstellungen, Roger-Name und -Schalter, Mikrofonverstärkung und die lokale Belegung der Sprachtaste.
+
+Unter **TASTEN → SENDEZEITLIMIT** stehen 10, 20 und 30 Sekunden zur Wahl. Bei leerem Journal gelten 30 Sekunden.
+
+Die Änderung im Menü bestätigen und auf **EINSTELLUNGEN GESPEICHERT** warten. Nach einer Änderung im Spektrum zuerst den Durchlauf oder das Abhören beenden. Das Gerät wartet mit dem Schreiben, bis der Funkbetrieb den Vorgang zulässt. Auf der Hauptanzeige gewählte A/B-Frequenzen und Kanäle speichert es nach einer kurzen Pause bei freiem Empfang automatisch. Gespeicherte Werte bleiben beim normalen Aus- und Einschalten erhalten. Ein vollständiges Firmware-Update löscht das interne Journal. Nach der Installation von R59 Name, ID und weitere Einstellungen erneut eingeben.
+
+Nach dem Einschalten Spektrumdurchlauf oder Suchlauf bei Bedarf erneut starten. Speicherung und Wiederherstellung wurden softwareseitig geprüft. Aus- und Einschalten am Gerät und Signalisierung über Funk müssen noch geprüft werden.
 
 ### VFO-Suchlaufbereich und Protokoll
 
@@ -155,7 +165,7 @@ Beim normalen BK4819-FM-Empfang mit geöffnetem Audioweg öffnet sich das Fenste
 2. Unter **MDC ZEITPUNKT** **AUS**, **TX-ANFANG**, **TX-ENDE** oder **TX-ANFANG UND -ENDE** wählen. Die Voreinstellung ist **AUS**. Mit MENU bestätigen.
 3. Unter **UNIT ID** vier Hexadezimalzeichen von `0001` bis `DEEE` eingeben. Für Ziffern 0–9 kurz drücken und für A–F die Tasten 1–6 gedrückt halten. Mit `*` löschen, mit MENU übernehmen und mit EXIT abbrechen. Zum Löschen der ID ein leeres Feld bestätigen.
 
-Zeitpunkt und ID des numerischen MDC liegen bis zum Ausschalten im RAM.
+Für die Übertragung braucht der sendende VFO eine gültige UNIT ID und der gewünschte Sendezeitpunkt muss aktiv sein. Ein leeres ID-Feld schaltet das numerische Signal ab. Bestätigte Zeitpunkte und IDs werden getrennt für A und B gespeichert.
 
 ### Funkgerätename nach PTT
 
@@ -163,9 +173,9 @@ Zeitpunkt und ID des numerischen MDC liegen bis zum Ausschalten im RAM.
 2. Mit ↑ das aktuelle Zeichen übernehmen oder rund 650 ms warten, bevor dieselbe Taste ein weiteres Zeichen eingibt. `*` löscht das letzte Zeichen. Mit **MENU/OK** speichern oder mit EXIT abbrechen.
 3. Unter **SYSTEM / TX → NAME NACH PTT** **EIN** oder **AUS** wählen und mit **MENU/OK** bestätigen. Bleibt die Speicherbestätigung aus, den angezeigten Wert prüfen und erneut speichern.
 
-Name und Schalter teilen sich ein internes Flash-Journal. Beide Werte nach dem Aus- und Einschalten prüfen. Ein vollständiges Firmware-Update löscht das Journal. Bei leerem Journal lädt die Firmware gültige Einstellungen für Name und Roger aus dem originalen NOR. [Simulierte Namenseingabe in R42](images/r42/de-radio-name.png)
+Das interne Flash speichert Roger-Namen und Schalter. Bei leerem Journal lädt die Firmware gültige Einstellungen für Name und Roger aus dem originalen NOR. [Simulierte Namenseingabe in R42](images/r42/de-radio-name.png)
 
-Bei aktiver Option sendet das Funkgerät den Namen nach PTT im Roger-Format der Originalfirmware RT880 1.16. Die numerische MDC-PTT-ID hat eigene Einstellungen. Sind beide Funktionen aktiv, belegt der Name das Sendeende. Am Sendeanfang kann weiterhin die numerische MDC-ID gesendet werden. Gerätetests der Funkkompatibilität und der Speicherung stehen aus. [R42-Hinweise (Russisch)](../R42-NOTES-RU.txt)
+Das Gerät sendet den Namen beim Loslassen der PTT im alphanumerischen Roger-Format der Originalfirmware RT880 1.16. Ein eingetragener und aktivierter Name hat am Sendeende Vorrang. Numerisches MDC1200 kann weiterhin am Sendeanfang gesendet werden, wenn dieser Zeitpunkt gewählt ist und der sendende VFO eine gültige UNIT ID hat.
 
 ### Separater PA5-Audiotest
 

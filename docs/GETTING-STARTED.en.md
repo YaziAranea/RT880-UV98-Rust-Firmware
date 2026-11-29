@@ -6,7 +6,7 @@
 
 This guide covers first-time preparation of a UV-98 Plus / the investigated RT-880 platform. **Read the original data while stock firmware is installed. Choose firmware only after checking compatibility.** You can complete the backup without installing Rust firmware.
 
-R58-SC5 offers separate RU, EN and DE BINs. A full firmware write clears the settings journal, including the saved A/B position. [Release page](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r58-sc5) · [R58-SC5 release notes](../RELEASE-NOTES-R58-SC5.md#english) · [Set up the voice key](../RELEASE-NOTES-R57.md#english)
+R59 offers separate RU, EN and DE BINs. A full firmware write clears the settings journal, including the saved A/B position. [Release page](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r59) · [R59 release notes](../RELEASE-NOTES-R59.md#english) · [Set up the voice key](../RELEASE-NOTES-R57.md#english)
 
 ## 1. Prepare the radio and a folder
 
@@ -15,7 +15,7 @@ R58-SC5 offers separate RU, EN and DE BINs. A full firmware write clears the set
 3. Use the stock CPS for your model to read the radio and save its original `.880dmf` or `.98pdmf` file. Keep an existing original such as `999.880dmf` unchanged.
 4. Close the stock CPS, Radio Tuning Software and other programs using the cable. Before the first read in our CPS, power the radio off for 3 seconds, then start it normally again.
 5. Create a folder such as `Documents/UV98-backup-2026-11-16`. Suggested subfolders: `01-original`, `02-calibration`, `03-nor`, `04-settings`, `05-recovery`. Put the original CPS file in `01-original`.
-6. Extract [CPS 0.11.0 for Windows](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r58-sc5/UV98-CPS-0.11.0.zip) or the [complete R58-SC5 package](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r58-sc5/R58-SC5-RT880-UV98.zip). Keep `libunwind.dll` beside `UV98-CPS.exe`. Run CPS, choose **English** in **Язык / Language / Sprache**, then open **Backups**. Select the actual cable COM port using **Refresh list → Available ports**. Old port numbers in screenshots and logs may differ.
+6. Extract [CPS 0.11.0 for Windows](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/UV98-CPS-0.11.0.zip) or the [complete R59 package](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/R59-RT880-UV98.zip). Keep `libunwind.dll` beside `UV98-CPS.exe`. Run CPS, choose **English** in **Язык / Language / Sprache**, then open **Backups**. Select the actual cable COM port using **Refresh list → Available ports**. Old port numbers in screenshots and logs may differ.
 
 The toolbar language selector is always visible. All eight tabs and existing status messages switch immediately and unsaved edits stay in place. CPS remembers the selection in your Windows user profile. File dialog titles and filters follow CPS. Standard dialog buttons follow Windows.
 
@@ -79,11 +79,11 @@ Place the file named `RT-880_Upgrade_V1_16_250915.bin` in a `recovery` folder be
 
 ## 4. Check compatibility before flashing
 
-R58-SC5 targets the investigated AT32F423 board profile. Verify the board revision before flashing. The public R58-SC5 BINs have a zero calibration digest. CPS fills in your radio's calibration digest when it prepares the personal image from your backup.
+R59 targets the investigated AT32F423 board profile. Verify the board revision before flashing. The public R59 BINs have a zero calibration digest. CPS fills in your radio's calibration digest when it prepares the personal image from your backup.
 
 For a confirmed compatible board, prepare a personal BIN. **No Rust compiler is needed.**
 
-1. Choose the original R58-SC5 BIN for your language from the complete package's `firmware` folder or download it separately. [RU](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r58-sc5/UV98-r58-sc5-ru.bin) · [EN](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r58-sc5/UV98-r58-sc5-en.bin) · [DE](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r58-sc5/UV98-r58-sc5-de.bin) In CPS open **Firmware → Select BIN…** and choose that file. A release catalog is optional for a compatible original application BIN with a calibration profile.
+1. Choose the original R59 BIN for your language from the complete package's `firmware` folder or download it separately. [RU](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/UV98-r59-ru.bin) · [EN](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/UV98-r59-en.bin) · [DE](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/UV98-r59-de.bin) In CPS open **Firmware → Select BIN…** and choose that file. A release catalog is optional for a compatible original application BIN with a calibration profile.
 2. Click **Prepare an image for my radio…**.
 3. Select **`manifest.json` from the full 4 MiB NOR snapshot** created by “Read settings storage (4 MiB)”. Select the manifest, not `storage-address-space.bin` itself. A calibration-only snapshot is not sufficient.
 4. Choose a parent folder for new images, for example `Documents/UV98-personal`. CPS creates a new `UV98-personal-…` directory inside it.
@@ -94,7 +94,7 @@ CPS checks the two-read status, file sizes and SHA256 values, and verifies that 
 
 The catalog records the personal BIN's SHA256 and schema 2 personalization provenance, including the source and snapshot hashes. CPS structural checks establish file layout and integrity. Verify the release source, publisher and board revision independently.
 
-If preparation is rejected, check that you selected your own complete two-read NOR snapshot and the original R58-SC5 BIN. Keep the original manifest and snapshot files together.
+If preparation is rejected, check that you selected your own complete two-read NOR snapshot and the original R59 BIN. Keep the original manifest and snapshot files together.
 
 Proceed only after successful preparation, confirmation of board compatibility, and saving verified backups and the correct factory BIN in two places.
 
@@ -107,13 +107,23 @@ Proceed only after successful preparation, confirmation of board compatibility, 
 5. Wait for explicit completion. Do not switch off the radio, unplug the cable or close CPS during writing.
 6. After completion, switch off for 3 seconds and start **without PTT**. Check the display, keys and reception. Keep the operation log.
 
-**Firmware language.** Flash the BIN for your chosen language. Each R58-SC5 BIN has one interface language. Set the CPS language separately in its toolbar.
+**Firmware language.** Flash the BIN for your chosen language. Each R59 BIN has one interface language. Set the CPS language separately in its toolbar.
 
-With the default bindings, the upper PTT requests A and the lower PTT requests B. A green border marks the receiving slot. The red TX border takes priority. A large red **L**, yellow **M** or green **H** shows the configured power of the transmitting slot, including B while A is selected. Each slot's power starts at LOW and changes are held in RAM. The battery icon shows up to four approximate level bars and the voltage in 0.1 V steps (`--.-V` when unavailable). [Lower PTT hardware evidence](../research/r37/ptt.md)
+With the default bindings, the upper PTT requests A and the lower PTT requests B. A green border marks the receiving slot. The red TX border takes priority. A large red **L**, yellow **M** or green **H** shows the configured power of the transmitting slot, including B while A is selected. The radio saves power separately for A and B. With an empty journal, both start at LOW. The battery icon shows up to four approximate level bars and the voltage in 0.1 V steps (`--.-V` when unavailable). [Lower PTT hardware evidence](../research/r37/ptt.md)
 
 Loader acknowledgements confirm file transfer. Check startup, reception, short presses of both PTT buttons, repeater reply, and zone scan on the radio.
 
-Check **R58-SC5** under **SYSTEM / TX → ABOUT FIRMWARE**. The menu header shows **SC5**.
+Check **R59** under **SYSTEM / TX → ABOUT FIRMWARE** and in the menu header.
+
+### Saving settings
+
+The internal journal keeps A/B positions (VFO or channel and zone), the selected slot, and each slot's tuning step, offset, TX tone, power, FM/AM override and MDC1200 timing and ID. It also keeps the TX timeout, display and keypad lighting, GPS enable and baud rate, side and auxiliary keys, long-press digit assignments, DTMF and all three DTMF memories with the selected memory. Spectrum settings, the Roger name and toggle, microphone gain and the local voice key assignment are also stored.
+
+Choose 10, 20 or 30 seconds in **KEYS → TX TIMEOUT**. An empty journal uses 30 seconds.
+
+Confirm the menu change and wait for **SETTINGS SAVED**. For spectrum changes, first exit the sweep or listening session. A write waits for an active radio session to finish. The radio saves A/B frequencies and channels selected on the home screen automatically after a short pause with the receiver idle. Committed values survive a normal power cycle. A full firmware write clears the internal journal. After installing R59, enter the name, ID and other settings again.
+
+Start a new sweep or scan manually after power-on. Software checks cover saving and restoring. On-radio power-cycle and on-air signalling checks are still pending.
 
 ### VFO scan range and log
 
@@ -155,7 +165,7 @@ In ordinary BK4819 FM reception with audio open, the home-screen popup appears a
 2. In **MDC TIMING**, choose **OFF**, **START OF TX**, **END OF TX** or **START AND END OF TX**. The initial mode is **OFF**. Confirm with MENU.
 3. In **UNIT ID**, enter four hex digits from `0001` through `DEEE`. Tap 0–9 for digits and hold 1–6 for A–F. Use `*` to delete, MENU to accept, and EXIT to cancel. Confirm an empty field to clear the ID.
 
-Numeric MDC timing and ID are stored in RAM until power-off.
+To send a numeric ID, set a valid UNIT ID for the transmitting slot and enable the desired TX timing. Clearing the ID disables numeric transmission. Confirmed timing and ID are stored separately for A and B.
 
 ### Radio name after PTT
 
@@ -163,9 +173,9 @@ Numeric MDC timing and ID are stored in RAM until power-off.
 2. Press ↑ to finish the current character, or wait about 650 ms before using the same key for another letter. Use `*` to delete the last character. Press **MENU/OK** to save or EXIT to cancel.
 3. Set **SYSTEM / TX → NAME AFTER PTT** to **ON** or **OFF** and confirm with **MENU/OK**. If saving is unconfirmed, check the shown value and retry.
 
-The name and the PTT toggle share an internal Flash journal. After power-off, check both values. A full firmware write erases the journal. At startup with an empty journal, the firmware loads usable name and Roger settings from the stock NOR. [Simulated R42 name editor](images/r42/en-radio-name.png)
+The Roger name and toggle are stored in internal Flash. With an empty journal, the firmware loads usable name and Roger settings from the stock NOR. [Simulated R42 name editor](images/r42/en-radio-name.png)
 
-When enabled, the radio sends the name after PTT in the stock RT880 1.16 Roger format. The numeric MDC PTT ID has separate settings. If both modes are active, the name uses the end of TX and the numeric MDC ID can still be sent at the start. On-radio compatibility and storage checks are pending. [R42 notes (Russian)](../R42-NOTES-RU.txt)
+The radio sends the name on PTT release in the stock RT880 1.16 alphanumeric Roger format. An enabled and configured name takes priority at the end of TX. Numeric MDC1200 can still send at the start when its timing includes that point and the transmitting slot has a valid UNIT ID.
 
 ### Separate PA5 audio test
 

@@ -8,15 +8,15 @@ This open-source Rust firmware gives the Radtel RT-880 (RT880) and iRadio UV-98 
 
 **English** · [Deutsch](README.de.md) · [Прошивка и установка на русском](README.ru.md)
 
-[**R58-SC5 release**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r58-sc5) · [**Start here — backup and installation**](docs/GETTING-STARTED.en.md)
+[**R59 release**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r59) · [**Start here — backup and installation**](docs/GETTING-STARTED.en.md)
 
-[**Complete R58-SC5 package (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r58-sc5/R58-SC5-RT880-UV98.zip) · [**Windows CPS 0.11.0 (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r58-sc5/UV98-CPS-0.11.0.zip)
+[**Complete R59 package (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/R59-RT880-UV98.zip) · [**Windows CPS 0.11.0 (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/UV98-CPS-0.11.0.zip)
 
-R58-SC5 BIN [Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r58-sc5/UV98-r58-sc5-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r58-sc5/UV98-r58-sc5-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r58-sc5/UV98-r58-sc5-de.bin) · [PA5 RX-only diagnostics (ZIP, Russian)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip)
+R59 BIN [Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/UV98-r59-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/UV98-r59-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/UV98-r59-de.bin) · [PA5 RX-only diagnostics (ZIP, Russian)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip)
 
-> **Experimental firmware for the investigated AT32F423 board profile.** Verify board compatibility. Use CPS to prepare a personal R58-SC5 image from your radio's verified NOR backup before flashing. CPS binds the image to your factory calibration. [Backup and preparation guide](docs/GETTING-STARTED.en.md#4-check-compatibility-before-flashing)
+> **Experimental firmware for the investigated AT32F423 board profile.** Verify board compatibility. Use CPS to prepare a personal R59 image from your radio's verified NOR backup before flashing. CPS binds the image to your factory calibration. [Backup and preparation guide](docs/GETTING-STARTED.en.md#4-check-compatibility-before-flashing)
 
-In the spectrum, tap **#** until **RX+SWEEP** appears. After one second of automatic listening, the radio measures the whole band and returns to the same signal if it is still above threshold. Audio pauses during the sweep. The cursor stays on the frequency you selected. [R58-SC5 release notes](RELEASE-NOTES-R58-SC5.md#english) · [Set up the voice key](RELEASE-NOTES-R57.md#english)
+R59 stores settings in internal Flash and fixes sending the configured name or numeric ID on the first PTT release after confirmed transmission. [R59 release notes](RELEASE-NOTES-R59.md#english) · [Set up the voice key](RELEASE-NOTES-R57.md#english)
 
 ## Windows CPS 0.11.0
 
@@ -61,13 +61,13 @@ Extract the ZIP and keep `libunwind.dll` beside `UV98-CPS.exe`. In **Firmware �
 
 ## R42 features
 
-- **Radio name after PTT.** Set **RADIO NAME** and **NAME AFTER PTT** in **SYSTEM / TX**. The name uses up to 16 uppercase Latin letters, digits and spaces. The radio sends it in the stock RT880 1.16 Roger format when enabled. These settings are stored in internal Flash; verify them after power cycling. A full firmware update clears the internal journal, and startup then loads usable stock settings. [Name entry and saving](docs/GETTING-STARTED.en.md#radio-name-after-ptt)
+- **Radio name after PTT.** Set **RADIO NAME** and enable **NAME AFTER PTT** in **SYSTEM / TX**. The radio can send up to 16 uppercase Latin letters, digits and spaces in the stock RT880 1.16 Roger format. [Name entry and saving](docs/GETTING-STARTED.en.md#radio-name-after-ptt)
 - **Power indicator.** A large red **L**, yellow **M** or green **H** indicates the configured power of the transmitting slot, including B while A is selected.
 
 - **CB grid.** The 40-channel CEPT grid for VFO A opens on channel 15 AM at 27.135 MHz on first use. Use `#` for the zero-ending frequencies. Assign a long digit to open the grid. Hold EXIT on the grid to restore the previous A context. In the CB grid on A, AM receives on the channel frequency. PTT uses experimental narrow FM 2 kHz higher. On CEPT channel 15, RX is 27.135 MHz and TX is 27.137 MHz. [CB controls](docs/GETTING-STARTED.en.md#cb-grid)
 - **Menu and A/B status.** A solid fill highlights the selected menu item. A green outline marks the receiving A/B slot. The transmitting slot has a red outline, which takes priority. RX no longer uses the top status strip.
 - **DTMF reception.** On ordinary BK4819 FM reception with audio open, the home-screen popup keeps up to 16 symbols for three seconds after the last detected symbol. AM, spectrum, shortwave and crossband modes do not use this decoder. Keypad DTMF during PTT is still available. Select V, ZVEI and CCIR were removed.
-- **Numeric MDC1200.** Each slot has its own 16-bit PTT ID and timing. When name transmission is enabled, the name takes the end-of-TX slot. Numeric start-of-TX transmission follows its own setting. [Numeric MDC1200 controls](docs/GETTING-STARTED.en.md#numeric-mdc1200)
+- **Numeric MDC1200.** A and B have separate UNIT IDs and timing settings. Sending requires a valid ID for the transmitting slot. An enabled and configured Roger name takes the end of TX. The numeric ID can still go at the start according to its timing setting. [Numeric MDC1200 controls](docs/GETTING-STARTED.en.md#numeric-mdc1200)
 - **Shortwave AM.** During listening on Si4732, changing the 6, 3 or 1 kHz filter or soft mute keeps the current frequency. The waterfall steps through 8, 16 or 32 frequencies (8 by default; short # in scope changes resolution) and redraws changed rows.
 - **RX after PTT.** The firmware prioritizes receiver setup after PTT release. Pickup of a short repeater reply still needs testing on the radio.
 
@@ -92,7 +92,7 @@ The stock “800 MHz” mode starts at **840 MHz**. The preset uses 850.000 MHz.
 1. Keep the radio on its stock firmware and save its original `.880dmf` / `.98pdmf` file.
 2. Use our CPS to save **calibration**, **4 MiB NOR** and **settings/channel sections**. Each operation reads twice and compares the results.
 3. Keep the complete snapshot folders and a matching factory recovery file in two places. The public package does not include the manufacturer's firmware.
-4. Check board compatibility, then prepare your personal R58-SC5 image in CPS from the verified NOR snapshot. No Rust compiler is needed for this step.
+4. Check board compatibility, then prepare your personal R59 image in CPS from the verified NOR snapshot. No Rust compiler is needed for this step.
 
 The [file checklist and step-by-step guide](docs/GETTING-STARTED.en.md) names every CPS button and expected file. **The 4 MiB NOR backup is not an MCU firmware or bootloader dump.**
 
@@ -104,7 +104,7 @@ Computer and linked Cortex-M4 checks cover the LCD output, scan controls and spe
 - The HF waterfall retunes one Si4732 and interrupts audio during the sweep; it is not an FFT.
 - APRS reception, manual beaconing and operator-enabled automatic beaconing use the supported C-BUS/CMX868 modem.
 - AM filters/soft mute are available; general-purpose voice NR/NB on the main BK4819 is not implemented.
-- The internal journal stores the radio name, its PTT toggle, microphone gain and the saved A/B position. Firmware language is fixed by the BIN.
+- The internal journal stores A/B positions and settings, power, MDC1200, the TX timeout, lighting, GPS, key assignments and the other options listed in the guide. Committed values survive a normal power cycle. A full firmware write clears the journal. [Saving settings](docs/GETTING-STARTED.en.md#saving-settings)
 
 ## Source and development
 

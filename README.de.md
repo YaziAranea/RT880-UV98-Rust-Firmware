@@ -8,15 +8,15 @@ Die quelloffene Rust-Firmware für Radtel RT-880 (RT880) und iRadio UV-98 Plus (
 
 [English](README.md) · **Deutsch** · [Русский](README.ru.md)
 
-[**Version R58-SC5**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r58-sc5) · [**Hier beginnen — Sicherung und Installation**](docs/GETTING-STARTED.de.md)
+[**Version R59**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r59) · [**Hier beginnen — Sicherung und Installation**](docs/GETTING-STARTED.de.md)
 
-[**R58-SC5-Komplettpaket (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r58-sc5/R58-SC5-RT880-UV98.zip) · [**CPS 0.11.0 für Windows (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r58-sc5/UV98-CPS-0.11.0.zip)
+[**R59-Komplettpaket (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/R59-RT880-UV98.zip) · [**CPS 0.11.0 für Windows (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/UV98-CPS-0.11.0.zip)
 
-R58-SC5-BIN [Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r58-sc5/UV98-r58-sc5-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r58-sc5/UV98-r58-sc5-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r58-sc5/UV98-r58-sc5-de.bin) · [PA5-Empfangsdiagnose (ZIP, Russisch)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip)
+R59-BIN [Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/UV98-r59-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/UV98-r59-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59/UV98-r59-de.bin) · [PA5-Empfangsdiagnose (ZIP, Russisch)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip)
 
-> **Experimentelle Firmware für das untersuchte AT32F423-Platinenprofil.** Zuerst die Platinenkompatibilität prüfen. Vor dem Flashen mit CPS ein persönliches R58-SC5-Image aus der geprüften NOR-Sicherung des eigenen Geräts erstellen. CPS bindet das Image an die eigenen Werkskalibrierungen. [Sicherungs- und Vorbereitungsanleitung](docs/GETTING-STARTED.de.md#4-kompatibilität-vor-dem-flashen-prüfen)
+> **Experimentelle Firmware für das untersuchte AT32F423-Platinenprofil.** Zuerst die Platinenkompatibilität prüfen. Vor dem Flashen mit CPS ein persönliches R59-Image aus der geprüften NOR-Sicherung des eigenen Geräts erstellen. CPS bindet das Image an die eigenen Werkskalibrierungen. [Sicherungs- und Vorbereitungsanleitung](docs/GETTING-STARTED.de.md#4-kompatibilität-vor-dem-flashen-prüfen)
 
-In der Spektrumanzeige **#** kurz drücken, bis **RX+SCAN** erscheint. Nach einer Sekunde automatischen Abhörens misst das Gerät den gesamten Bereich und kehrt zum bisherigen Signal zurück, sofern es noch über der Schwelle liegt. Beim Durchlauf setzt der Ton kurz aus. Der Cursor bleibt auf der gewählten Frequenz. [Versionshinweise R58-SC5](RELEASE-NOTES-R58-SC5.md#deutsch) · [Sprachtaste einrichten](RELEASE-NOTES-R57.md#deutsch)
+R59 speichert Einstellungen im internen Flash und korrigiert die Übertragung des Funkgerätenamens oder der numerischen ID beim ersten Loslassen der PTT nach bestätigter Sendung. [Versionshinweise R59](RELEASE-NOTES-R59.md#deutsch) · [Sprachtaste einrichten](RELEASE-NOTES-R57.md#deutsch)
 
 ## Windows-CPS 0.11.0
 
@@ -61,13 +61,13 @@ ZIP entpacken und `libunwind.dll` neben `UV98-CPS.exe` belassen. Unter **Firmwar
 
 ## Funktionen in R42
 
-- **Funkgerätename nach PTT.** Unter **SYSTEM / TX** den **FUNKGERÄTENAME** eingeben und **NAME NACH PTT** einschalten. Der Name umfasst bis zu 16 lateinische Großbuchstaben, Ziffern und Leerzeichen. Bei aktivierter Option sendet das Gerät den Namen im Roger-Format der Originalfirmware RT880 1.16. Name und Schalter werden im internen Flash gespeichert. Beide Werte nach dem Aus- und Einschalten prüfen. Nach einem vollständigen Firmware-Update ist das interne Journal leer, und beim Start werden gültige Originaleinstellungen geladen. [Name eingeben und speichern](docs/GETTING-STARTED.de.md#funkgerätename-nach-ptt)
+- **Funkgerätename nach PTT.** Unter **SYSTEM / TX** den **FUNKGERÄTENAMEN** eingeben und **NAME NACH PTT** einschalten. Das Gerät kann bis zu 16 lateinische Großbuchstaben, Ziffern und Leerzeichen im Roger-Format der Originalfirmware RT880 1.16 senden. [Name eingeben und speichern](docs/GETTING-STARTED.de.md#funkgerätename-nach-ptt)
 - **Leistungsanzeige.** Ein großes rotes **L**, gelbes **M** oder grünes **H** zeigt die gewählte Leistungsstufe des sendenden VFOs, auch wenn B sendet und A ausgewählt ist.
 
 - **CB-Kanalraster.** Für VFO A stehen 40 Kanäle zur Wahl. Beim ersten Öffnen ist Kanal 15 AM auf 27,135 MHz im CEPT-Raster ausgewählt. Mit `#` zum 0er-Raster wechseln. Eine lange Zifferntaste kann das Raster öffnen. Dort EXIT gedrückt halten, um die vorherige Einstellung von A wiederherzustellen. Im CB-Raster von VFO A empfängt AM auf der Kanalfrequenz. Beim Drücken der PTT sendet das Gerät experimentell in Schmalband-FM 2 kHz höher. Auf CEPT-Kanal 15 liegt RX bei 27,135 MHz und TX bei 27,137 MHz. [CB-Bedienung](docs/GETTING-STARTED.de.md#cb-kanalraster)
 - **Menü und A/B-Anzeige.** Der ausgewählte Menüpunkt ist flächig hinterlegt. Ein grüner Rahmen markiert das empfangende A/B-Feld. Beim Senden hat der rote Rahmen Vorrang. Der obere RX-Streifen entfällt.
 - **DTMF-Empfang.** Beim normalen FM-Empfang mit geöffnetem Audioweg zeigt der Startbildschirm bis zu 16 BK4819-DTMF-Zeichen an. Das Fenster schließt drei Sekunden nach dem letzten Zeichen. In AM, Spektrum, Kurzwelle und Crossband bleibt der Decoder aus. DTMF über die Tastatur bei gedrückter PTT bleibt verfügbar. Select V, ZVEI und CCIR wurden entfernt.
-- **Numerisches MDC1200.** Für A und B sind die 16-Bit-PTT-ID und der Sendezeitpunkt getrennt einstellbar. Bei aktivierter Namensübertragung belegt der Name das Sendeende. Die numerische ID am Sendeanfang folgt ihrer eigenen Einstellung. [Numerisches MDC1200 einstellen](docs/GETTING-STARTED.de.md#numerisches-mdc1200)
+- **Numerisches MDC1200.** Für A und B lassen sich UNIT ID und Sendezeitpunkt getrennt einstellen. Der sendende VFO braucht eine gültige ID. Ein eingetragener und aktivierter Roger-Name belegt das Sendeende. Die numerische ID am Sendeanfang folgt ihrer eigenen Einstellung. [Numerisches MDC1200 einstellen](docs/GETTING-STARTED.de.md#numerisches-mdc1200)
 - **Kurzwellen-AM.** Beim Hören über Si4732 bleibt die Frequenz beim Wechsel des 6-, 3- oder 1-kHz-Filters und von Soft Mute erhalten. Der Wasserfall durchläuft 8, 16 oder 32 Frequenzen (Standard: 8; kurze #-Taste im Überblick) und zeichnet geänderte Zeilen neu.
 - **Empfang nach PTT.** Nach dem Loslassen der PTT hat das Einrichten des Empfangs Vorrang. Ob dadurch eine kurze Relaisantwort vollständig zu hören ist, muss am Funkgerät geprüft werden.
 
@@ -92,7 +92,7 @@ Der originale Modus „800 MHz“ beginnt bei **840 MHz**. Die Vorgabe wählt 85
 1. Die Originalfirmware beibehalten und die ursprüngliche `.880dmf`-/`.98pdmf`-Datei des eigenen Geräts sichern.
 2. Mit unserer CPS **Kalibrierung**, **4 MiB NOR** sowie **Einstellungs-/Kanalsektionen** lesen. Jeder Vorgang liest zweimal und vergleicht die Daten.
 3. Die vollständigen Sicherungsordner und eine passende originale Wiederherstellungsdatei an zwei Orten aufbewahren. Das öffentliche Paket enthält keine Herstellerfirmware.
-4. Die Platinenkompatibilität prüfen und anschließend in CPS ein persönliches R58-SC5-Image aus der geprüften NOR-Sicherung erstellen. Dafür wird kein Rust-Compiler benötigt.
+4. Die Platinenkompatibilität prüfen und anschließend in CPS ein persönliches R59-Image aus der geprüften NOR-Sicherung erstellen. Dafür wird kein Rust-Compiler benötigt.
 
 Die [Schritt-für-Schritt-Anleitung](docs/GETTING-STARTED.de.md) nennt die CPS-Schaltflächen, erwarteten Dateien, Prüfkriterien und den Rückweg. **Der 4-MiB-NOR-Dump enthält weder MCU-Firmware noch Bootloader.**
 
@@ -104,7 +104,7 @@ Die Prüfungen am Rechner und im Cortex-M4-Modell decken LCD-Ausgabe, Suchlaufst
 - Der KW-Wasserfall stimmt den einzigen Si4732 nacheinander ab und unterbricht dabei die Audiowiedergabe. Er ist keine FFT.
 - APRS-Empfang, die manuelle und die zuschaltbare automatische Bake nutzen das unterstützte C-BUS/CMX868-Modem.
 - AM-Filter und Soft Mute sind vorhanden; allgemeine Sprachrauschunterdrückung NR/NB für den Haupt-BK4819 ist nicht implementiert.
-- Das interne Journal speichert den Funkgerätenamen, den PTT-Namensschalter, die Mikrofonverstärkung und die gespeicherte A/B-Position. Die BIN legt die Anzeigesprache fest.
+- Das interne Journal speichert A/B-Positionen und -Einstellungen, Leistung, MDC1200, Sendezeitlimit, Beleuchtung, GPS, Tastenbelegungen und die weiteren im Leitfaden aufgeführten Einstellungen. Gespeicherte Werte bleiben beim normalen Aus- und Einschalten erhalten. Ein vollständiges Firmware-Update löscht das Journal. [Einstellungen speichern](docs/GETTING-STARTED.de.md#einstellungen-speichern)
 
 ## Quellcode und Entwicklung
 
