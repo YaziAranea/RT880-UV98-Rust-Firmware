@@ -6,7 +6,7 @@ use serde_json::Value;
 use uv98_radio_read::{BLOCK_SIZE, CONNECT, END, FRAME_SIZE};
 
 pub const MAGIC: &[u8; 16] = b"UV98CALPROFILE1\0";
-const VECTOR_PREFIX_BYTES: usize = 0x2c0;
+pub(super) const VECTOR_PREFIX_BYTES: usize = 0x2c0;
 const STORAGE_BYTES: usize = 4 * 1024 * 1024;
 const STORAGE_BLOCKS: usize = STORAGE_BYTES / BLOCK_SIZE;
 const CAL_BYTES: usize = uv98_calibration::BLOCK_LEN;
@@ -370,6 +370,15 @@ pub fn personalize(
     manifest: &Path,
     output: &Path,
 ) -> Result<PreparedImage, LocalizedText> {
+    personalize_with_operator(source, manifest, output, None)
+}
+
+pub fn personalize_with_operator(
+    source: &PreparedImage,
+    manifest: &Path,
+    output: &Path,
+    operator: Option<&operator_profile::OperatorProfile>,
+) -> Result<PreparedImage, LocalizedText> {
     if !source.is_personalization_source() {
         return Err(msg!(
             "Для персонализации выберите исходный BIN с профилем калибровок",
@@ -384,13 +393,16 @@ pub fn personalize(
     let mut bytes = source.bytes.clone();
     bytes[offset..offset + 32].copy_from_slice(&snapshot.calibration);
     digest_offset(&bytes)?;
+    if let Some(operator) = operator {
+        operator.restore(&mut bytes, &snapshot.calibration)?;
+    }
     let calibration_sha256 = snapshot
         .calibration
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     let relative_image = format!("firmware/{PERSONAL_BIN}");
-    let catalog_data = json!({
+    let mut catalog_data = json!({
         "schema":1, "profile":PROFILE, "default_image":relative_image,
         "personalization":{
             "schema":2,"method":METHOD,"created_unix_ms":ms(),
@@ -404,6 +416,10 @@ pub fn personalize(
         "images":[{"label":source.label,"path":relative_image,
             "sha256":hash(&bytes),"bytes":IMAGE_BYTES,"tx_sha256":wire_hash(&bytes)}]
     });
+    if let Some(operator) = operator {
+        catalog_data["personalization"]["schema"] = json!(3);
+        catalog_data["personalization"]["operator_profile_sha256"] = json!(hash(operator.bytes()));
+    }
     let encoded_catalog =
         serde_json::to_vec_pretty(&catalog_data).map_err(|error| error.to_string())?;
     fs::create_dir(output).map_err(|error| {
@@ -418,16 +434,19 @@ pub fn personalize(
     let image_path = folder.join(PERSONAL_BIN);
     let source_path = folder.join(SOURCE_BIN);
     let catalog_path = folder.join("catalog.json");
+    let operator_path = folder.join(operator_profile::FILE_NAME);
     let mut created_files = Vec::new();
     let mut created_folder = false;
     let result = (|| {
         fs::create_dir(&folder).map_err(|error| error.to_string())?;
         created_folder = true;
-        for (path, contents) in [
+        let required = [
             (&source_path, source.bytes.as_slice()),
             (&image_path, bytes.as_slice()),
             (&catalog_path, encoded_catalog.as_slice()),
-        ] {
+        ];
+        let optional = operator.map(|profile| (&operator_path, profile.bytes().as_slice()));
+        for (path, contents) in required.into_iter().chain(optional) {
             let mut file = new_file(path)?;
             created_files.push(path.clone());
             durable(&mut file, contents)?;
@@ -486,6 +505,7 @@ pub(super) fn prepare_saved(
         data,
         release_catalog,
     )?;
+    image.operator_profile_installed = data["personalization"]["schema"] == 3;
     image.provenance = Provenance::Personal {
         sidecar_sha256: hash(sidecar),
         legacy_catalog: release_catalog
@@ -529,14 +549,26 @@ pub(super) fn verify_saved(
         ));
     }
     let mut restored = bytes.to_vec();
+    let schema = provenance["schema"].as_u64();
+    if schema == Some(3) {
+        let operator = operator_profile::OperatorProfile::read(
+            &path.with_file_name(operator_profile::FILE_NAME),
+        )?;
+        if provenance["operator_profile_sha256"].as_str() != Some(&hash(operator.bytes())) {
+            return Err(source_mismatch());
+        }
+        operator.remove_verified_journal(&mut restored, &bytes[offset..offset + 32])?;
+    } else {
+        operator_profile::require_blank_journal(bytes)?;
+    }
     restored[offset..offset + 32]
         .copy_from_slice(&sha_bytes(&provenance["parent_calibration_sha256"])?);
     let parent_sha = hash(&restored);
     if provenance["parent_image_sha256"].as_str() != Some(&parent_sha) {
         return Err(source_mismatch());
     }
-    match provenance["schema"].as_u64() {
-        Some(2) => {
+    match schema {
+        Some(2 | 3) => {
             let source = bounded_read(&path.with_file_name(SOURCE_BIN), IMAGE_BYTES)?;
             if source != restored || digest_offset(&source)? != offset {
                 return Err(source_mismatch());
@@ -567,9 +599,9 @@ pub(super) fn verify_saved(
 
 fn source_mismatch() -> LocalizedText {
     msg!(
-        "Личный BIN отличается от исходного за пределами профиля калибровок",
-        "The personal BIN differs from its source outside the calibration profile",
-        "Die persönliche BIN weicht außerhalb des Kalibrierprofils von der Quell-BIN ab"
+        "Данные персонального комплекта не совпадают с исходным BIN и каталогом",
+        "The personal package does not match its source BIN and catalog",
+        "Das persönliche Paket stimmt nicht mit Quell-BIN und Katalog überein"
     )
 }
 

@@ -82,6 +82,15 @@ impl FlashStore {
         journal::load(self)
     }
 
+    /// Check whether a journal without a valid record is truly blank.
+    pub fn is_erased(&self) -> bool {
+        // SAFETY: new() verifies the readable internal journal boundaries
+        // and this scan is confined to those two aligned pages.
+        (START..END)
+            .step_by(size_of::<u32>())
+            .all(|address| (unsafe { ptr::read_volatile(address as *const u32) }) == u32::MAX)
+    }
+
     /// Save a user-confirmed change. Call in foreground with RF quiescent and
     /// enough watchdog margin for a bounded erase and at most 48 word writes.
     /// Each operation masks interrupts until the flash controller is idle.

@@ -149,6 +149,17 @@ impl Context {
 
 pub const POSITION_ACTIVE_B: u32 = 1 << 31;
 
+/// Validate the serialized A/B positions before importing them from a file.
+pub fn valid_saved_positions([a, b]: [u32; 2]) -> bool {
+    let valid = |word: u32| {
+        valid_frequency(word)
+            || (word & !0x000f_ffff == Context::MEMORY_POSITION
+                && (word >> 11) & 0x1ff <= ZONE_COUNT as u32
+                && word & 0x7ff <= CHANNEL_COUNT as u32)
+    };
+    valid(a & !POSITION_ACTIVE_B) && valid(b)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SideAction {
     PttA,

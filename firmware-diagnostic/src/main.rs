@@ -12,6 +12,8 @@ mod aprs_rx;
 mod audio_capture;
 mod beacon;
 #[cfg(not(feature = "pa5-audio"))]
+mod operator_profile;
+#[cfg(not(feature = "pa5-audio"))]
 mod position_save;
 #[cfg(not(feature = "pa5-audio"))]
 mod ptt_reports;
@@ -1044,7 +1046,7 @@ fn main() -> ! {
         result => Some(checked(&mut log, result, 0xE060)),
     };
     #[cfg(not(feature = "pa5-audio"))]
-    let mut saved_name_settings = {
+    let (mut saved_name_settings, journal_has_record) = {
         let loaded = name_store.as_mut().map_or(Ok(None), |store| store.load());
         // An ambiguous or protected journal cannot be repaired automatically.
         // Keep the radio usable, but disable all journal writes for this boot.
@@ -1056,14 +1058,15 @@ fn main() -> ! {
             }
             result => checked(&mut log, result, 0xE061),
         };
-        stored.unwrap_or(uv98_settings_store::Settings {
+        let settings = stored.unwrap_or(uv98_settings_store::Settings {
             name: stock_name,
             roger_enabled: stock_roger[0] == 3,
             microphone_gain: Some(app.view_ref().microphone_gain),
             positions: None,
             voice_shortcut: None,
             menu: None,
-        })
+        });
+        (settings, stored.is_some())
     };
     #[cfg(not(feature = "pa5-audio"))]
     {
@@ -1110,15 +1113,29 @@ fn main() -> ! {
     let mut settings = [policy::Overrides::default(); 2];
     let mut lights = lighting::Lights::new(now);
     #[cfg(not(feature = "pa5-audio"))]
-    let mut pending_menu = {
-        if let Some(bytes) = &saved_name_settings.menu {
-            restore_menu(&mut app, bytes, &mut settings, &mut lights, now);
-        }
+    let (mut pending_menu, journal_menu_valid) = {
+        let valid = saved_name_settings
+            .menu
+            .as_ref()
+            .is_none_or(|bytes| restore_menu(&mut app, bytes, &mut settings, &mut lights, now));
         // Blank/legacy journals inherit startup defaults until an actual edit.
         let menu = app.menu_preferences(rf_preferences(&settings));
         saved_name_settings.menu = Some(menu);
-        menu
+        (menu, valid)
     };
+    #[cfg(not(feature = "pa5-audio"))]
+    if keys.scan_idle_or_full().is_ok_and(|sample| {
+        !sample.ptt_pressed() && uv98_keys::matrix_key(sample.matrix_raw()) == Some(uv98_keys::Key::Exit)
+    }) && side.sample().is_ok_and(|sample| ptt::side_idle(sample.raw))
+    {
+        if journal_menu_valid
+            && name_store.as_ref().is_some_and(|store| journal_has_record || store.is_erased())
+        {
+            operator_profile::emit(&mut log, &saved_name_settings, app.positions(), &pending_menu);
+        } else {
+            operator_profile::unavailable(&mut log);
+        }
+    }
     #[cfg(not(feature = "pa5-audio"))]
     let mut menu_changed = false;
     let mut current = None;

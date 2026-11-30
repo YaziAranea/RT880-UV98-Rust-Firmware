@@ -6,7 +6,8 @@
 //! Two-page journal for explicitly saved station name, Roger setting,
 //! microphone gain, opaque A/B position words and voice-call shortcut.
 //! It uses reserved internal flash. External NOR is outside its address space.
-//! A full firmware update clears the journal.
+//! A public firmware template contains an erased journal. A personal image can
+//! include an operator profile as the first journal record.
 
 #[cfg(all(feature = "hardware", target_arch = "arm"))]
 pub mod hardware;
@@ -16,6 +17,12 @@ pub mod hardware;
     all(feature = "hardware", target_arch = "arm")
 ))]
 pub mod journal;
+#[cfg(any(
+    test,
+    feature = "simulation",
+    all(feature = "hardware", target_arch = "arm")
+))]
+pub mod operator_profile;
 
 /// Four versioned journal rows, each holding twenty bytes of committed menu data.
 pub type MenuBytes = [u8; 80];

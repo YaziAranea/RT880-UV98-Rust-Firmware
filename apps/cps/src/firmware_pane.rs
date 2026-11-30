@@ -1,5 +1,5 @@
 //! Firmware UI. Opening this page or validating a file never opens a COM port.
-//! The one destructive entry point is the explicitly armed Start button.
+//! Starting a write requires explicit arming. Profile capture only reads COM.
 use crate::firmware::{self, FlashReport, PreparedImage, Progress};
 use crate::i18n::{Language, LocalizedText};
 use eframe::egui::{self, Color32, RichText};
@@ -14,6 +14,7 @@ const ACCENT: Color32 = Color32::from_rgb(100, 204, 202);
 const WARNING: Color32 = Color32::from_rgb(245, 190, 100);
 const ERROR: Color32 = Color32::from_rgb(255, 172, 133);
 
+mod operator_profile;
 mod voice;
 
 enum Event {
@@ -24,6 +25,7 @@ enum Event {
 pub struct FirmwarePane {
     image: Option<PreparedImage>,
     voice: voice::VoiceImport,
+    operator_capture: Option<operator_profile::CaptureJob>,
     selected_path: Option<PathBuf>,
     port: String,
     ports: Vec<String>,
@@ -49,6 +51,7 @@ impl Default for FirmwarePane {
         let mut pane = Self {
             image: None,
             voice: Default::default(),
+            operator_capture: None,
             selected_path: None,
             port: String::new(),
             ports: Vec::new(),
@@ -81,7 +84,7 @@ impl FirmwarePane {
     }
 
     pub fn busy(&self) -> bool {
-        self.receiver.is_some()
+        self.receiver.is_some() || self.operator_capture.is_some()
     }
 
     pub(crate) fn has_voice_edits(&self) -> bool {
@@ -151,6 +154,14 @@ impl FirmwarePane {
     }
 
     pub fn close_blocked(&mut self) {
+        if self.operator_capture.is_some() {
+            self.message = msg!(
+                "Дождитесь профиля или отмените чтение перед закрытием окна.",
+                "Wait for the profile or cancel capture before closing the window.",
+                "Warten Sie auf das Profil oder brechen Sie die Erfassung vor dem Schließen ab."
+            );
+            return;
+        }
         self.message = msg!(
             "Сначала дождитесь результата записи. Не отключайте питание и кабель. Окно можно будет закрыть после закрытия COM-порта.",
             "Wait for the write result. Keep the radio powered and the cable connected. Close this window once the COM port closes.",
@@ -169,7 +180,7 @@ impl FirmwarePane {
         self.log.push(text);
     }
 
-    fn personalize_image(&mut self) {
+    fn personalize_image(&mut self, include_operator: bool) {
         if self.has_voice_edits() {
             self.error = true;
             self.message = Self::voice_draft_notice();
@@ -180,6 +191,24 @@ impl FirmwarePane {
             return;
         };
         self.armed = false;
+        let operator = if include_operator {
+            let Some(record) = rfd::FileDialog::new()
+                .add_filter(tr!(lang, "Профиль настроек", "Operator profile", "Bedienprofil"), &["uv98profile"])
+                .pick_file()
+            else {
+                return;
+            };
+            match firmware::operator_profile::OperatorProfile::read(&record) {
+                Ok(profile) => Some(profile),
+                Err(error) => {
+                    self.error = true;
+                    self.message = error;
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let Some(manifest) = rfd::FileDialog::new()
             .set_title(tr!(
                 lang,
@@ -213,19 +242,33 @@ impl FirmwarePane {
             .unwrap_or_default()
             .as_millis();
         let output = parent.join(format!("UV98-personal-{stamp}"));
-        match firmware::profile::personalize(&source, &manifest, &output) {
+        let prepared = if let Some(operator) = &operator {
+            firmware::profile::personalize_with_operator(&source, &manifest, &output, Some(operator))
+        } else {
+            firmware::profile::personalize(&source, &manifest, &output)
+        };
+        match prepared {
             Ok(image) => {
                 self.set_prepared(image);
                 self.finished = false;
                 self.progress = None;
                 self.session_dir = None;
                 self.log.clear();
-                self.message = msgf!(
-                    "Персональный образ готов и выбран: {}. Изменён только SHA256 ваших калибровок. Запись ещё не начиналась.",
-                    "Personalized image ready and selected: {}. Only the calibration SHA256 changed. Writing has not started.",
-                    "Personalisiertes Image bereit und ausgewählt: {}. Nur die SHA256-Prüfsumme Ihrer Kalibrierdaten wurde geändert. Der Schreibvorgang hat noch nicht begonnen.",
-                    output.display(),
-                );
+                self.message = if operator.is_some() {
+                    msgf!(
+                        "Персональный BIN с профилем настроек готов и выбран: {}. Запись ещё не начиналась.",
+                        "Personal BIN with operator settings ready and selected: {}. Writing has not started.",
+                        "Persönliche BIN mit Bedienprofil erstellt und ausgewählt: {}. Der Schreibvorgang hat noch nicht begonnen.",
+                        output.display()
+                    )
+                } else {
+                    msgf!(
+                        "Персональный образ готов и выбран: {}. Изменён только SHA256 ваших калибровок. Запись ещё не начиналась.",
+                        "Personalized image ready and selected: {}. Only the calibration SHA256 changed. Writing has not started.",
+                        "Personalisiertes Image bereit und ausgewählt: {}. Nur die SHA256-Prüfsumme Ihrer Kalibrierdaten wurde geändert. Der Schreibvorgang hat noch nicht begonnen.",
+                        output.display(),
+                    )
+                };
             }
             Err(error) => {
                 self.error = true;
@@ -244,6 +287,7 @@ impl FirmwarePane {
 
     pub fn poll(&mut self, ctx: &egui::Context) {
         self.poll_voice(ctx);
+        self.poll_operator_capture(ctx);
         let Some(receiver) = self.receiver.as_ref() else {
             return;
         };
@@ -498,7 +542,22 @@ impl FirmwarePane {
                     "Prepare an image for my radio…",
                     "Image für mein Funkgerät vorbereiten…",
                 ))).clicked() {
-                    self.personalize_image();
+                    self.personalize_image(false);
+                }
+                if self.image.as_ref().is_some_and(PreparedImage::can_restore_operator_profile)
+                    && ui.add_enabled(
+                        !self.has_voice_edits(),
+                        egui::Button::new(tr!(lang,
+                            "Подготовить образ с профилем настроек…",
+                            "Prepare an image with operator settings…",
+                            "Image mit Bedienprofil vorbereiten…",
+                        )),
+                    ).clicked()
+                {
+                    self.personalize_image(true);
+                }
+                if self.image.as_ref().is_some_and(|image| image.operator_profile_installed) {
+                    ui.small(tr!(lang, "Профиль настроек включён в BIN.", "Operator settings are included in the BIN.", "Das Bedienprofil ist in der BIN enthalten."));
                 }
                 ui.small(tr!(
                     lang,
@@ -568,6 +627,16 @@ impl FirmwarePane {
                         }
                     }
                 });
+                if ui.add_enabled(
+                    !self.preview && cfg!(windows) && !self.port.trim().is_empty(),
+                    egui::Button::new(tr!(lang,
+                        "Сохранить профиль настроек из рации…",
+                        "Save operator settings from radio…",
+                        "Bedienprofil vom Funkgerät speichern…",
+                    )),
+                ).clicked() {
+                    self.start_operator_capture(ui.ctx());
+                }
                 ui.label(tr!(
                     lang,
                     "Закройте другие CPS и Radio Tuning Software. Выключите рацию ручкой.",
@@ -656,7 +725,8 @@ impl FirmwarePane {
             );
         }
         ui.add_space(10.0);
-        if self.busy() {
+        self.operator_capture_controls(ui);
+        if self.receiver.is_some() {
             let fraction = self.progress.as_ref().map_or(0.0, |progress| {
                 progress.completed_blocks as f32 / progress.total_blocks.max(1) as f32
             });
@@ -794,6 +864,7 @@ mod tests {
         FirmwarePane {
             image: None,
             voice: Default::default(),
+            operator_capture: None,
             selected_path: None,
             port: String::new(),
             ports: Vec::new(),

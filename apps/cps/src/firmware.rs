@@ -3,6 +3,7 @@
 //! Writes complete application images without padding, relocation, END or retries.
 use crate::i18n::{Language, LocalizedText};
 use serde_json::json;
+pub mod operator_profile;
 pub mod profile;
 pub mod voice;
 use sha2::{Digest, Sha256};
@@ -52,6 +53,8 @@ pub struct PreparedImage {
     pub bytes_len: usize,
     bytes: Vec<u8>,
     voice_layout: Option<voice::Layout>,
+    operator_profile_capable: bool,
+    pub operator_profile_installed: bool,
     tx_sha256: String,
     provenance: Provenance,
 }
@@ -67,6 +70,8 @@ impl PreparedImage {
             sha256: hash(&bytes),
             bytes_len: bytes.len(),
             voice_layout: voice::layout(&bytes),
+            operator_profile_capable: operator_profile::require_supported(&bytes).is_ok(),
+            operator_profile_installed: false,
             tx_sha256: wire_hash(&bytes),
             bytes,
             provenance,
@@ -137,6 +142,10 @@ impl PreparedImage {
             self.provenance,
             Provenance::Catalog(_) | Provenance::Imported
         )
+    }
+
+    pub fn can_restore_operator_profile(&self) -> bool {
+        self.operator_profile_capable && self.is_personalization_source()
     }
 
     // Read the selected file again. Validation uses these exact bytes and the
@@ -314,6 +323,7 @@ fn prepare_selected(path: &Path, catalog: Option<&Path>) -> Result<PreparedImage
     if let Some((sidecar, data)) = profile::saved_sidecar(&image)? {
         return profile::prepare_saved(image, &sidecar, &data, catalog);
     }
+    operator_profile::require_blank_journal(&image.bytes)?;
     if let Some(catalog) = catalog {
         if let Ok(data) = read_catalog(catalog) {
             if data["personalization"].is_null() && catalog_entry(&data, &image.sha256).is_some() {
@@ -354,6 +364,7 @@ pub fn default_image(base: &Path) -> Option<PreparedImage> {
     if !data["personalization"].is_null() {
         return profile::prepare_saved(image, &encoded, &data, None).ok();
     }
+    operator_profile::require_blank_journal(&image.bytes).ok()?;
     bind_bundle_entry(image, &data, &catalog).ok()
 }
 

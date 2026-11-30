@@ -105,6 +105,79 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn operator_profile_personalization_requires_same_device_and_verifies_seed_on_reopen() {
+    let mut fixture = Fixture::new();
+    let erased_tail = IMAGE_BYTES - 4096;
+    let marker = uv98_settings_store::operator_profile::MAGIC;
+    let original_path = std::env::var_os("UV98_OPERATOR_TEST_BIN").map(PathBuf::from);
+    let source = if let Some(path) = &original_path {
+        fs::read(path).unwrap()
+    } else {
+        let mut source = fixture.source.bytes.clone();
+        source[erased_tail..].fill(0xff);
+        source[1280..1280 + marker.len()].copy_from_slice(&marker);
+        source
+    };
+    assert_eq!(source.windows(marker.len()).filter(|&part| part == marker).count(), 1);
+    assert!(source[erased_tail..].iter().all(|&byte| byte == 0xff));
+    fixture.rewrite_source(&source);
+    assert!(fixture.source.can_restore_operator_profile());
+    let digest_at = digest_offset(&source).unwrap();
+    let calibration = fs::read(
+        fixture.manifest.with_file_name("calibration.bin"),
+    ).unwrap();
+    let digest: [u8; 32] = Sha256::digest(calibration).into();
+    let record_path = fixture.root.join("selection.uv98profile");
+    let wrong = operator_profile::tests::record([0xcc; 32], None);
+    fs::write(&record_path, wrong).unwrap();
+    let output = fixture.root.join("operator-personal");
+    let invalid = operator_profile::OperatorProfile::read(&record_path).unwrap();
+    assert!(
+        personalize_with_operator(&fixture.source, &fixture.manifest, &output, Some(&invalid))
+            .is_err()
+    );
+    assert!(!output.exists());
+
+    let profile_bytes = operator_profile::tests::capture_record(digest);
+    fs::write(&record_path, profile_bytes).unwrap();
+    let profile = operator_profile::OperatorProfile::read(&record_path).unwrap();
+    let prepared =
+        personalize_with_operator(&fixture.source, &fixture.manifest, &output, Some(&profile))
+            .unwrap();
+    assert!(prepared.operator_profile_installed);
+    assert!(prepared.revalidate().is_ok());
+    assert!(prepare_selected(&prepared.path, None).unwrap().operator_profile_installed);
+    assert_eq!(&prepared.bytes[..digest_at], &source[..digest_at]);
+    assert_eq!(&prepared.bytes[digest_at..digest_at + 32], &digest);
+    assert_eq!(&prepared.bytes[digest_at + 32..erased_tail], &source[digest_at + 32..erased_tail]);
+    assert!(prepared.bytes[erased_tail + 192..].iter().all(|&byte| byte == 0xff));
+    assert_eq!(fs::read(prepared.path.with_file_name(SOURCE_BIN)).unwrap(), source);
+
+    let renamed = fixture.root.join("without-catalog.bin");
+    fs::write(&renamed, &prepared.bytes).unwrap();
+    assert!(prepare_selected(&renamed, None).is_err());
+
+    let sidecar_profile = prepared.path.with_file_name(operator_profile::FILE_NAME);
+    fs::write(&sidecar_profile, wrong).unwrap();
+    assert!(prepared.revalidate().is_err());
+    assert!(prepare_selected(&prepared.path, None).is_err());
+    fs::write(&sidecar_profile, profile_bytes).unwrap();
+
+    let mut tampered = prepared.bytes;
+    tampered[IMAGE_BYTES - 1] ^= 1;
+    fs::write(&prepared.path, &tampered).unwrap();
+    let catalog = prepared.path.with_file_name("catalog.json");
+    let mut data = read_catalog(&catalog).unwrap();
+    data["images"][0]["sha256"] = json!(hash(&tampered));
+    data["images"][0]["tx_sha256"] = json!(wire_hash(&tampered));
+    fs::write(catalog, serde_json::to_vec(&data).unwrap()).unwrap();
+    assert!(prepare_selected(&prepared.path, None).is_err());
+    if let Some(path) = original_path {
+        assert_eq!(fs::read(path).unwrap(), source);
+    }
+}
+
+#[test]
 fn replace_voice_then_personalize_and_reopen() {
     use crate::firmware::voice;
     use uv98_voice_clip::{Samples, SLOT_BYTES};

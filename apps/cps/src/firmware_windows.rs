@@ -1,4 +1,4 @@
-//! Exclusive bounded Win32 loader transport. Kept separate from read-only CPS transport.
+//! Exclusive bounded Win32 loader transport and passive operator profile capture.
 
 use std::{fmt, io, mem, ptr, time::Duration};
 
@@ -84,6 +84,14 @@ pub(super) struct WindowsPort {
 
 impl WindowsPort {
     pub(super) fn open(name: &str) -> io::Result<Self> {
+        Self::with_access(name, GENERIC_READ | GENERIC_WRITE)
+    }
+
+    pub(super) fn listen(name: &str) -> io::Result<Self> {
+        Self::with_access(name, GENERIC_READ)
+    }
+
+    fn with_access(name: &str, access: u32) -> io::Result<Self> {
         let number = port_number(name)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, PortError::InvalidName))?;
         let path: Vec<u16> = format!(r"\\.\COM{number}")
@@ -91,11 +99,11 @@ impl WindowsPort {
             .chain(Some(0))
             .collect();
         // SAFETY: nul-terminated live UTF-16 path; synchronous exclusive handle,
-        // no security/template pointers. Used exclusively by explicit Firmware Start.
+        // no security/template pointers. Opened only by explicit user action.
         let handle = unsafe {
             CreateFileW(
                 path.as_ptr(),
-                GENERIC_READ | GENERIC_WRITE,
+                access,
                 0,
                 ptr::null(),
                 OPEN_EXISTING,
@@ -147,6 +155,24 @@ impl WindowsPort {
             return Err(io::Error::last_os_error());
         }
         self.timeouts(Duration::from_millis(200), Duration::from_secs(5))
+    }
+
+    pub(super) fn read_chunk(&mut self, buffer: &mut [u8; 256]) -> io::Result<usize> {
+        let mut count = 0;
+        // SAFETY: live synchronous handle and writable fixed-size buffer.
+        if unsafe {
+            ReadFile(
+                self.handle()?,
+                buffer.as_mut_ptr(),
+                buffer.len() as u32,
+                &mut count,
+                ptr::null_mut(),
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(count as usize)
     }
 
     fn timeouts(&mut self, read: Duration, send: Duration) -> io::Result<()> {

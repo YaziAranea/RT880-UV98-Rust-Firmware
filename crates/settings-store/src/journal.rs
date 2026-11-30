@@ -164,7 +164,7 @@ impl Extension {
     }
 }
 
-fn crc32(words: &[u32]) -> u32 {
+pub(super) fn crc32(words: &[u32]) -> u32 {
     // Reflecting IEEE CRC-32 over each word in little-endian order.
     let mut crc = u32::MAX;
     for &word in words {
