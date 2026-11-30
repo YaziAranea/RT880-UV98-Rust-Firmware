@@ -1125,13 +1125,21 @@ fn main() -> ! {
     };
     #[cfg(not(feature = "pa5-audio"))]
     if keys.scan_idle_or_full().is_ok_and(|sample| {
-        !sample.ptt_pressed() && uv98_keys::matrix_key(sample.matrix_raw()) == Some(uv98_keys::Key::Exit)
+        !sample.ptt_pressed()
+            && uv98_keys::matrix_key(sample.matrix_raw()) == Some(uv98_keys::Key::Exit)
     }) && side.sample().is_ok_and(|sample| ptt::side_idle(sample.raw))
     {
         if journal_menu_valid
-            && name_store.as_ref().is_some_and(|store| journal_has_record || store.is_erased())
+            && name_store
+                .as_ref()
+                .is_some_and(|store| journal_has_record || store.is_erased())
         {
-            operator_profile::emit(&mut log, &saved_name_settings, app.positions(), &pending_menu);
+            operator_profile::emit(
+                &mut log,
+                &saved_name_settings,
+                app.positions(),
+                &pending_menu,
+            );
         } else {
             operator_profile::unavailable(&mut log);
         }

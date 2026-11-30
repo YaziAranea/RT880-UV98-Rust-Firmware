@@ -193,7 +193,10 @@ impl FirmwarePane {
         self.armed = false;
         let operator = if include_operator {
             let Some(record) = rfd::FileDialog::new()
-                .add_filter(tr!(lang, "Профиль настроек", "Operator profile", "Bedienprofil"), &["uv98profile"])
+                .add_filter(
+                    tr!(lang, "Профиль настроек", "Operator profile", "Bedienprofil"),
+                    &["uv98profile"],
+                )
                 .pick_file()
             else {
                 return;
@@ -243,7 +246,12 @@ impl FirmwarePane {
             .as_millis();
         let output = parent.join(format!("UV98-personal-{stamp}"));
         let prepared = if let Some(operator) = &operator {
-            firmware::profile::personalize_with_operator(&source, &manifest, &output, Some(operator))
+            firmware::profile::personalize_with_operator(
+                &source,
+                &manifest,
+                &output,
+                Some(operator),
+            )
         } else {
             firmware::profile::personalize(&source, &manifest, &output)
         };

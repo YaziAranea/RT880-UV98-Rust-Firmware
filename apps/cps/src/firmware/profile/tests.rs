@@ -118,14 +118,18 @@ fn operator_profile_personalization_requires_same_device_and_verifies_seed_on_re
         source[1280..1280 + marker.len()].copy_from_slice(&marker);
         source
     };
-    assert_eq!(source.windows(marker.len()).filter(|&part| part == marker).count(), 1);
+    assert_eq!(
+        source
+            .windows(marker.len())
+            .filter(|&part| part == marker)
+            .count(),
+        1
+    );
     assert!(source[erased_tail..].iter().all(|&byte| byte == 0xff));
     fixture.rewrite_source(&source);
     assert!(fixture.source.can_restore_operator_profile());
     let digest_at = digest_offset(&source).unwrap();
-    let calibration = fs::read(
-        fixture.manifest.with_file_name("calibration.bin"),
-    ).unwrap();
+    let calibration = fs::read(fixture.manifest.with_file_name("calibration.bin")).unwrap();
     let digest: [u8; 32] = Sha256::digest(calibration).into();
     let record_path = fixture.root.join("selection.uv98profile");
     let wrong = operator_profile::tests::record([0xcc; 32], None);
@@ -146,12 +150,24 @@ fn operator_profile_personalization_requires_same_device_and_verifies_seed_on_re
             .unwrap();
     assert!(prepared.operator_profile_installed);
     assert!(prepared.revalidate().is_ok());
-    assert!(prepare_selected(&prepared.path, None).unwrap().operator_profile_installed);
+    assert!(
+        prepare_selected(&prepared.path, None)
+            .unwrap()
+            .operator_profile_installed
+    );
     assert_eq!(&prepared.bytes[..digest_at], &source[..digest_at]);
     assert_eq!(&prepared.bytes[digest_at..digest_at + 32], &digest);
-    assert_eq!(&prepared.bytes[digest_at + 32..erased_tail], &source[digest_at + 32..erased_tail]);
-    assert!(prepared.bytes[erased_tail + 192..].iter().all(|&byte| byte == 0xff));
-    assert_eq!(fs::read(prepared.path.with_file_name(SOURCE_BIN)).unwrap(), source);
+    assert_eq!(
+        &prepared.bytes[digest_at + 32..erased_tail],
+        &source[digest_at + 32..erased_tail]
+    );
+    assert!(prepared.bytes[erased_tail + 192..]
+        .iter()
+        .all(|&byte| byte == 0xff));
+    assert_eq!(
+        fs::read(prepared.path.with_file_name(SOURCE_BIN)).unwrap(),
+        source
+    );
 
     let renamed = fixture.root.join("without-catalog.bin");
     fs::write(&renamed, &prepared.bytes).unwrap();
