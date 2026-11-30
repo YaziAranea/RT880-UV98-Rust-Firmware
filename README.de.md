@@ -8,17 +8,17 @@ Die quelloffene Rust-Firmware für Radtel RT-880 (RT880) und iRadio UV-98 Plus (
 
 [English](README.md) · **Deutsch** · [Русский](README.ru.md)
 
-[**Version R59.2**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r59.2) · [**Hier beginnen — Sicherung und Installation**](docs/GETTING-STARTED.de.md)
+[**Version R60**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r60) · [**Hier beginnen — Sicherung und Installation**](docs/GETTING-STARTED.de.md)
 
-[**R59.2-Komplettpaket (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59.2/R59.2-RT880-UV98.zip) · [**CPS 0.11.1 für Windows (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59.2/UV98-CPS-0.11.1.zip)
+[**R60-Komplettpaket (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60/R60-RT880-UV98.zip) · [**CPS 0.12.0 für Windows (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60/UV98-CPS-0.12.0.zip)
 
-R59.2-BIN [Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59.2/UV98-r59.2-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59.2/UV98-r59.2-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59.2/UV98-r59.2-de.bin) · [PA5-Empfangsdiagnose (ZIP, Russisch)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip)
+R60-BIN [Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60/UV98-r60-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60/UV98-r60-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60/UV98-r60-de.bin) · [PA5-Empfangsdiagnose (ZIP, Russisch)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip)
 
-> **Experimentelle Firmware für das untersuchte AT32F423-Platinenprofil.** Zuerst die Platinenkompatibilität prüfen. Vor dem Flashen mit CPS ein persönliches R59.2-Image aus der geprüften NOR-Sicherung des eigenen Geräts erstellen. CPS bindet das Image an die eigenen Werkskalibrierungen. [Sicherungs- und Vorbereitungsanleitung](docs/GETTING-STARTED.de.md#4-kompatibilität-vor-dem-flashen-prüfen)
+> **Experimentelle Firmware für das untersuchte AT32F423-Platinenprofil.** Zuerst die Platinenkompatibilität prüfen. Vor dem Flashen mit CPS ein persönliches R60-Image aus der geprüften NOR-Sicherung des eigenen Geräts erstellen. CPS bindet das Image an die eigenen Werkskalibrierungen. [Sicherungs- und Vorbereitungsanleitung](docs/GETTING-STARTED.de.md#4-kompatibilität-vor-dem-flashen-prüfen)
 
-R59.2 verbessert den Prioritätssuchlauf, den DTMF-Empfang und die Signalisierung am Sendeende. Beim Eingang von RMC bleibt die GPS-Satellitenzahl erhalten. CPS 0.11.1 warnt vor dem Verwerfen ungespeicherter Änderungen an der Sprachtaste. [Versionshinweise R59.2](RELEASE-NOTES-R59.2.md#deutsch) · [Sprachtaste einrichten](RELEASE-NOTES-R57.md#deutsch)
+R60 hält das Frequenzraster beim VFO-Suchlauf ein und speichert Einstellungen bei freiem Empfang. CPS 0.12.0 zeigt nutzbare Zonenkanäle an und überträgt Bedienereinstellungen zwischen kompatiblen Firmwareversionen. [Versionshinweise R60](RELEASE-NOTES-R60.md#deutsch)
 
-## Windows-CPS 0.11.1
+## Windows-CPS 0.12.0
 
 Wählen Sie in der Symbolleiste unter **Язык / Language / Sprache** zwischen **Русский**, **English** und **Deutsch**. Alle acht Reiter und bereits angezeigte Statusmeldungen wechseln sofort die Sprache. Ungespeicherte Änderungen bleiben erhalten. CPS speichert die Sprachwahl im Windows-Benutzerprofil. Titel und Filter der Dateidialoge folgen der CPS-Sprache. Die Standardschaltflächen folgen der Windows-Sprache.
 
@@ -92,7 +92,7 @@ Der originale Modus „800 MHz“ beginnt bei **840 MHz**. Die Vorgabe wählt 85
 1. Die Originalfirmware beibehalten und die ursprüngliche `.880dmf`-/`.98pdmf`-Datei des eigenen Geräts sichern.
 2. Mit unserer CPS **Kalibrierung**, **4 MiB NOR** sowie **Einstellungs-/Kanalsektionen** lesen. Jeder Vorgang liest zweimal und vergleicht die Daten.
 3. Die vollständigen Sicherungsordner und eine passende originale Wiederherstellungsdatei an zwei Orten aufbewahren. Das öffentliche Paket enthält keine Herstellerfirmware.
-4. Die Platinenkompatibilität prüfen und anschließend in CPS ein persönliches R59.2-Image aus der geprüften NOR-Sicherung erstellen. Dafür wird kein Rust-Compiler benötigt.
+4. Die Platinenkompatibilität prüfen und anschließend in CPS ein persönliches R60-Image aus der geprüften NOR-Sicherung erstellen. Dafür wird kein Rust-Compiler benötigt.
 
 Die [Schritt-für-Schritt-Anleitung](docs/GETTING-STARTED.de.md) nennt die CPS-Schaltflächen, erwarteten Dateien, Prüfkriterien und den Rückweg. **Der 4-MiB-NOR-Dump enthält weder MCU-Firmware noch Bootloader.**
 
@@ -104,7 +104,7 @@ Die Prüfungen am Rechner und im Cortex-M4-Modell decken LCD-Ausgabe, Suchlaufst
 - Der KW-Wasserfall stimmt den einzigen Si4732 nacheinander ab und unterbricht dabei die Audiowiedergabe. Er ist keine FFT.
 - APRS-Empfang, die manuelle und die zuschaltbare automatische Bake nutzen das unterstützte C-BUS/CMX868-Modem.
 - AM-Filter und Soft Mute sind vorhanden; allgemeine Sprachrauschunterdrückung NR/NB für den Haupt-BK4819 ist nicht implementiert.
-- Das interne Journal speichert A/B-Positionen und -Einstellungen, Leistung, MDC1200, Sendezeitlimit, Beleuchtung, GPS, Tastenbelegungen und die weiteren im Leitfaden aufgeführten Einstellungen. Gespeicherte Werte bleiben beim normalen Aus- und Einschalten erhalten. Ein vollständiges Firmware-Update löscht das Journal. [Einstellungen speichern](docs/GETTING-STARTED.de.md#einstellungen-speichern)
+- Das interne Journal speichert A/B-Positionen und -Einstellungen, Leistung, MDC1200, Sendezeitlimit, Beleuchtung, GPS, Tastenbelegungen und die weiteren im Leitfaden aufgeführten Einstellungen. Gespeicherte Werte bleiben beim normalen Aus- und Einschalten erhalten. Ein vollständiges Firmware-Update löscht das Journal. [Einstellungen speichern](docs/GETTING-STARTED.de.md#einstellungen-speichern) Beim Umstieg von R59.2 die gewünschten Einstellungen vor dem Flashen von Hand notieren. Ab R60 kann CPS das Bedienerprofil vor dem nächsten Update sichern und in ein neues persönliches Image für dasselbe Funkgerät übernehmen.
 
 ## Quellcode und Entwicklung
 

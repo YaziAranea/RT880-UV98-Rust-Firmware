@@ -239,7 +239,8 @@ fn zones_show_usable_members_and_report_live_draft_problems_in_all_languages() {
         };
         let render = |app: &mut App| {
             let mut texts = Vec::new();
-            let output = ctx.run_ui(input.clone(), |ui| app.zones_ui(ui));
+            let mut output = ctx.run_ui(input.clone(), |ui| app.zones_ui(ui));
+            output.textures_delta.clear();
             for shape in &output.shapes {
                 collect_text(&shape.shape, &mut texts);
             }

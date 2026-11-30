@@ -10,7 +10,7 @@
 
 ```powershell
 cargo test --locked --offline -p uv98-smart-beacon
-python tools/build_release.py validation/r53-public
+python tools/build_release.py validation/r60-public --profile voice-keyer
 ```
 
 Эти команды работают на публичных исходниках. Проверка маяка с радиотрактом использует файл калибровок, описанный в [PRIVATE-INPUTS.md](../PRIVATE-INPUTS.md). Команда этой проверки — `cargo test --locked --offline -p uv98-radio-runtime --test smart_beacon_rf`.

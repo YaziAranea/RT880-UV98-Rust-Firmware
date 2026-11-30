@@ -8,17 +8,17 @@ This open-source Rust firmware gives the Radtel RT-880 (RT880) and iRadio UV-98 
 
 **English** · [Deutsch](README.de.md) · [Прошивка и установка на русском](README.ru.md)
 
-[**R59.2 release**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r59.2) · [**Start here — backup and installation**](docs/GETTING-STARTED.en.md)
+[**R60 release**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r60) · [**Start here — backup and installation**](docs/GETTING-STARTED.en.md)
 
-[**Complete R59.2 package (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59.2/R59.2-RT880-UV98.zip) · [**Windows CPS 0.11.1 (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59.2/UV98-CPS-0.11.1.zip)
+[**Complete R60 package (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60/R60-RT880-UV98.zip) · [**Windows CPS 0.12.0 (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60/UV98-CPS-0.12.0.zip)
 
-R59.2 BIN [Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59.2/UV98-r59.2-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59.2/UV98-r59.2-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r59.2/UV98-r59.2-de.bin) · [PA5 RX-only diagnostics (ZIP, Russian)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip)
+R60 BIN [Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60/UV98-r60-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60/UV98-r60-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60/UV98-r60-de.bin) · [PA5 RX-only diagnostics (ZIP, Russian)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip)
 
-> **Experimental firmware for the investigated AT32F423 board profile.** Verify board compatibility. Use CPS to prepare a personal R59.2 image from your radio's verified NOR backup before flashing. CPS binds the image to your factory calibration. [Backup and preparation guide](docs/GETTING-STARTED.en.md#4-check-compatibility-before-flashing)
+> **Experimental firmware for the investigated AT32F423 board profile.** Verify board compatibility. Use CPS to prepare a personal R60 image from your radio's verified NOR backup before flashing. CPS binds the image to your factory calibration. [Backup and preparation guide](docs/GETTING-STARTED.en.md#4-check-compatibility-before-flashing)
 
-R59.2 improves priority scanning, DTMF reception and end-of-transmission signalling. GPS retains its satellite count when RMC arrives. CPS 0.11.1 warns before discarding unsaved voice-key edits. [R59.2 release notes](RELEASE-NOTES-R59.2.md#english) · [Set up the voice key](RELEASE-NOTES-R57.md#english)
+R60 keeps the VFO scan on the selected frequency grid and waits for idle RX before saving settings. CPS 0.12.0 shows usable zone channels and transfers operator settings between compatible firmware versions. [R60 release notes](RELEASE-NOTES-R60.md#english)
 
-## Windows CPS 0.11.1
+## Windows CPS 0.12.0
 
 Use **Язык / Language / Sprache** in the toolbar to select **Русский**, **English** or **Deutsch**. All eight tabs and existing status messages switch immediately. Unsaved edits stay in place, and CPS remembers the selection in your Windows user profile. File dialog titles and filters follow CPS. Standard dialog buttons follow Windows.
 
@@ -92,7 +92,7 @@ The stock “800 MHz” mode starts at **840 MHz**. The preset uses 850.000 MHz.
 1. Keep the radio on its stock firmware and save its original `.880dmf` / `.98pdmf` file.
 2. Use our CPS to save **calibration**, **4 MiB NOR** and **settings/channel sections**. Each operation reads twice and compares the results.
 3. Keep the complete snapshot folders and a matching factory recovery file in two places. The public package does not include the manufacturer's firmware.
-4. Check board compatibility, then prepare your personal R59.2 image in CPS from the verified NOR snapshot. No Rust compiler is needed for this step.
+4. Check board compatibility, then prepare your personal R60 image in CPS from the verified NOR snapshot. No Rust compiler is needed for this step.
 
 The [file checklist and step-by-step guide](docs/GETTING-STARTED.en.md) names every CPS button and expected file. **The 4 MiB NOR backup is not an MCU firmware or bootloader dump.**
 
@@ -104,7 +104,7 @@ Computer and linked Cortex-M4 checks cover the LCD output, scan controls and spe
 - The HF waterfall retunes one Si4732 and interrupts audio during the sweep; it is not an FFT.
 - APRS reception, manual beaconing and operator-enabled automatic beaconing use the supported C-BUS/CMX868 modem.
 - AM filters/soft mute are available; general-purpose voice NR/NB on the main BK4819 is not implemented.
-- The internal journal stores A/B positions and settings, power, MDC1200, the TX timeout, lighting, GPS, key assignments and the other options listed in the guide. Committed values survive a normal power cycle. A full firmware write clears the journal. [Saving settings](docs/GETTING-STARTED.en.md#saving-settings)
+- The internal journal stores A/B positions and settings, power, MDC1200, the TX timeout, lighting, GPS, key assignments and the other options listed in the guide. Committed values survive a normal power cycle. A full firmware write clears the journal. [Saving settings](docs/GETTING-STARTED.en.md#saving-settings) When upgrading from R59.2, record your settings manually before flashing. Starting with R60, CPS can save an operator profile before the next update and include it in a new personalized image for the same radio.
 
 ## Source and development
 
