@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 import zipfile
+from unittest.mock import patch
 
 from export_diagnostic_image import export
 import package_uart_probe as packaging
@@ -66,11 +67,20 @@ class PackageTests(unittest.TestCase):
     def test_legacy_fallback_requires_known_files_and_absent_repo_directory(self):
         legacy = self.root.parent / "live-hardware"
         self.capture.rename(legacy)
-        self.assertEqual(packaging.capture_files(self.root)["capture_boot_log.py"],
-                         (legacy / "capture_boot_log.py").read_bytes())
-        (legacy / "capture_boot_log.py").write_text("different", encoding="utf-8")
+        # The maintained decoder has moved on. It must not qualify as the
+        # historical copy merely because it was placed in live-hardware.
         with self.assertRaisesRegex(ValueError, "Legacy capture tool mismatch"):
-            packaging.package(self.folder, self.root)
+            packaging.capture_files(self.root)
+        fixture = b"# fixture\n"
+        pins = dict.fromkeys(packaging.LEGACY_CAPTURE_HASHES, hashlib.sha256(fixture).hexdigest())
+        for name in pins:
+            (legacy / name).write_bytes(fixture.replace(b'\n', b'\r\n'))
+        with patch.object(packaging, "LEGACY_CAPTURE_HASHES", pins):
+            self.assertEqual(packaging.capture_files(self.root)["capture_boot_log.py"],
+                             (legacy / "capture_boot_log.py").read_bytes())
+            (legacy / "capture_boot_log.py").write_text("different", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Legacy capture tool mismatch"):
+                packaging.package(self.folder, self.root)
         self.capture.mkdir()
         with self.assertRaises(FileNotFoundError):
             packaging.package(self.folder, self.root)
