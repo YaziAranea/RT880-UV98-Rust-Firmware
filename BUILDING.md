@@ -1,10 +1,10 @@
-# Building R53 and CPS 0.8.0 from source
+# Building R60 and CPS 0.12.0 from source
 
 These commands build files on the computer; they do not open a COM port or flash a radio. For installation without a compiler, use the [release package and CPS guide](docs/GETTING-STARTED.en.md).
 
 The public checkout can build the ARM firmware, Windows CPS and the host-test subset below **without personal calibration or NOR files**. The complete historical verification pipeline still requires the owner's original private fixtures; it is a separate workflow.
 
-For R53, build from the matching tag. The release reuses CPS 0.8.0 from R43.3. [CPS 0.8.0 source](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/tree/r41/apps/cps).
+For R60, check out the `r60` tag. Both the firmware and CPS come from that commit.
 
 ## Toolchain
 
@@ -27,13 +27,25 @@ $env:CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER = Join-Path $taskRustSysroot 
 
 ## Public ARM build
 
-Build all three standard channel-TX images from a clean checkout. Fetch the locked dependencies once as shown above. Then run:
+The released RU, EN and DE images use the `voice-keyer` profile. Fetch the locked dependencies once as shown above. From a clean checkout run:
 
 ```powershell
-python tools/build_release.py validation/r53-public
+python tools/build_release.py validation/r60-public --profile voice-keyer
 ```
 
 The command compiles RU, EN and DE offline, verifies the linked language and TX profile, checks startup and device calibration metadata, and writes a new directory when all three images pass. Each language has its own `image/` directory and `flash-budget.json`. The top-level `flash-budget.json` contains all three measurements and hashes. Use a new path for each build.
+
+Compare each original template with the [R60 release manifest](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60/release-manifest.json) before personalization:
+
+```powershell
+$manifest = Invoke-RestMethod 'https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60/release-manifest.json'
+foreach ($language in 'ru','en','de') {
+    $bin = "validation/r60-public/$language/image/UV98-diag-0.1.8.bin"
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $bin).Hash -ne $manifest.images.$language.sha256) {
+        throw "R60 $language template does not match the release"
+    }
+}
+```
 
 The minimum reserve is 4096 bytes before the settings journal. Each standard image is compared with the same language of the previous reference release. Positive cost means the change used Flash. The reserve uses the physical end of the last file-backed load in the ELF, including initializers for RAM. See the [module workflow and reference update](docs/FIRMWARE-MODULES.ru.md).
 
@@ -45,7 +57,7 @@ Use one locale feature per build. Rust selects Russian by default without an exp
 
 Linked checks examine startup, exception code and the device profile in the actual ELF. RF behaviour, pin levels and maximum stack use require device measurements.
 
-CPS 0.8.0 can open compatible application BINs with a calibration profile directly. Verify build provenance and board compatibility before preparing a personal image. The public firmware ZIP includes a matching catalog with SHA-256 checksums for the file and transfer stream.
+CPS 0.12.0 can open compatible application BINs with a calibration profile directly. Verify build provenance and board compatibility before preparing a personal image. The public firmware ZIP includes a matching catalog with SHA-256 checksums for the file and transfer stream.
 
 ## Host checks without private fixtures
 
@@ -56,7 +68,7 @@ cargo test --locked --lib -p uv98-handheld-ui-state -p uv98-handheld-ui -p uv98-
 
 This is a defined public subset, not a claim that all workspace tests are fixture-free. Do not run `cargo test --workspace` expecting the private golden tests to pass in a clean public checkout.
 
-## Windows CPS 0.8.0 without private fixtures
+## Windows CPS 0.12.0 without private fixtures
 
 For the tested Windows gnullvm host, first prepare the local OpenGL import library, then build the application:
 
@@ -77,10 +89,10 @@ The executable is `target/x86_64-pc-windows-gnullvm/release/uv98-cps.exe`. If th
 For a maintainer who already holds those originals:
 
 ```powershell
-./build-diagnostic-image.ps1 -ChannelTx -Language ru -NorBackup 'D:/private-radio-backup/storage-address-space.bin' -OutputDirectory 'D:/radio-builds/uv98-r53-ru'
+./build-diagnostic-image.ps1 -ChannelTx -Language ru -NorBackup 'D:/private-radio-backup/storage-address-space.bin' -OutputDirectory 'D:/radio-builds/uv98-channel-tx-ru'
 ```
 
-Use real local paths and a new output directory for each language. Select `-Language en` or `-Language de` for the other variants. This workflow additionally needs `pyserial` for boot-log test tools, but does not access the radio. Do not invent, zero-fill or substitute a fixture to make the tests pass. This workflow records host and linked-image verification. R53 hardware checks remain separate.
+Use real local paths and a new output directory for each language. Select `-Language en` or `-Language de` for the other variants. This historical diagnostic command builds the channel-TX profile. The public R60 release command above includes the voice keyer. The owner workflow also needs `pyserial` for boot-log tests and verified private fixtures.
 
 ## Public packaging
 
@@ -102,7 +114,7 @@ speaker is held open by monitor mode or a squelch setting of zero.
 
 The firmware feature `verbose-runtime` enables key snapshots (0x132), extra
 RX/register snapshots (0x174/0x175), and timing/profiling frames (0x172/0x176).
-R53 builds in this guide leave it off. LCD meters,
+Public release builds leave it off. LCD meters,
 normal RX observations, RF events, PTT/TOT guards and fault records remain active.
 This flag is for diagnostic compositions; combining every feature with
 `channel-tx` is not qualified to fit. Keep the linker memory bounds unchanged.
