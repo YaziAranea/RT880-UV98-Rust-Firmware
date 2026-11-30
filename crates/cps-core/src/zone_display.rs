@@ -1,7 +1,11 @@
 //! Semantic zone membership for the CPS display, separate from lossless raw
 //! codeplug access. Inspecting a record never repairs its header or member words.
 
-use uv98_codeplug::zones::{Zone, EMPTY_MEMBER, MEMBER_COUNT};
+use uv98_codeplug::{
+    channels::{self, CHANNEL_COUNT},
+    zones::{Zone, EMPTY_MEMBER, MEMBER_COUNT},
+    CHANNELS_LEN,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ZoneDisplayError {
@@ -32,7 +36,7 @@ pub fn zone_display_members(zone: Zone<'_>) -> Result<Vec<u16>, ZoneDisplayError
         if code == EMPTY_MEMBER {
             continue;
         }
-        if code >= 1024 {
+        if usize::from(code) >= CHANNEL_COUNT {
             return Err(ZoneDisplayError::MemberCode { slot, code });
         }
         members.push(code);
@@ -44,4 +48,41 @@ pub fn zone_display_members(zone: Zone<'_>) -> Result<Vec<u16>, ZoneDisplayError
         });
     }
     Ok(members)
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ZoneMemberSummary {
+    pub available: usize,
+    /// Zero-based channel indices, each reported once in discovery order.
+    pub duplicates: Vec<u16>,
+    /// Zero-based inactive channel indices, each reported once in stored order.
+    pub empty_slots: Vec<u16>,
+}
+
+impl ZoneMemberSummary {
+    /// Inspect already validated member indices against the CPS presence marker.
+    /// A repeated inactive channel is both a duplicate and an empty slot.
+    pub fn from_members(members: &[u16], channel_section: &[u8; CHANNELS_LEN]) -> Self {
+        let mut summary = Self::default();
+        let mut references = [0u8; CHANNEL_COUNT];
+        for &code in members {
+            let index = usize::from(code);
+            let Some(count) = references.get_mut(index) else {
+                continue;
+            };
+            match *count {
+                0 => {
+                    if channels::channel(channel_section, index).is_ok_and(|c| c.is_active()) {
+                        summary.available += 1;
+                    } else {
+                        summary.empty_slots.push(code);
+                    }
+                }
+                1 => summary.duplicates.push(code),
+                _ => continue,
+            }
+            *count += 1;
+        }
+        summary
+    }
 }

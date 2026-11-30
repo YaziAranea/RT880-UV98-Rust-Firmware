@@ -3,7 +3,7 @@
 use crate::{scan, Audio};
 pub use uv98_band_plan::{aviation_band, operating_range as range};
 use uv98_codeplug::channels::{Bandwidth, Channel, OperationMode};
-use uv98_handheld_ui::controller::{Mode, ScanRange, View, STEP_10HZ, TX_CTCSS};
+use uv98_handheld_ui::controller::{Mode, ScanRange, ScanRangeError, View, TX_CTCSS};
 use uv98_rf_sequence::{Modulation, RxRequest, TxRequest, Width};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -312,22 +312,19 @@ pub fn scan_target_with_range(
     if view.mode == Mode::Channel {
         return Ok(scan::Target::Channels);
     }
-    if let Some(range) = custom {
+    let window = if let Some(range) = custom {
         range.validate().map_err(|_| Error::Frequency)?;
-        return Ok(scan::Target::Vfo {
-            low: range.lower_10hz,
-            high: range.upper_10hz,
-            step: range.step_10hz,
-        });
-    }
-    let (low, high) = range(view.vfo_10hz).ok_or(Error::Frequency)?;
-    let step = *STEP_10HZ
-        .get(usize::from(view.step_index))
-        .ok_or(Error::Settings)?;
+        range
+    } else {
+        ScanRange::automatic(view.vfo_10hz, view.step_index).map_err(|error| match error {
+            ScanRangeError::Grid => Error::Settings,
+            _ => Error::Frequency,
+        })?
+    };
     Ok(scan::Target::Vfo {
-        low: view.vfo_10hz.saturating_sub(50_000).max(low),
-        high: view.vfo_10hz.saturating_add(50_000).min(high),
-        step,
+        low: window.lower_10hz,
+        high: window.upper_10hz,
+        step: window.step_10hz,
     })
 }
 
@@ -649,6 +646,30 @@ mod tests {
             scan_target_with_range(&v, Some(requested)),
             Err(Error::Options)
         );
+    }
+
+    #[test]
+    fn automatic_scan_keeps_vfo_grid_at_both_ends_of_each_band() {
+        let mut v = view();
+        v.mode = Mode::Vfo;
+        v.step_index = 4; // 12.5 kHz
+        for (origin, low, high) in [
+            (1_800_625, 1_800_625, 1_850_625),
+            (65_999_375, 65_949_375, 65_999_375),
+            (84_000_625, 84_000_625, 84_050_625),
+            (86_802_000, 86_752_000, 86_852_000),
+            (99_999_375, 99_949_375, 99_999_375),
+        ] {
+            v.vfo_10hz = origin;
+            assert_eq!(
+                scan_target(v),
+                Ok(scan::Target::Vfo {
+                    low,
+                    high,
+                    step: 1_250,
+                })
+            );
+        }
     }
 
     #[test]

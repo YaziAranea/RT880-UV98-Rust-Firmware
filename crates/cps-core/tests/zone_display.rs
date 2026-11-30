@@ -1,8 +1,9 @@
 use uv98_codeplug::{
+    channels::CHANNEL_LEN,
     zones::{Zone, RECORD_LEN},
-    FILE_LEN, ZONES_OFFSET,
+    CHANNELS_LEN, FILE_LEN, ZONES_OFFSET,
 };
-use uv98_cps_core::{zone_display_members, Document, ZoneDisplayError};
+use uv98_cps_core::{zone_display_members, Document, ZoneDisplayError, ZoneMemberSummary};
 
 fn record(count: u8, members: &[(usize, u16)]) -> [u8; RECORD_LEN] {
     let mut raw = [0xff; RECORD_LEN];
@@ -28,6 +29,38 @@ fn valid_members_keep_sparse_storage_order_and_duplicates() {
     assert_eq!(
         zone_display_members(Zone::from_bytes(&raw)),
         Ok(vec![20, 0, 20])
+    );
+}
+
+#[test]
+fn available_count_uses_unique_active_slots_and_lists_both_kinds_of_reference_problem() {
+    let raw = record(
+        8,
+        &[
+            (0, 1023),
+            (1, 10),
+            (2, 0),
+            (5, 1023),
+            (8, 10),
+            (9, 1023),
+            (10, 22),
+            (199, 22),
+        ],
+    );
+    let mut channels = [0xff; CHANNELS_LEN];
+    channels[2] = 1;
+    channels[10 * CHANNEL_LEN + 2] = 0;
+    channels[22 * CHANNEL_LEN + 2] = 2;
+    channels[1023 * CHANNEL_LEN + 2] = 1;
+    let members = zone_display_members(Zone::from_bytes(&raw)).unwrap();
+    assert_eq!(members, [1023, 10, 0, 1023, 10, 1023, 22, 22]);
+    assert_eq!(
+        ZoneMemberSummary::from_members(&members, &channels),
+        ZoneMemberSummary {
+            available: 2,
+            duplicates: vec![1023, 10, 22],
+            empty_slots: vec![10, 22],
+        }
     );
 }
 

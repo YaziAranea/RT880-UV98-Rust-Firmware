@@ -9,7 +9,7 @@ use uv98_keys::Key;
 pub const SCAN_RANGE_MAX_POINTS: u32 = 1024;
 pub const SCAN_JOURNAL_CAPACITY: u8 = 16;
 
-/// Inclusive custom VFO scan range. Frequencies and step use 10 Hz units.
+/// Inclusive VFO scan range. Frequencies and step use 10 Hz units.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScanRange {
     pub lower_10hz: u32,
@@ -18,6 +18,20 @@ pub struct ScanRange {
 }
 
 impl ScanRange {
+    /// Build the ±500 kHz window on the current VFO's grid, stopping at the
+    /// last point inside the same operating band on either side.
+    pub fn automatic(origin_10hz: u32, step_index: u8) -> Result<Self, ScanRangeError> {
+        let (low, high) = operating_range(origin_10hz).ok_or(ScanRangeError::Band)?;
+        let step = *STEP_10HZ
+            .get(usize::from(step_index))
+            .ok_or(ScanRangeError::Grid)?;
+        Ok(Self {
+            lower_10hz: origin_10hz - ((origin_10hz - low).min(50_000) / step) * step,
+            upper_10hz: origin_10hz + ((high - origin_10hz).min(50_000) / step) * step,
+            step_10hz: step,
+        })
+    }
+
     pub fn validate(self) -> Result<(), ScanRangeError> {
         if self.lower_10hz == 0 || self.lower_10hz > self.upper_10hz {
             return Err(ScanRangeError::Bounds);
@@ -260,21 +274,11 @@ impl Controller {
 
     pub(super) fn open_scan_range(&mut self) {
         let range = self.manual_scan_range.unwrap_or_else(|| {
-            let step = STEP_10HZ[usize::from(self.view.step_index)];
-            let origin = self.view.vfo_10hz;
-            let (origin, low, high) = operating_range(origin).map_or(
-                (
-                    DEFAULT_FREQUENCY_10HZ,
-                    DEFAULT_FREQUENCY_10HZ - 50_000,
-                    DEFAULT_FREQUENCY_10HZ + 50_000,
-                ),
-                |(low, high)| (origin, low, high),
-            );
-            ScanRange {
-                lower_10hz: origin - ((origin - low).min(50_000) / step) * step,
-                upper_10hz: origin + ((high - origin).min(50_000) / step) * step,
-                step_10hz: step,
-            }
+            let step_index = self.view.step_index;
+            ScanRange::automatic(self.view.vfo_10hz, step_index).unwrap_or_else(|_| {
+                ScanRange::automatic(DEFAULT_FREQUENCY_10HZ, step_index)
+                    .expect("valid default frequency and controller step")
+            })
         });
         self.view.scan_range_page = Some(ScanRangePage {
             lower_10hz: range.lower_10hz,

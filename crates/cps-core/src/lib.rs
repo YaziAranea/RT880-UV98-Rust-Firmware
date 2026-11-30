@@ -14,7 +14,7 @@
 use uv98_codeplug::{Codeplug, Error, Section, SECTIONS};
 
 mod zone_display;
-pub use zone_display::{zone_display_members, ZoneDisplayError};
+pub use zone_display::{zone_display_members, ZoneDisplayError, ZoneMemberSummary};
 
 /// A contiguous changed run within one section; offsets are saved-file offsets.
 /// `before` and `after` contain equally many bytes.

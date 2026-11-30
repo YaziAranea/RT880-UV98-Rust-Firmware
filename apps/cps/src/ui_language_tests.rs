@@ -206,6 +206,119 @@ fn languages_render_every_page_without_touching_radio_or_document() {
 }
 
 #[test]
+fn zones_show_usable_members_and_report_live_draft_problems_in_all_languages() {
+    for language in Language::ALL {
+        let mut app = sample_app();
+        app.tab = Tab::Zones;
+        app.set_language(language);
+        app.document
+            .as_mut()
+            .unwrap()
+            .apply(|bytes| {
+                let mut zones =
+                    ZonesMut::parse(&mut bytes[ZONES_OFFSET..ZONES_OFFSET + ZONES_LEN])?;
+                let mut zone = zones.zone(0).unwrap();
+                for (slot, code) in [0, 0, 1].into_iter().enumerate() {
+                    zone.set_member_code(slot, code)?;
+                }
+                zone.refresh_cps_count();
+                Ok::<_, uv98_codeplug::zones::Error>(())
+            })
+            .unwrap();
+        app.refresh_forms();
+        let before = app.document.as_ref().unwrap().export_bytes();
+        let undo = app.document.as_ref().unwrap().undo_depth();
+        let ctx = egui::Context::default();
+        configure_style(&ctx);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 900.0),
+            )),
+            ..Default::default()
+        };
+        let render = |app: &mut App| {
+            let mut texts = Vec::new();
+            let output = ctx.run_ui(input.clone(), |ui| app.zones_ui(ui));
+            for shape in &output.shapes {
+                collect_text(&shape.shape, &mut texts);
+            }
+            texts
+        };
+        let _ = render(&mut app);
+        let texts = render(&mut app);
+        assert!(texts.iter().any(|text| text == "001   SAMPLE ZONE   (1)"));
+        assert!(!texts.iter().any(|text| text.starts_with("256 ")));
+        assert!(texts.iter().any(|text| text
+            == tr!(
+                language,
+                "Доступно каналов: 1 · записей: 3 / 200",
+                "Available channels: 1 · entries: 3 / 200",
+                "Verfügbare Kanäle: 1 · Einträge: 3 / 200"
+            )));
+
+        app.zone_draft.as_mut().unwrap().current.members = "1, 2, 2, 1024".into();
+        let texts = render(&mut app);
+        for expected in [
+            tr!(
+                language,
+                "Доступно каналов: 1 · записей: 4 / 200",
+                "Available channels: 1 · entries: 4 / 200",
+                "Verfügbare Kanäle: 1 · Einträge: 4 / 200"
+            ),
+            tr!(
+                language,
+                "Повторные ссылки на каналы: 2",
+                "Duplicate channel references: 2",
+                "Doppelte Kanalverweise: 2"
+            ),
+            tr!(
+                language,
+                "Ссылки на пустые каналы: 2, 1024",
+                "References to empty channel slots: 2, 1024",
+                "Verweise auf unbelegte Kanalplätze: 2, 1024"
+            ),
+        ] {
+            assert!(texts.iter().any(|text| text == expected), "{texts:?}");
+        }
+        assert_eq!(app.document.as_ref().unwrap().bytes(), before);
+        assert_eq!(app.document.as_ref().unwrap().undo_depth(), undo);
+
+        app.zone_draft
+            .as_mut()
+            .unwrap()
+            .current
+            .members
+            .push_str(", 1025");
+        let texts = render(&mut app);
+        assert!(texts.iter().any(|text| text
+            == tr!(
+                language,
+                "Номер канала 1025 вне диапазона 1–1024",
+                "Channel number 1025 is outside 1–1024",
+                "Kanalnummer 1025 liegt außerhalb von 1–1024"
+            )));
+        app.apply_zone();
+        assert!(app.notice_error);
+        assert_eq!(app.document.as_ref().unwrap().bytes(), before);
+        assert_eq!(app.document.as_ref().unwrap().undo_depth(), undo);
+
+        app.zone_draft.as_mut().unwrap().current.members = "1, 2, 2, 1024".into();
+        app.apply_zone();
+        assert!(!app.notice_error);
+        let document = app.document.as_mut().unwrap();
+        let zone = Zones::parse(document.view().zones())
+            .unwrap()
+            .zone(0)
+            .unwrap();
+        assert_eq!(zone.cps_count_bytes(), [4, 4]);
+        assert_eq!(zone_display_members(zone).unwrap(), [0, 1, 1, 1023]);
+        assert!(document.undo());
+        assert_eq!(document.bytes(), before);
+    }
+}
+
+#[test]
 fn switching_language_preserves_drafts_selection_undo_and_notices() {
     let mut app = sample_app();
     app.document

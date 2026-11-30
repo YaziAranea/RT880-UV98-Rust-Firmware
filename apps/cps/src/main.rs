@@ -28,7 +28,7 @@ use uv98_codeplug::zones::{Zone, Zones, ZonesMut, EMPTY_MEMBER, MEMBER_COUNT, ZO
 use uv98_codeplug::{
     Section, CFG_LEN, CHANNELS_LEN, CHANNELS_OFFSET, FILE_LEN, ZONES_LEN, ZONES_OFFSET,
 };
-use uv98_cps_core::{zone_display_members, Document, ZoneDisplayError};
+use uv98_cps_core::{zone_display_members, Document, ZoneDisplayError, ZoneMemberSummary};
 
 const TITLE: &str = concat!("UV98 CPS — ", env!("CARGO_PKG_VERSION"));
 const FIELDS: [Field; 24] = Field::ALL;
@@ -1143,32 +1143,6 @@ impl App {
 
     fn zones_ui(&mut self, ui: &mut egui::Ui) {
         let language = self.language;
-        let rows = self
-            .document
-            .as_ref()
-            .and_then(|document| Zones::parse(document.view().zones()).ok())
-            .map(|zones| {
-                (0..ZONE_COUNT)
-                    .filter_map(|index| {
-                        zones.zone(index).map(|zone| {
-                            let name = decode_name(zone.name_raw()).0;
-                            (
-                                index,
-                                if name.is_empty() {
-                                    tr!(language, "(без имени)", "(unnamed)", "(ohne Namen)").into()
-                                } else {
-                                    name
-                                },
-                                zone_display_members(zone).map_or_else(
-                                    |_| "?".into(),
-                                    |members| members.len().to_string(),
-                                ),
-                            )
-                        })
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
         let mut selected = None;
         egui::Panel::left("zone_list")
             .default_size(340.0)
@@ -1178,15 +1152,37 @@ impl App {
                 ui.heading(tr!(language, "Зоны", "Zones", "Zonen"));
                 ui.small(tr!(
                     language,
-                    "256 зон · до 200 каналов в каждой",
-                    "256 zones · up to 200 channels each",
-                    "256 Zonen · je bis zu 200 Kanäle"
+                    "В скобках число доступных каналов",
+                    "Available channels in parentheses",
+                    "Verfügbare Kanäle in Klammern"
                 ));
                 ui.separator();
+                let Some(document) = &self.document else {
+                    return;
+                };
+                let view = document.view();
+                let Ok(zones) = Zones::parse(view.zones()) else {
+                    return;
+                };
                 egui::ScrollArea::vertical()
                     .id_salt("zones_scroll")
-                    .show_rows(ui, 30.0, rows.len(), |ui, range| {
-                        for (index, name, count) in &rows[range] {
+                    .show_rows(ui, 30.0, ZONE_COUNT, |ui, range| {
+                        for index in range {
+                            let zone = zones.zone(index).expect("bounded zone row");
+                            let (name, _) = decode_name(zone.name_raw());
+                            let name = if name.is_empty() {
+                                tr!(language, "(без имени)", "(unnamed)", "(ohne Namen)")
+                            } else {
+                                &name
+                            };
+                            let count = zone_display_members(zone).map_or_else(
+                                |_| "?".into(),
+                                |members| {
+                                    ZoneMemberSummary::from_members(&members, view.channels())
+                                        .available
+                                        .to_string()
+                                },
+                            );
                             if ui
                                 .add_sized(
                                     [ui.available_width(), 27.0],
@@ -1195,11 +1191,11 @@ impl App {
                                         index + 1,
                                         name
                                     ))
-                                    .selected(self.zone_index == *index),
+                                    .selected(self.zone_index == index),
                                 )
                                 .clicked()
                             {
-                                selected = Some(*index);
+                                selected = Some(index);
                             }
                         }
                     });
@@ -1213,7 +1209,7 @@ impl App {
         egui::CentralPanel::default().show(ui, |ui| {
             egui::ScrollArea::vertical().id_salt("zone_form_scroll").show(ui, |ui| {
                 let mut apply = false; let mut reset = false;
-                if let Some(draft) = &mut self.zone_draft {
+                if let (Some(draft), Some(document)) = (&mut self.zone_draft, &self.document) {
                     ui.heading(trf!(language, "Зона {}", "Zone {}", "Zone {}", draft.index + 1));
                     if draft.name_errors { ui.colored_label(Color32::YELLOW, tr!(language, "В имени есть неизвестные GBK-байты. Без редактирования они сохранятся.", "The name contains unknown GBK bytes. They are retained if not edited.", "Der Name enthält unbekannte GBK-Bytes. Ohne Bearbeitung bleiben sie erhalten.")); }
                     ui.label(tr!(language, "Имя зоны", "Zone name", "Zonenname")); ui.add(egui::TextEdit::singleline(&mut draft.current.name).desired_width(350.0)); ui.add_space(10.0);
@@ -1223,10 +1219,12 @@ impl App {
                         ui.small(tr!(language, "Редактор состава заблокирован. Исходные байты сохранены; имя можно изменить отдельно.", "Member editing is locked. Original bytes are retained; the name can be changed separately.", "Bearbeitung der Mitglieder gesperrt. Originalbytes bleiben erhalten; der Name kann separat geändert werden."));
                     }
                     ui.add_enabled(draft.members_error.is_none(), egui::TextEdit::multiline(&mut draft.current.members).desired_rows(10).desired_width(f32::INFINITY));
+                    let members_valid = draft.members_error.is_some()
+                        || zone_draft_members_ui(ui, &draft.current.members, document.view().channels(), language);
                     ui.small(tr!(language, "Номера 1–1024 через запятую или пробел. Не более 200 записей.", "Numbers 1–1024, separated by commas or spaces. At most 200 entries.", "Nummern 1–1024, durch Komma oder Leerzeichen getrennt. Höchstens 200 Einträge."));
                     ui.small(tr!(language, "Правка имени сохраняет состав зоны. Правка списка заменяет его целиком.", "Editing the name retains zone members. Editing the list replaces it entirely.", "Eine Namensänderung erhält die Zonenmitglieder. Eine Listenänderung ersetzt die gesamte Liste.")); ui.add_space(16.0);
                     ui.horizontal(|ui| {
-                        apply = ui.add_enabled(draft.changed(), egui::Button::new(tr!(language, "Применить зону", "Apply zone", "Zone übernehmen"))).clicked();
+                        apply = ui.add_enabled(draft.changed() && members_valid, egui::Button::new(tr!(language, "Применить зону", "Apply zone", "Zone übernehmen"))).clicked();
                         reset = ui.add_enabled(draft.changed(), egui::Button::new(tr!(language, "Сбросить форму", "Reset form", "Formular zurücksetzen"))).clicked();
                         if draft.changed() { ui.label(tr!(language, "Форма ещё не применена", "Form not yet applied", "Formular noch nicht übernommen")); }
                     });
@@ -1532,6 +1530,62 @@ fn choice(ui: &mut egui::Ui, language: Language, id: &str, raw: &mut u8, choices
             }
         });
 }
+fn zone_draft_members_ui(
+    ui: &mut egui::Ui,
+    text: &str,
+    channel_section: &[u8; CHANNELS_LEN],
+    language: Language,
+) -> bool {
+    let members = match parse_members(text) {
+        Ok(members) => members,
+        Err(error) => {
+            ui.colored_label(Color32::YELLOW, error.as_str(language));
+            return false;
+        }
+    };
+    let summary = ZoneMemberSummary::from_members(&members, channel_section);
+    ui.label(trf!(
+        language,
+        "Доступно каналов: {} · записей: {} / {MEMBER_COUNT}",
+        "Available channels: {} · entries: {} / {MEMBER_COUNT}",
+        "Verfügbare Kanäle: {} · Einträge: {} / {MEMBER_COUNT}",
+        summary.available,
+        members.len()
+    ));
+    let channel_numbers = |codes: &[u16]| {
+        codes
+            .iter()
+            .map(|code| (code + 1).to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    if !summary.duplicates.is_empty() {
+        let numbers = channel_numbers(&summary.duplicates);
+        ui.colored_label(
+            Color32::YELLOW,
+            trf!(
+                language,
+                "Повторные ссылки на каналы: {numbers}",
+                "Duplicate channel references: {numbers}",
+                "Doppelte Kanalverweise: {numbers}"
+            ),
+        );
+    }
+    if !summary.empty_slots.is_empty() {
+        let numbers = channel_numbers(&summary.empty_slots);
+        ui.colored_label(
+            Color32::YELLOW,
+            trf!(
+                language,
+                "Ссылки на пустые каналы: {numbers}",
+                "References to empty channel slots: {numbers}",
+                "Verweise auf unbelegte Kanalplätze: {numbers}"
+            ),
+        );
+    }
+    true
+}
+
 fn zone_members_error(error: ZoneDisplayError, language: Language) -> String {
     match error {
         ZoneDisplayError::HeaderMismatch { first, second } => {
