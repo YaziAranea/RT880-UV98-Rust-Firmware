@@ -15,3 +15,5 @@
 *.key
 /crates/calibration/tests/fixtures/uv98-plus-stock-1.16.bin
 storage-address-space.bin
+*.uv98profile
+UV98-personal-*/

@@ -107,8 +107,12 @@ to quiet RX. Each of its three words describes a numeric beginning ID, a
 numeric ending ID, or a stock name, in that order. Bits 0–3 mark the expected
 packet, accepted modem setup, BK4819 arm, and observed TX-finished interrupt.
 Bits 16–31 give milliseconds from TX request to arm, capped at 65535.
-Only the latest pending report is retained. An exhausted UART frame budget
-or continuously busy RX can leave a capture without this frame.
+R60 queues eight reports from configured manual PTT ID sessions and emits at
+most 32 of these frames per boot. The decoder exposes `session_sequence`,
+`reports_dropped` and `last_in_boot_budget`. The sequence starts at 1 and
+wraps at 16 bits. Capture the UART log and an independent receiver recording
+over the same series to compare each transmission. Continuous carrier can
+delay output. Start a fresh boot for a new measurement after the last frame.
 R59.2 uses the hardware carrier indication to recognize idle RX while the
 speaker is held open by monitor mode or a squelch setting of zero.
 
