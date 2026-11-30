@@ -5,6 +5,30 @@ pub fn rx_quiet(status: u16, audio_open: bool, forced_open: bool) -> bool {
     status & 2 == 0 && (!audio_open || forced_open)
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Write {
+    Deferred,
+    Unavailable,
+    Ready,
+}
+
+pub fn admit_write(
+    dirty: bool,
+    eligible: bool,
+    store_available: bool,
+    fresh_quiet: impl FnOnce() -> bool,
+) -> Write {
+    if !dirty || !eligible {
+        Write::Deferred
+    } else if !store_available {
+        Write::Unavailable
+    } else if fresh_quiet() {
+        Write::Ready
+    } else {
+        Write::Deferred
+    }
+}
+
 pub struct PositionSave {
     saved: [u32; 2],
     pending: Option<[u32; 2]>,

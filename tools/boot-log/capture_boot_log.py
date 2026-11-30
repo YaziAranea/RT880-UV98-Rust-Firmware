@@ -153,12 +153,17 @@ def parse_frame(raw):
     elif code == 0x177:
         result["decoded_details"] = {"screen": a, "first_render_batch_ms": b, "drained_ms": c}
     elif code == 0x178:
-        result["decoded_details"] = {
+        details = {
             kind: {"expected": bool(word & 1), "staged": bool(word & 2),
                    "armed": bool(word & 4), "tx_finished": bool(word & 8),
                    "arm_ms_from_tx_start": word >> 16 if word & 4 else None}
             for kind, word in zip(("mdc_bot", "mdc_eot", "name_eot"), (a, b, c))
         }
+        if c & 0x8000:
+            details["session_sequence"] = ((a >> 4) & 0xFFF) | ((b & 0xF0) << 8)
+            details["reports_dropped"] = ((b >> 8) & 0xFF) | ((c & 0xFF0) << 4)
+            details["last_in_boot_budget"] = bool(c & 0x4000)
+        result["decoded_details"] = details
     return result
 
 

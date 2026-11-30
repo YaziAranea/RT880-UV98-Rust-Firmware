@@ -13,6 +13,8 @@ mod audio_capture;
 mod beacon;
 #[cfg(not(feature = "pa5-audio"))]
 mod position_save;
+#[cfg(not(feature = "pa5-audio"))]
+mod ptt_reports;
 mod reply;
 mod scan_flow;
 #[path = "shortwave.rs"]
@@ -390,6 +392,18 @@ fn fresh_voice_digit(
 ) -> Option<u8> {
     let adc = checked(log, side.sample(), 0xE055).raw;
     voice_digit(keys.scan_idle_or_full().ok(), adc)
+}
+
+#[cfg(not(feature = "pa5-audio"))]
+#[inline(never)]
+fn fresh_quiet_input(
+    log: &mut TxLogger,
+    side: &mut uv98_sidekeys_at32::hardware::SideAdc<Timing>,
+    keys: &mut uv98_keyscan_at32::hardware::KeyScanner<Timing>,
+) -> bool {
+    keys.guard_scan()
+        .is_ok_and(|sample| sample.matrix_clear() && !sample.ptt_pressed())
+        && ptt::side_idle(checked(log, side.sample(), 0xE055).raw)
 }
 
 #[cfg(feature = "voice-keyer")]
@@ -1168,7 +1182,7 @@ fn main() -> ! {
     }
     let mut tx_tones = signaling::TransmitTones::new();
     #[cfg(not(feature = "pa5-audio"))]
-    let mut pending_ptt_id_report = None;
+    let mut ptt_reports = ptt_reports::Reports::new(uv98_boot_log::RADIO_PTT_REPORT_FRAMES);
     let mut tx_key_latched = false;
     let mut uncertain_tx_since: Option<u32> = None;
     let mut programmed_uncertain_since: Option<u32> = None;
@@ -1727,7 +1741,7 @@ fn main() -> ! {
             end_release.finish();
             #[cfg(not(feature = "pa5-audio"))]
             if let Some(report) = tx_tones.take_ptt_id_trace() {
-                pending_ptt_id_report = Some(report);
+                ptt_reports.push(report);
             }
             #[cfg(feature = "voice-keyer")]
             {
@@ -1962,36 +1976,38 @@ fn main() -> ! {
                     .then_some(view.voice_shortcut);
             }
             let explicit = desired != saved_name_settings;
+            // Hardware thresholds still run at SQL 0. The speaker can be open
+            // on noise in this mode or in monitor, so use the actual carrier.
+            let forced_open = current.is_some_and(|p| p.audio.monitor || p.audio.squelch == 0);
+            let quiet_radio = radio.state() == RfState::Off
+                || (radio.state() == RfState::Receiving
+                    && now.wrapping_sub(signal_at) < 100
+                    && last_signal.is_some_and(|s| {
+                        position_save::rx_quiet(s.status_0c, s.audio_open, forced_open)
+                    }));
             let save_allowed = radio.initialized()
-                && view.screen != Screen::AprsRx
                 && matches!(radio.state(), RfState::Receiving | RfState::Off)
-                && raw.is_some_and(|(_, pressed)| !pressed)
-                && !lower
-                && ptt::side_idle(adc.raw)
+                && !matches!(view.screen, Screen::AprsRx | Screen::Shortwave)
+                && quiet_input
                 && !scope.active()
                 && !scanner.active()
                 && !relay_active
                 && second_rx.is_none()
                 && !beacon.active()
+                && !packet_rx.listening()
                 && tuner_session.is_none()
                 && update.request.is_none()
-                && !update.cancel_temporary
-                && !update.ptt_tx_requested;
-            // Hardware thresholds still run at SQL 0. The speaker can be open
-            // on noise in this mode or in monitor, so use the actual carrier.
-            let forced_open = current.is_some_and(|p| p.audio.monitor || p.audio.squelch == 0);
-            let quiet_radio = radio.state() == RfState::Off
-                || (now.wrapping_sub(signal_at) < 100
-                    && last_signal.is_some_and(|s| {
-                        position_save::rx_quiet(s.status_0c, s.audio_open, forced_open)
-                    }));
-            let position_eligible = save_allowed
-                && name_store.is_some()
-                && quiet_input
-                && quiet_radio
                 && update.pressed.is_none()
+                && !update.cancel_temporary
+                && !update.ptt_tx_requested
+                && !update.channel_changed
+                && !update.zone_changed
+                && !update.slot_changed
                 && !started_release_rx
-                && !css_receive
+                && !css_receive;
+            let position_eligible = save_allowed
+                && quiet_radio
+                && name_store.is_some()
                 && matches!(view.screen, Screen::Home | Screen::Menu)
                 && view.entry.is_none()
                 && view.cb.is_none()
@@ -2000,22 +2016,17 @@ fn main() -> ! {
             if let Some(positions) = positions {
                 desired.positions = Some(positions);
             }
-            if save_allowed && (explicit || positions.is_some()) {
-                if name_store.is_some() {
-                    // A page erase can outlast a short press. Sample both PTT
-                    // inputs again immediately before every Flash transaction.
-                    let keys_clear = keys
-                        .guard_scan()
-                        .is_ok_and(|sample| sample.matrix_clear() && !sample.ptt_pressed());
-                    let fresh = checked(&mut log, side.sample(), 0xE055);
-                    if !keys_clear
-                        || !ptt::side_idle(fresh.raw)
-                        || (!explicit && checked(&mut log, radio.carrier_present(), 0xE05A))
-                    {
-                        position_save.observe(None, now);
-                        continue;
-                    }
-                }
+            let write = position_save::admit_write(
+                explicit || positions.is_some(),
+                save_allowed && (quiet_radio || name_store.is_none()),
+                name_store.is_some(),
+                || {
+                    // Recheck carrier and both PTT inputs before stopping RX.
+                    !checked(&mut log, radio.carrier_present(), 0xE05A)
+                        && fresh_quiet_input(&mut log, &mut side, &mut keys)
+                },
+            );
+            if write != position_save::Write::Deferred {
                 // Saving never overlaps RF transmission or a shared bus owner.
                 // Stop includes readback of PA/gate registers. Resume RX on the
                 // next foreground pass, with a fresh clock and input sample.
@@ -2077,6 +2088,11 @@ fn main() -> ! {
                     last_signal = None;
                     continue;
                 }
+            } else {
+                if positions.is_some() {
+                    position_save.observe(None, now);
+                }
+                checked(&mut log, app.report_name_save_pending(explicit), 0xE032);
             }
         }
         #[cfg(feature = "pa5-audio")]
@@ -4033,10 +4049,9 @@ fn main() -> ! {
             0xE032,
         );
         let now = sample_time(&mut time);
-        // Retain the latest manual TX report while RX is busy. Logging may
-        // block, so wait for a quiet sample after the fast reply window.
+        // Drain at most one manual TX report per pass, after servicing RX.
         #[cfg(not(feature = "pa5-audio"))]
-        if pending_ptt_id_report.is_some()
+        if ptt_reports.pending()
             && !reply_window.active()
             && radio.state() == RfState::Receiving
             && app.view_ref().screen == Screen::Home
@@ -4052,8 +4067,10 @@ fn main() -> ! {
                 let forced_open = current.is_some_and(|p| p.audio.monitor || p.audio.squelch == 0);
                 position_save::rx_quiet(s.status_0c, s.audio_open, forced_open)
             })
+            && !checked(&mut log, radio.carrier_present(), 0xE05A)
+            && fresh_quiet_input(&mut log, &mut side, &mut keys)
         {
-            if let Some(report) = pending_ptt_id_report.take() {
+            if let Some(report) = ptt_reports.pop() {
                 event(&mut log, 0x178, report);
             }
         }

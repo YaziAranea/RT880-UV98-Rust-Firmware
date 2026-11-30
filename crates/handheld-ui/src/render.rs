@@ -739,7 +739,7 @@ fn render_validated_row(
             Screen::RxToneSearch => rx_tone_search_page(row, out, &model.view),
             Screen::DtmfMemory => dtmf_memory_page(row, out, &model.view),
         }
-        notice(row, out, model.view.notice);
+        notice(row, out, model.view.display_notice());
     } else {
         footer(row, out, model);
     }
@@ -961,7 +961,7 @@ fn home_header(row: u16, out: &mut Row<'_>, model: &Model<'_>) {
         RadioState::Receiving | RadioState::Transmitting => {}
         _ => radio_banner(row + 28, out, model),
     }
-    if let Some(label) = notice_label(model.view.notice) {
+    if let Some(label) = notice_label(model.view.display_notice()) {
         rect(row, out, 0, 17, WIDTH, 10, color::WARNING_BACKGROUND);
         centered(row, out, 18, 1, label, color::WARNING);
     }
@@ -1688,7 +1688,7 @@ fn spectrum(row: u16, out: &mut Row<'_>, model: &Model<'_>) {
         if menu {
             spectrum_menu_overlay(row, out, None, model);
         }
-        if model.view.notice == Notice::None {
+        if model.view.display_notice() == Notice::None {
             if menu {
                 centered(row, out, 269, 1, "\x1f02D", color::ACCENT);
             } else {
@@ -1850,7 +1850,7 @@ fn spectrum(row: u16, out: &mut Row<'_>, model: &Model<'_>) {
     if menu {
         spectrum_menu_overlay(row, out, Some(view), model);
     }
-    if model.view.notice == Notice::None {
+    if model.view.display_notice() == Notice::None {
         if menu {
             centered(row, out, 269, 1, "\x1f02D", color::ACCENT);
             centered(
@@ -2923,6 +2923,7 @@ fn notice_label(value: Notice) -> Option<&'static str> {
         Notice::InvalidMdcId => "\x1f16B",
         Notice::NameSaved => "\x1f172",
         Notice::NameSaveUnconfirmed => "\x1f173",
+        Notice::NameSavePending => "\x1f1AD",
         Notice::InactiveChannel => "\x1f049",
         Notice::InvalidFrequency => "\x1f139",
         Notice::EntryFull => "\x1f098",
@@ -3671,6 +3672,7 @@ mod tests {
             entry: None,
             locked: false,
             notice: Notice::None,
+            name_save_pending: false,
             last_key: None,
             ptt_down: false,
             reverse: false,
@@ -4726,6 +4728,26 @@ mod tests {
             let rows = 27;
             assert_eq!(compare_incremental(normal, shown), WIDTH * rows);
             assert_eq!(compare_incremental(shown, normal), WIDTH * rows);
+        }
+    }
+
+    #[test]
+    fn pending_save_is_localized_and_clears_without_showing_saved() {
+        for (language, text) in [
+            (Language::Russian, "ОЖИДАНИЕ СОХРАНЕНИЯ"),
+            (Language::English, "SAVE PENDING"),
+            (Language::German, "SPEICHERN AUSSTEHEND"),
+        ] {
+            for (screen, rows) in [(Screen::Home, 27), (Screen::Menu, 26)] {
+                let mut normal = model(screen);
+                normal.view.language = language;
+                let mut pending = normal;
+                pending.view.name_save_pending = true;
+                let notice = notice_label(pending.view.display_notice()).unwrap();
+                assert_eq!(locale::resolve(notice, language).as_str(), text);
+                assert_eq!(compare_incremental(normal, pending), WIDTH * rows);
+                assert_eq!(compare_incremental(pending, normal), WIDTH * rows);
+            }
         }
     }
 

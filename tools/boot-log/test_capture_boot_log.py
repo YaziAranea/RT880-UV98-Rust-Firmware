@@ -92,6 +92,15 @@ class DecoderTests(unittest.TestCase):
                          "tx_finished": False, "arm_ms_from_tx_start": 1420},
         })
 
+    def test_sequenced_ptt_trace_preserves_flags_and_arm_times(self):
+        legacy = frame(0x178, (31 << 16) | 15, 1, (1420 << 16) | 6)
+        traced = frame(0x178, (31 << 16) | 0xABCF, 0x67D1, (1420 << 16) | 0xC456)
+        old, new = capture.StreamDecoder().feed(legacy + traced, 0)
+        expected = old["decoded_details"] | {
+            "session_sequence": 0xDABC, "reports_dropped": 0x4567, "last_in_boot_budget": True,
+        }
+        self.assertEqual(new["decoded_details"], expected)
+
     def test_radio018_rx_signal_and_register_readbacks(self):
         d = capture.StreamDecoder()
         records = d.feed(frame(0x174,12640000,(167<<16)|0x0402,7|(90<<8)) +

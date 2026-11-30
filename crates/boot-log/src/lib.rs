@@ -16,6 +16,8 @@ pub const DEFAULT_MAX_FRAMES: u16 = 48;
 pub const HARD_MAX_FRAMES: u16 = 256;
 /// Explicit0.1.8 radio profile. Legacy constructors keep the48-frame budget.
 pub const RADIO_MAX_FRAMES: u16 = 192;
+/// Manual PTT reports have a separate allowance within HARD_MAX_FRAMES.
+pub const RADIO_PTT_REPORT_FRAMES: u8 = 32;
 /// Enough for radio fault metadata, a fatal header and all eight Debug chunks,
 /// plus remaining terminal markers. Normal events cannot spend this reserve.
 pub const RADIO_FAULT_RESERVE: u16 = 16;
@@ -282,6 +284,7 @@ struct RadioQuotas {
     metadata: u8,
     signal: u8,
     rf_words: u8,
+    ptt_reports: u8,
 }
 impl RadioQuotas {
     const fn new() -> Self {
@@ -295,6 +298,7 @@ impl RadioQuotas {
             metadata: 2,
             signal: 24,
             rf_words: 6,
+            ptt_reports: RADIO_PTT_REPORT_FRAMES,
         }
     }
     fn take(&mut self, code: u32) -> bool {
@@ -308,6 +312,7 @@ impl RadioQuotas {
             0x173 => &mut self.metadata,
             0x174 => &mut self.signal,
             0x175 => &mut self.rf_words,
+            0x178 => &mut self.ptt_reports,
             _ => return true,
         };
         if *remaining == 0 {
@@ -515,6 +520,15 @@ impl<I: RegisterIo> Logger<I> {
             return Err(Error::Muted);
         }
         let _ = self.clock.ok_or(Error::NotConfigured)?;
+        if frame.code == 0x178 {
+            if let Some(quotas) = self.radio_quotas.as_mut() {
+                return if quotas.take(frame.code) {
+                    self.emit_wire(frame)
+                } else {
+                    Err(Error::FrameBudget)
+                };
+            }
+        }
         let fault = is_fault_frame(frame.code);
         if self.frames_left == 0 || !fault && self.frames_left <= self.reserved_frames_left {
             return Err(Error::FrameBudget);
@@ -1145,6 +1159,25 @@ mod tests {
             logger.emit(Frame::new(0xe055, [0; 3])).unwrap();
             logger.emit(Frame::new(0x120, [0; 3])).unwrap();
         }
+    }
+
+    #[test]
+    fn radio_ptt_reports_keep_a_separate_bounded_allowance() {
+        assert!(RADIO_MAX_FRAMES + u16::from(RADIO_PTT_REPORT_FRAMES) <= HARD_MAX_FRAMES);
+        let mut logger = Logger::radio_profile(FakeIo::hick());
+        logger.configure_for_current_clock().unwrap();
+        for _ in 0..RADIO_MAX_FRAMES - RADIO_FAULT_RESERVE {
+            logger.emit(Frame::new(0x131, [0; 3])).unwrap();
+        }
+        let report = Frame::new(0x178, [0; 3]);
+        for _ in 0..RADIO_PTT_REPORT_FRAMES {
+            logger.emit(report).unwrap();
+        }
+        let writes = logger.io.writes.len();
+        assert_eq!(logger.emit(report), Err(Error::FrameBudget));
+        assert_eq!(logger.io.writes.len(), writes);
+        assert_eq!(logger.frames_left(), RADIO_FAULT_RESERVE);
+        logger.emit(Frame::new(0xe055, [0; 3])).unwrap();
     }
 
     #[test]

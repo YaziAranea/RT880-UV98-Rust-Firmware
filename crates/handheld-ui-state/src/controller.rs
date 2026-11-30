@@ -744,6 +744,7 @@ pub enum Notice {
     ScanPriorityUnavailable,
     ScanChannelExcluded,
     ScanPriorityStopScan,
+    NameSavePending,
 }
 
 pub const SW_MIN_KHZ: u16 = 1_700;
@@ -1048,6 +1049,7 @@ pub struct View {
     pub entry: Option<Entry>,
     pub locked: bool,
     pub notice: Notice,
+    pub name_save_pending: bool,
     pub last_key: Option<Key>,
     pub ptt_down: bool,
     /// Volatile RX/TX display reversal. The source channel and RF are untouched.
@@ -1086,6 +1088,13 @@ pub struct View {
 }
 
 impl View {
+    pub const fn display_notice(&self) -> Notice {
+        match self.notice {
+            Notice::None if self.name_save_pending => Notice::NameSavePending,
+            notice => notice,
+        }
+    }
+
     pub const fn spectrum_rx_bin(&self) -> u8 {
         if self.spectrum_listening {
             self.spectrum_listening_bin
@@ -1362,6 +1371,7 @@ impl Controller {
                 } else {
                     Notice::NoChannels
                 },
+                name_save_pending: false,
                 last_key: None,
                 ptt_down: false,
                 reverse: false,
@@ -1668,11 +1678,24 @@ impl Controller {
     }
     /// Firmware calls this only after the persistent store has returned.
     pub fn report_name_save(&mut self, confirmed: bool) {
+        self.view.name_save_pending = false;
         self.view.notice = if confirmed {
             Notice::NameSaved
         } else {
             Notice::NameSaveUnconfirmed
         };
+    }
+
+    pub fn report_name_save_pending(&mut self, pending: bool) {
+        self.view.name_save_pending = pending;
+        if pending
+            && matches!(
+                self.view.notice,
+                Notice::NameSaved | Notice::NameSaveUnconfirmed
+            )
+        {
+            self.view.notice = Notice::None;
+        }
     }
 
     fn open_setting(&mut self, setting: Setting) {

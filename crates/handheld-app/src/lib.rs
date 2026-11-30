@@ -574,6 +574,17 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
         self.redraw_ready()
     }
 
+    pub fn report_name_save_pending(
+        &mut self,
+        pending: bool,
+    ) -> Result<(), Error<N::Error, L::Error>> {
+        if self.status.view.name_save_pending == pending {
+            return Ok(());
+        }
+        self.controller.report_name_save_pending(pending);
+        self.redraw_ready()
+    }
+
     pub fn set_aprs_identity(&mut self, call: [u8; 6], ssid: u8) {
         self.controller.set_aprs_identity(call, ssid);
         self.status.view = self.controller.view();

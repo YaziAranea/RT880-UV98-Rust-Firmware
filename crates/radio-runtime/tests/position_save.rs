@@ -1,7 +1,7 @@
 #[path = "../../../firmware-diagnostic/src/position_save.rs"]
 mod position_save;
 
-use position_save::{rx_quiet, PositionSave};
+use position_save::{admit_write, rx_quiet, PositionSave, Write};
 
 #[test]
 fn software_open_audio_does_not_hide_the_hardware_carrier_state() {
@@ -10,6 +10,18 @@ fn software_open_audio_does_not_hide_the_hardware_carrier_state() {
     assert!(!rx_quiet(2, false, false));
     assert!(!rx_quiet(0, true, false));
     assert!(rx_quiet(0, false, false));
+}
+
+#[test]
+fn explicit_and_position_writes_wait_for_safe_fresh_rx_and_input() {
+    assert_eq!(admit_write(true, false, true, || panic!()), Write::Deferred);
+    assert_eq!(admit_write(true, true, true, || false), Write::Deferred);
+    assert_eq!(admit_write(true, true, true, || true), Write::Ready);
+    assert_eq!(
+        admit_write(true, true, false, || panic!()),
+        Write::Unavailable
+    );
+    assert_eq!(admit_write(false, true, true, || panic!()), Write::Deferred);
 }
 
 #[test]

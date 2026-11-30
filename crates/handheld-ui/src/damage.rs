@@ -143,7 +143,7 @@ fn controller_damage(model: &Model<'_>, previous: Option<&View>, staged_home: bo
             dirty.push(296, HEIGHT);
         }
     }
-    if old.notice != new.notice {
+    if old.display_notice() != new.display_notice() {
         if new.screen == Screen::Home {
             dirty.push(0, 27);
         } else {
