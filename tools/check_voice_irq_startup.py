@@ -103,7 +103,7 @@ def startup_sites(image, symbols):
     check = unique((n for n in range(wdt + 6, wdt + 40)
                     if decoded[n:n + 2] == [
                         ("mvns", "r0, r1"), ("lsls", "r0, r0, #0x18"),
-                    ] and ops[n + 2].mnemonic == "bne"), "WDT result check")
+                    ] and ops[n + 2].mnemonic in ("bne", "bne.w")), "WDT result check")
     continuation = check + 3
     late = ops[continuation] if call_to(ops[continuation], enable) else None
     if late is not None:
@@ -111,12 +111,20 @@ def startup_sites(image, symbols):
     require(not (early and late), "global IRQ enable appears both before and after WDT")
     # Normal initialization starts by filling an object on the main stack.
     # Its offset changes with the size of the application state.
-    require(ops[continuation].mnemonic in ("add", "add.w", "addw")
+    stack_fill = (ops[continuation].mnemonic in ("add", "add.w", "addw")
             and re.fullmatch(r"r1, sp, #(?:0x[0-9a-f]+|[0-9]+)",
                              ops[continuation].op_str)
             and decoded[continuation + 1] == ("mov.w", "r0, #-1")
             and any(i.mnemonic in ("str", "str.w") and i.op_str.startswith("r0, [r1")
-                    for i in ops[continuation + 2:continuation + 12]),
+                    for i in ops[continuation + 2:continuation + 12]))
+    # R62 materializes -1 first and fills three words through a saved base.
+    saved_fill = (decoded[continuation:continuation + 3] == [
+        ("mov.w", "r0, #-1"), ("add.w", "r1, sp, #0x4000"),
+        ("str.w", "r0, [sb, #0x61c]"),
+    ] and decoded[continuation + 4:continuation + 7:2] == [
+        ("str.w", "r0, [sb, #0x620]"), ("str.w", "r0, [sb, #0x624]"),
+    ])
+    require(stack_fill or saved_fill,
             "unrecognized normal startup continuation")
     fatal = int(ops[check + 2].op_str.removeprefix("#"), 0)
     require(any(fatal <= i.address < fatal + 0x20
