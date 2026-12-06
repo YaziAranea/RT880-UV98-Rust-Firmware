@@ -597,7 +597,7 @@ fn clock_takeover_reaches_nominal_profile_only_after_hick_switch() {
     .unwrap();
     assert_eq!(
         (profile.core_hz(), profile.apb1_hz(), profile.apb2_hz()),
-        (96_000_000, 24_000_000, 48_000_000)
+        (150_000_000, 37_500_000, 75_000_000)
     );
     let hick = io
         .events
@@ -632,7 +632,7 @@ fn clock_takeover_reaches_nominal_profile_only_after_hick_switch() {
         )
         .unwrap();
     assert!(pll_off < divider_change && divider_change < pll_change);
-    assert_eq!(io.value(CRM_PLLCFG) & PLL_FIELDS, 0x21801);
+    assert_eq!(io.value(CRM_PLLCFG) & PLL_FIELDS, 0x112c1);
     assert_eq!(io.value(CRM_CFG) & (BUS_FIELDS | 15), 0x940a);
     assert_eq!(io.value(FLASH_PSR) & 0x157, 0x154);
     assert_eq!(io.value(PWC_LDOOV) & 0x13, 3);

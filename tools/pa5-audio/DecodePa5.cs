@@ -143,7 +143,7 @@ public static class DecodePa5 {
         // The deviation of one interval is the difference of two trigger
         // latenesses. Both reported interval extrema must occur in the span.
         uint Period = clock / 8000;
-        if ((clock != 48000000 && clock != 96000000) || late > Period / 20 || minimum > maximum ||
+        if ((clock != 48000000 && clock != 96000000 && clock != 150000000) || late > Period / 20 || minimum > maximum ||
             minimum < Period - late || maximum > Period + late ||
             elapsed < Period * Intervals - late || elapsed > Period * Intervals + late ||
             elapsed < minimum * (Intervals - 1) + maximum ||

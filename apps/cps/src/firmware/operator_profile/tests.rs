@@ -25,6 +25,19 @@ pub(in crate::firmware) fn record(digest: [u8; 32], menu: Option<[u8; 80]>) -> [
     bytes
 }
 
+#[test]
+fn tone_shortcuts_survive_operator_profile_capture() {
+    use uv98_handheld_ui_state::controller::ShortcutAction;
+    let mut ui = Controller::new(&[0; 128], DEFAULT_FREQUENCY_10HZ);
+    assert!(ui.set_binding(7, ShortcutAction::RxToneSearch));
+    assert!(ui.set_binding(0, ShortcutAction::TxTone));
+    let menu = ui.menu_preferences([2, 6]);
+    let bytes = record([9; 32], Some(menu));
+    let parsed = OperatorProfile::parse(bytes).unwrap_or_else(|_| panic!("valid shortcuts"));
+    assert_eq!(parsed.settings.menu, Some(menu));
+    assert_eq!(parsed.bytes(), &bytes);
+}
+
 fn line(code: u32, details: &[u8]) -> Vec<u8> {
     let mut prefix = format!("UV98D1 {code:08X}").into_bytes();
     for chunk in details.as_chunks::<4>().0 {

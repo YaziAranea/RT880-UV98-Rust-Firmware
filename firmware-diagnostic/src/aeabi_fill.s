@@ -3,7 +3,7 @@
 .section .text.uv98_eabi_fill, "ax", %progbits
 .p2align 1
 
-/* Non-overlapping copies. The generic entry never reads before or past
+/* Forward copies (also used by memmove when dst < src). The generic entry never reads before or past
  * the source. Peel matching alignment, otherwise use byte accesses only.
  * AEABI copy4 and copy8 guarantee aligned pointers, not a multiple length.
  * Keep r0 unchanged. No floating-point registers or unaligned transfers. */
@@ -33,7 +33,7 @@ __wrap___aeabi_memcpy4:
     mov     r3, r0
 .Lcopy_words:
     cmp     r2, #32
-    blo     .Lcopy_small
+    blo     .Lcopy_half
     push    {r4-r11}
 .Lcopy_block:
     ldmia   r1!, {r4-r11}
@@ -42,6 +42,18 @@ __wrap___aeabi_memcpy4:
     cmp     r2, #32
     bhs     .Lcopy_block
     pop     {r4-r11}
+    cbnz    r2, .Lcopy_half
+    bx      lr
+.Lcopy_half:
+    cmp     r2, #16
+    blo     .Lcopy_small
+    push    {r4-r7}
+    ldmia   r1!, {r4-r7}
+    stmia   r3!, {r4-r7}
+    pop     {r4-r7}
+    subs    r2, #16
+    bne     .Lcopy_small
+    bx      lr
 .Lcopy_small:
     cmp     r2, #4
     blo     .Lcopy_bytes

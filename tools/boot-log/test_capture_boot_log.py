@@ -224,6 +224,20 @@ class DecoderTests(unittest.TestCase):
         self.assertEqual(events[1]["label"], "unknown_code")
         self.assertEqual(decoder.rejected_frames, 1)
 
+    def test_compact_tick_faults_preserve_legacy_and_verbose_decoding(self):
+        self.assertNotIn("decoded_details", capture.parse_frame(frame(0xE056)))
+        readback = capture.parse_frame(frame(0xE056, 0x133, 0, 0x8000))
+        self.assertEqual(readback["decoded_details"],
+                         {"reason": "readback", "register": 0x33, "expected": 0, "observed": 0x8000})
+        for i, reason in enumerate(("bus", "control", "clock", "configuration_timeout", "state", "other")):
+            decoder = capture.StreamDecoder()
+            events = decoder.feed(frame(0xE056, 0x81 + i, 1, 0) + frame(0xE1FF0000))
+            self.assertEqual(events[0]["decoded_details"],
+                             {"reason": reason, "cleanup_attempted": True, "cleanup_failures": 0})
+            self.assertFalse(any(e["kind"] == "fault_text" for e in events))
+        verbose = capture.StreamDecoder().feed(text_frames(b"Clock", fault=0xE056))
+        self.assertTrue(any(e["kind"] == "fault_text" and e["complete"] for e in verbose))
+
     def test_fault_text_reassembles_little_endian_and_stays_data(self):
         decoder = capture.StreamDecoder()
         source = text_frames(b"Error { expected: 1, actual: 2 }\n\x1b\xff", truncated=1)

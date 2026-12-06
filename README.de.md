@@ -4,21 +4,21 @@
 
 Die quelloffene Rust-Firmware für Radtel RT-880 (RT880) und iRadio UV-98 Plus (UV98 Plus) bietet unabhängige A/B-Einstellungen, einen Kanalsuchlauf mit Prioritätskanal, eine farbige Spektrumanzeige und Werkzeuge für den Kurzwellenempfang. Mit der Windows-CPS lassen sich die Funkgerätdaten sichern und ein Firmware-Abbild mit der werkseitigen Kalibrierung erstellen.
 
-> **PRE-ALPHA — experimentelle Firmware und CPS.** Das Projekt befindet sich in einem sehr frühen Stadium, noch vor einer Alpha-Version. Funktionen können ausfallen; die Installation kann das Funkgerät unbrauchbar machen. Installation und Nutzung erfolgen vollständig auf eigenes Risiko. Die Software wird im vorliegenden Zustand ohne Gewährleistung bereitgestellt; die Autoren übernehmen nach Maßgabe der Lizenz keine Haftung für Schäden oder Verluste. Vor einer Installation die Lizenz sowie die Anleitungen zur Sicherung und Wiederherstellung lesen.
+> Vor der Installation die Platinenrevision prüfen und das Gerät sichern. Ein Fehler beim Flashen kann das Gerät unbrauchbar machen. Nutzung auf eigenes Risiko und ohne Gewähr. Siehe [Lizenz](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/blob/r60-150a/LICENSE).
 
 [English](README.md) · **Deutsch** · [Русский](README.ru.md)
 
-[**Version R60-96**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r60-96) · [**Hier beginnen — Sicherung und Installation**](docs/GETTING-STARTED.de.md)
+[**Version R60-150A**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r60-150a) · [**Hier beginnen — Sicherung und Installation**](docs/GETTING-STARTED.de.md)
 
-[**R60-96-Komplettpaket (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-96/R60-96-RT880-UV98.zip) · [**CPS 0.12.0 für Windows (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-96/UV98-CPS-0.12.0.zip)
+[**R60-150A-Komplettpaket (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-150a/R60-150A-RT880-UV98.zip) · [**CPS 0.12.1 für Windows (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-150a/UV98-CPS-0.12.1.zip)
 
-R60-96-BIN [Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-96/UV98-r60-96-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-96/UV98-r60-96-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-96/UV98-r60-96-de.bin) · [PA5-Empfangsdiagnose (ZIP, Russisch)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip)
+R60-150A-BIN [Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-150a/UV98-r60-150a-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-150a/UV98-r60-150a-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-150a/UV98-r60-150a-de.bin) · [PA5-Empfangsdiagnose (ZIP, Russisch)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip)
 
-> **Experimentelle Firmware für das untersuchte AT32F423-Platinenprofil.** Zuerst die Platinenkompatibilität prüfen. Vor dem Flashen mit CPS ein persönliches R60-96-Image aus der geprüften NOR-Sicherung des eigenen Geräts erstellen. CPS bindet das Image an die eigenen Werkskalibrierungen. [Sicherungs- und Vorbereitungsanleitung](docs/GETTING-STARTED.de.md#4-kompatibilität-vor-dem-flashen-prüfen)
+> **Für Platinen mit AT32F423.** Zuerst die Platinenkompatibilität prüfen. Vor dem Flashen mit CPS ein persönliches R60-150A-Image aus der geprüften NOR-Sicherung des eigenen Geräts erstellen. CPS bindet das Image an die eigenen Werkskalibrierungen. [Sicherungs- und Vorbereitungsanleitung](docs/GETTING-STARTED.de.md#4-kompatibilität-vor-dem-flashen-prüfen)
 
-R60-96 nutzt 96 MHz Kerntakt und puffert die letzten 16 Wasserfallzeilen während der Bildausgabe. Die Einschwingzeit nach jedem Frequenzwechsel bleibt bei 5 ms. [Versionshinweise R60-96](RELEASE-NOTES-R60-96.md#deutsch)
+R60-150A läuft mit nominell 150 MHz. Unter Tasten → Langdruck lässt sich einer Ziffer die CTCSS/DCS-Suche oder die CTCSS-Sendetonauswahl im VFO zuweisen. [Versionshinweise](RELEASE-NOTES-R60-150A.md#deutsch)
 
-## Windows-CPS 0.12.0
+## Windows-CPS 0.12.1
 
 Wählen Sie in der Symbolleiste unter **Язык / Language / Sprache** zwischen **Русский**, **English** und **Deutsch**. Alle acht Reiter und bereits angezeigte Statusmeldungen wechseln sofort die Sprache. Ungespeicherte Änderungen bleiben erhalten. CPS speichert die Sprachwahl im Windows-Benutzerprofil. Titel und Filter der Dateidialoge folgen der CPS-Sprache. Die Standardschaltflächen folgen der Windows-Sprache.
 
@@ -92,7 +92,7 @@ Der originale Modus „800 MHz“ beginnt bei **840 MHz**. Die Vorgabe wählt 85
 1. Die Originalfirmware beibehalten und die ursprüngliche `.880dmf`-/`.98pdmf`-Datei des eigenen Geräts sichern.
 2. Mit unserer CPS **Kalibrierung**, **4 MiB NOR** sowie **Einstellungs-/Kanalsektionen** lesen. Jeder Vorgang liest zweimal und vergleicht die Daten.
 3. Die vollständigen Sicherungsordner und eine passende originale Wiederherstellungsdatei an zwei Orten aufbewahren. Das öffentliche Paket enthält keine Herstellerfirmware.
-4. Die Platinenkompatibilität prüfen und anschließend in CPS ein persönliches R60-96-Image aus der geprüften NOR-Sicherung erstellen. Dafür wird kein Rust-Compiler benötigt.
+4. Die Platinenkompatibilität prüfen und anschließend in CPS ein persönliches R60-150A-Image aus der geprüften NOR-Sicherung erstellen. Dafür wird kein Rust-Compiler benötigt.
 
 Die [Schritt-für-Schritt-Anleitung](docs/GETTING-STARTED.de.md) nennt die CPS-Schaltflächen, erwarteten Dateien, Prüfkriterien und den Rückweg. **Der 4-MiB-NOR-Dump enthält weder MCU-Firmware noch Bootloader.**
 

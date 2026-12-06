@@ -4,21 +4,21 @@
 
 Открытая прошивка на Rust для Radtel RT-880 (RT880) и iRadio UV-98 Plus (UV98 Plus). В ней есть независимые A/B, сканирование с приоритетом канала, цветной спектр и инструменты КВ-приёмника. Программа CPS для Windows сохраняет резервную копию рации и готовит образ с её заводскими калибровками.
 
-> **ПРЕ-АЛЬФА — экспериментальная прошивка и CPS.** Проект находится на очень ранней стадии, ещё до альфа-версии. Возможны ошибки, потеря работоспособности и повреждение станции. Решение об установке и всё использование — полностью на ваш страх и риск. ПО предоставляется как есть, без гарантий; авторы не несут ответственности за ущерб или убытки в соответствии с условиями лицензии. До установки прочитайте лицензию и инструкции резервирования и возврата на сток.
+> Перед установкой проверьте ревизию платы и сделайте резервную копию. Ошибка прошивки может вывести станцию из строя. Установка на ваш риск, без гарантий. См. [лицензию](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/blob/r60-150a/LICENSE).
 
 [English](README.md) · [Deutsch](README.de.md) · **Русский**
 
-[**Выпуск R60-96**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r60-96) · [**Начать здесь — бэкап и установка**](docs/GETTING-STARTED.ru.md)
+[**Выпуск R60-150A**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r60-150a) · [**Начать здесь — бэкап и установка**](docs/GETTING-STARTED.ru.md)
 
-[**Полный комплект R60-96 (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-96/R60-96-RT880-UV98.zip) · [**CPS 0.12.0 для Windows (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-96/UV98-CPS-0.12.0.zip)
+[**Полный комплект R60-150A (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-150a/R60-150A-RT880-UV98.zip) · [**CPS 0.12.1 для Windows (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-150a/UV98-CPS-0.12.1.zip)
 
-BIN R60-96 [Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-96/UV98-r60-96-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-96/UV98-r60-96-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-96/UV98-r60-96-de.bin) · [Диагностика PA5 RX-only (ZIP, русский)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip)
+BIN R60-150A [Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-150a/UV98-r60-150a-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-150a/UV98-r60-150a-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-150a/UV98-r60-150a-de.bin) · [Диагностика PA5 RX-only (ZIP, русский)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip)
 
-> **Экспериментальная прошивка для исследованного профиля платы AT32F423.** Сначала проверьте совместимость платы. Перед записью подготовьте в CPS персональный образ R60-96 по проверенному NOR-бэкапу своей станции. CPS привяжет образ к вашим заводским калибровкам. [Инструкция резервирования и подготовки](docs/GETTING-STARTED.ru.md#4-проверьте-совместимость-перед-прошивкой)
+> **Для плат на AT32F423.** Сначала проверьте совместимость платы. Перед записью подготовьте в CPS персональный образ R60-150A по проверенному NOR-бэкапу своей станции. CPS привяжет образ к вашим заводским калибровкам. [Инструкция резервирования и подготовки](docs/GETTING-STARTED.ru.md#4-проверьте-совместимость-перед-прошивкой)
 
-В R60-96 ядро работает на 96 МГц. Пока дисплей занят, прошивка сохраняет последние 16 строк водопада. После смены частоты приёмнику по-прежнему даётся 5 мс. [Заметки R60-96](RELEASE-NOTES-R60-96.md#русский)
+В R60-150A ядро работает на номинальных 150 МГц. В «Кнопки → Долгие клавиши» добавлены поиск CTCSS/DCS и выбор тона передачи CTCSS для VFO. [Что изменилось](RELEASE-NOTES-R60-150A.md#русский)
 
-## CPS 0.12.0 для Windows
+## CPS 0.12.1 для Windows
 
 В списке **Язык / Language / Sprache** на панели выберите **Русский**, **English** или **Deutsch**. Все восемь вкладок и уже показанные сообщения меняют язык сразу. Несохранённые правки остаются в формах, а выбор языка запоминается в профиле Windows. Заголовки и фильтры файловых диалогов следуют языку CPS, стандартные кнопки — языку Windows.
 
@@ -92,7 +92,7 @@ BIN R60-96 [Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmwa
 1. Оставьте стоковую прошивку и сохраните исходный `.880dmf` / `.98pdmf` своей станции.
 2. Через нашу CPS считайте **калибровки**, **4 МиБ NOR** и **секции настроек/каналов**. Каждая операция читает данные дважды и сравнивает их.
 3. Сохраните целые папки снимков и подходящий заводской BIN в двух местах. Публичный комплект не содержит прошивку производителя.
-4. Проверьте совместимость платы, затем подготовьте в CPS персональный образ R60-96 по проверенному снимку NOR. Компилятор Rust для этого не нужен.
+4. Проверьте совместимость платы, затем подготовьте в CPS персональный образ R60-150A по проверенному снимку NOR. Компилятор Rust для этого не нужен.
 
 В [пошаговой инструкции](docs/GETTING-STARTED.ru.md) указаны кнопки CPS, ожидаемые файлы, проверка результата и откат. **Дамп NOR 4 МиБ не содержит прошивку MCU и загрузчик.**
 

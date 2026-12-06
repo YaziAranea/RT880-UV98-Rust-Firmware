@@ -2,7 +2,8 @@
 //!
 //! Only logical pin operations are provided. No MMIO, automatic GPIO setup,
 //! RF initialization, reset, tuning, or transmission policy is present.
-//! Successful calls reproduce the observed A/B operation order. Errors use a
+//! The A/B pin order is preserved with one extra timed low after the address.
+//! Errors use a
 //! new abort policy: attempt CS high and DATA input, then permanently poison.
 //! Neither successful transport nor cleanup proves any physical RF-off state.
 //!
@@ -13,7 +14,7 @@
 
 /// Each successful register transaction has exactly 24 rising clock requests.
 pub const TRANSACTION_CLOCKS: usize = 24;
-pub const MAX_TRANSACTION_DELAYS: usize = 49;
+pub const MAX_TRANSACTION_DELAYS: usize = 50;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Profile {
@@ -66,6 +67,7 @@ pub enum Phase {
 /// Implementations must establish timing for the actual clock/board, terminate
 /// without panic and preserve minimum setup/high/low times under interrupts.
 /// ReadTurnaround occurs after the address, BEFORE DATA switches to input.
+/// ReadLow also covers the first low after releasing DATA (BK4819 tNXT).
 /// ReadHigh occurs AFTER sampling DATA; it cannot supply sample-setup time.
 pub trait Delay {
     fn wait(&mut self, phase: Phase);
@@ -186,6 +188,9 @@ impl<P: Pins, D: Delay> Bus<P, D> {
             self.delay.wait(Phase::ReadTurnaround);
             self.pins.data_direction(Direction::Input)?;
             self.pins.clock(false)?;
+            // BK4819 table 6, fig. 7: tNXT >= 1 us from this falling edge
+            // to the first rising data edge. The earlier turnaround is high.
+            self.delay.wait(Phase::ReadLow);
             let mut word = 0u16;
             for _ in 0..16 {
                 self.pins.clock(true)?;

@@ -1362,7 +1362,7 @@ pub const VERSION: &str = "0.1.8-r54";
 #[cfg(feature = "pa5-audio")]
 pub const VERSION: &str = "R55-CT";
 #[cfg(all(feature = "voice-keyer", not(feature = "pa5-audio")))]
-pub const VERSION: &str = "R60-96";
+pub const VERSION: &str = "R60-150A";
 /// Header has a fixed 42 px slot; About shows the full string.
 #[cfg(not(any(feature = "pa5-audio", feature = "voice-keyer")))]
 pub const VERSION_SHORT: &str = "R54";
@@ -4973,6 +4973,24 @@ mod tests {
         }
         for &action in &SHORTCUT_ACTIONS {
             assert!(text_width(shortcut_label(action), 2) <= WIDTH - 48);
+        }
+    }
+
+    #[test]
+    fn tone_shortcuts_fit_and_scroll_in_all_languages() {
+        for language in [Language::Russian, Language::English, Language::German] {
+            let mut old = model(Screen::ShortcutAction);
+            old.view.language = language;
+            for action in [ShortcutAction::RxToneSearch, ShortcutAction::TxTone] {
+                let label = shortcut_label(action);
+                assert!(localized_width(label, 2, language) <= WIDTH - 48);
+                let mut new = old;
+                new.view.binding_action_index =
+                    SHORTCUT_ACTIONS.iter().position(|a| *a == action).unwrap() as u8;
+                compare_incremental(old, new);
+                compare_incremental(new, old);
+                old = new;
+            }
         }
     }
 

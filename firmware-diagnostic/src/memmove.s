@@ -15,6 +15,11 @@ __wrap___aeabi_memmove:
     beq     .Ldone
     mov     r3, r0
     bhi     .Lb_start
+.ifdef UV98_SHARED_COPY
+    /* dst < src: this specific forward-only implementation is overlap-safe.
+     * Tail branch, no nested stack frame. Never call a generic libc memcpy. */
+    b.w     __wrap___aeabi_memcpy
+.else
 
     eor.w   ip, r3, r1
     tst.w   ip, #3
@@ -52,6 +57,7 @@ __wrap___aeabi_memmove:
     strb.w  ip, [r3], #1
     subs    r2, #1
     bne     .Lf_byte
+.endif
 .Ldone:
     bx      lr
 

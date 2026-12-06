@@ -395,6 +395,39 @@ fn restore_peer_empty_zone_does_not_warn_about_the_active_slot() {
 }
 
 #[test]
+fn shortcut_search_applies_dcs_only_to_current_rx_without_touching_channel() {
+    let mut memory = Memory::new();
+    add_channel(&mut memory, 1, 43_350_000);
+    memory.bytes[0x4004..0x4006].copy_from_slice(&0x1455_u16.to_le_bytes());
+    memory.bytes[0x400e..0x4010].copy_from_slice(&0x1302_u16.to_le_bytes());
+    let mut app = app(memory, PRESERVED_CALIBRATION_SHA256);
+    app.start(0).unwrap();
+    assert!(app
+        .controller
+        .set_binding(7, controller::ShortcutAction::RxToneSearch));
+    let source = RxToneSource::Channel {
+        slot: app.status().view.active_slot,
+        channel: 0,
+    };
+    assert_eq!(
+        event(&mut app, InputEvent::Hold(Key::Digit7)).request,
+        Some(Request::StartRxToneSearch { source })
+    );
+    app.set_rx_tone_search_result(Some(0x3013)).unwrap();
+    assert_eq!(
+        event(&mut app, InputEvent::Short(Key::Menu)).request,
+        Some(Request::ApplyRxToneOverride {
+            source,
+            tone_raw: 0x3013
+        })
+    );
+    assert_eq!(app.status().view.screen, controller::Screen::Home);
+    assert_eq!(app.rx_tone_override(app.status().view), Some(0x3013));
+    assert_eq!(app.selected_channel().unwrap().rx_tone_raw(), 0x1455);
+    assert_eq!(app.selected_channel().unwrap().tx_tone_raw(), 0x1302);
+}
+
+#[test]
 fn rx_tone_search_applies_only_confirmed_rx_to_the_source_and_keeps_nor_unchanged() {
     use uv98_radio_runtime::policy;
     let mut memory = Memory::new();

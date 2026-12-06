@@ -114,7 +114,7 @@ impl Controller {
             // VoiceCall uses the existing optional CPS/journal override.
             *dst = *SHORTCUT_ACTIONS
                 .iter()
-                .find(|action| **action as u8 == code && code <= ShortcutAction::Cb as u8)?;
+                .find(|action| **action as u8 == code && code != 17)?;
         }
         let mut mdc = [MdcSettings { mode: 0, id: None }; 2];
         let mut sides = [SideAction::None; 2];
@@ -265,6 +265,12 @@ mod tests {
         ui.view.step_index = 1;
         ui.view.mdc_draft = Some(MdcDraft::Timing(2));
         assert_eq!(ui.menu_preferences([0, 0]), original);
+        for code in [17, 20, 255] {
+            let mut bad = original;
+            bad[DIGITS + 9] = code;
+            assert_eq!(ui.restore_menu_preferences(&bad), None);
+            assert_eq!(ui.menu_preferences([0, 0]), original);
+        }
         for offset in [
             MDC,
             MDC + 3,

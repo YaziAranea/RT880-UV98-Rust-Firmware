@@ -18,6 +18,7 @@ struct Mock {
     fail_after: Option<usize>,
     calls: usize,
     mismatch: Option<u8>,
+    flip_readback_msb_once: Option<u8>,
     ack_clears_irq: bool,
     pending_irq_cause: u16,
     fifo: VecDeque<u16>,
@@ -38,6 +39,7 @@ impl Mock {
             fail_after: None,
             calls: 0,
             mismatch: None,
+            flip_readback_msb_once: None,
             ack_clears_irq: false,
             pending_irq_cause: 0,
             fifo: VecDeque::new(),
@@ -66,7 +68,13 @@ impl Mock {
 impl Io for Mock {
     type Error = &'static str;
     fn read(&mut self, r: u8) -> Result<u16, Self::Error> {
+        let corrupt = self.flip_readback_msb_once == Some(r)
+            && matches!(self.events.last(), Some(Event::Write(reg, _)) if *reg == r);
         self.event(Event::Read(r))?;
+        if corrupt {
+            self.flip_readback_msb_once = None;
+            return Ok(self.words[r as usize] ^ 0x8000);
+        }
         if r == 0x5f {
             if self.fsk_arrives_during_drain {
                 self.fsk_arrives_during_drain = false;
@@ -633,6 +641,31 @@ fn dtmf_rx_restores_decoder_when_fm_observation_is_disabled() {
     assert_eq!(r.io.words[0x3f], 0x0040);
     assert_eq!(r.received_dtmf(now), "");
 }
+#[test]
+fn cold_start_rejects_one_bad_first_bit_before_receive() {
+    for (register, expected) in [(0x33, 0), (0x36, 0x007f), (0x30, 0)] {
+        let mut r = Runtime::new(Mock::new());
+        r.io.flip_readback_msb_once = Some(register);
+        r.cold_start(&cal(), 0).unwrap();
+        let fault = (1..=8)
+            .find_map(|now| r.tick(now, false).err())
+            .expect("a single wrong MSB must abort cold initialization");
+        assert_eq!(
+            fault.reason,
+            Error::Readback {
+                register,
+                expected,
+                observed: expected ^ 0x8000
+            }
+        );
+        assert!(fault.cleanup_attempted);
+        assert_eq!(fault.cleanup_failures, 0);
+        assert_eq!(r.state(), State::Failed);
+        assert!(!r.initialized());
+        assert_off(&r);
+    }
+}
+
 #[test]
 fn cold_rx_tx_release_round_trip() {
     let (mut r, mut now) = ready();

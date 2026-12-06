@@ -4,21 +4,21 @@
 
 This open-source Rust firmware gives the Radtel RT-880 (RT880) and iRadio UV-98 Plus (UV98 Plus) independent A/B operation, priority channel scanning, a colour spectrum display and shortwave receiver tools. The Windows CPS backs up the radio and prepares a firmware image with its factory calibration.
 
-> **PRE-ALPHA — experimental firmware and CPS.** This project is at a very early stage, before alpha. Features may fail; installation can leave the radio unusable. Install and use entirely at your own risk. The software is provided as is, without warranty; the authors disclaim liability for damage or loss under the terms of the license. Read the license and backup/recovery instructions before deciding to install.
+> Check the board revision and back up the radio before installing. Flashing can leave the radio unusable. Use at your own risk, without warranty. See the [license](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/blob/r60-150a/LICENSE).
 
 **English** · [Deutsch](README.de.md) · [Прошивка и установка на русском](README.ru.md)
 
-[**R60-96 release**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r60-96) · [**Start here — backup and installation**](docs/GETTING-STARTED.en.md)
+[**R60-150A release**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r60-150a) · [**Start here — backup and installation**](docs/GETTING-STARTED.en.md)
 
-[**Complete R60-96 package (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-96/R60-96-RT880-UV98.zip) · [**Windows CPS 0.12.0 (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-96/UV98-CPS-0.12.0.zip)
+[**Complete R60-150A package (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-150a/R60-150A-RT880-UV98.zip) · [**Windows CPS 0.12.1 (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-150a/UV98-CPS-0.12.1.zip)
 
-R60-96 BIN [Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-96/UV98-r60-96-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-96/UV98-r60-96-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-96/UV98-r60-96-de.bin) · [PA5 RX-only diagnostics (ZIP, Russian)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip)
+R60-150A BIN [Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-150a/UV98-r60-150a-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-150a/UV98-r60-150a-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-150a/UV98-r60-150a-de.bin) · [PA5 RX-only diagnostics (ZIP, Russian)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip)
 
-> **Experimental firmware for the investigated AT32F423 board profile.** Verify board compatibility. Use CPS to prepare a personal R60-96 image from your radio's verified NOR backup before flashing. CPS binds the image to your factory calibration. [Backup and preparation guide](docs/GETTING-STARTED.en.md#4-check-compatibility-before-flashing)
+> **For AT32F423 boards.** Verify board compatibility. Use CPS to prepare a personal R60-150A image from your radio's verified NOR backup before flashing. CPS binds the image to your factory calibration. [Backup and preparation guide](docs/GETTING-STARTED.en.md#4-check-compatibility-before-flashing)
 
-R60-96 runs the core at 96 MHz and keeps the last 16 waterfall rows while the display is busy. The receiver still gets 5 ms to settle after each tuning change. [R60-96 release notes](RELEASE-NOTES-R60-96.md#english)
+R60-150A runs at a nominal 150 MHz. Under Keys → Long-press keys, assign CTCSS/DCS search or VFO transmit CTCSS selection to a digit. [Release notes](RELEASE-NOTES-R60-150A.md#english)
 
-## Windows CPS 0.12.0
+## Windows CPS 0.12.1
 
 Use **Язык / Language / Sprache** in the toolbar to select **Русский**, **English** or **Deutsch**. All eight tabs and existing status messages switch immediately. Unsaved edits stay in place, and CPS remembers the selection in your Windows user profile. File dialog titles and filters follow CPS. Standard dialog buttons follow Windows.
 
@@ -92,7 +92,7 @@ The stock “800 MHz” mode starts at **840 MHz**. The preset uses 850.000 MHz.
 1. Keep the radio on its stock firmware and save its original `.880dmf` / `.98pdmf` file.
 2. Use our CPS to save **calibration**, **4 MiB NOR** and **settings/channel sections**. Each operation reads twice and compares the results.
 3. Keep the complete snapshot folders and a matching factory recovery file in two places. The public package does not include the manufacturer's firmware.
-4. Check board compatibility, then prepare your personal R60-96 image in CPS from the verified NOR snapshot. No Rust compiler is needed for this step.
+4. Check board compatibility, then prepare your personal R60-150A image in CPS from the verified NOR snapshot. No Rust compiler is needed for this step.
 
 The [file checklist and step-by-step guide](docs/GETTING-STARTED.en.md) names every CPS button and expected file. **The 4 MiB NOR backup is not an MCU firmware or bootloader dump.**
 

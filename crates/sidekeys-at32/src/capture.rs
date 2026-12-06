@@ -1,11 +1,11 @@
 pub const RX_AUDIO_HZ: u32 = 8_000;
 pub const RX_AUDIO_SAMPLES: usize = 2_048;
 pub(crate) const PERIOD_CYCLES: u32 = uv98_clock_profile::CORE_NOMINAL_HZ / RX_AUDIO_HZ;
-pub(crate) const MAX_LATE_CYCLES: u32 = PERIOD_CYCLES / 20; // 6.25 us at 96 MHz
+pub(crate) const MAX_LATE_CYCLES: u32 = PERIOD_CYCLES / 20; // 6.25 us at 150 MHz
 
 /// DWT cycle counts sampled immediately after writing each software trigger.
 /// Timestamps may wrap. A successful block met every trigger deadline within
-/// 5% of a sample period. The nominal 8 kHz assumes a 96 MHz HCLK.
+/// 5% of a sample period. The nominal 8 kHz assumes a 150 MHz HCLK.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CaptureTiming {
     pub first_trigger_cycle: u32,

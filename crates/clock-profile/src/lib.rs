@@ -3,17 +3,19 @@
 //! Nominal clock-profile check, not a clock initializer or physical measurement.
 //! Reviewed stock profile: HICK -> PLL NS96/MS1/FR8/fixed2 -> 48 MHz;
 //! AHB /1, APB1 /2, APB2 /1. Reference: research/startup/clock_oracle.py.
-//! Runtime uses the same HICK PLL input and VCO, with FR4, APB1 /4 and APB2 /2.
+//! Experimental runtime: HICK -> PLL NS75/MS1/FR2/fixed2, APB1 /4 and APB2 /2.
 
 // Artery AT32F423 driver, crm_clocks_freq_get: HICK_VALUE * NS / MS / FR / 2.
-// The PLL input is 8 MHz; NS96/MS1 keeps the VCO at 768 MHz.
-pub const RUNTIME_PLLCFG: u32 = (2 << 16) | (96 << 6) | 1;
+// 8 MHz * 75 / 1 = 600 MHz VCO, within the 500..=1000 MHz range.
+pub const RUNTIME_PLLCFG: u32 = (1 << 16) | (75 << 6) | 1;
 pub const RUNTIME_BUS_DIVIDERS: u32 = (5 << 10) | (4 << 13);
 pub const PLL_FIELDS: u32 = (1 << 22) | (0x1ff << 6) | 15 | (7 << 16);
 pub const BUS_FIELDS: u32 = (15 << 4) | (7 << 10) | (7 << 13);
-pub const CORE_NOMINAL_HZ: u32 = 8_000_000 * 96 / 4 / 2;
-/// Assumed delay bound, including HICK tolerance. Not a measured frequency.
-pub const CORE_UPPER_HZ: u32 = 100_000_000;
+pub const CORE_NOMINAL_HZ: u32 = 8_000_000 * 75 / 2 / 2;
+/// DS AT32F423 rev 2.02, table 27: factory HICK +/-2.5% at -40..105 C.
+/// Round 153.75 MHz up for minimum delays. This is not a higher device rating:
+/// a fast HICK can exceed the 150 MHz limit without individual calibration.
+pub const CORE_UPPER_HZ: u32 = 154_000_000;
 pub const APB1_HZ: u32 = CORE_NOMINAL_HZ / 4;
 pub const APB2_HZ: u32 = CORE_NOMINAL_HZ / 2;
 // RM AT32F423 clock tree: each divided APB feeds its timers at twice its bus rate.
@@ -206,18 +208,23 @@ mod tests {
         );
     }
     #[test]
-    fn runtime_keeps_spi_and_uart_rates_and_rejects_mixed_profiles() {
+    fn runtime_pll150_divides_both_buses_and_rejects_mixed_profiles() {
         let runtime = Snapshot {
-            pllcfg: 0x21801,
+            pllcfg: 0x112c1,
             cfg: 0x4000940a,
             ..stock()
         };
         let clocks = runtime.runtime_profile().unwrap();
         assert_eq!(
             (clocks.core_hz(), clocks.apb1_hz(), clocks.apb2_hz()),
-            (96_000_000, 24_000_000, 48_000_000)
+            (150_000_000, 37_500_000, 75_000_000)
         );
-        assert_eq!((APB1_TIMER_HZ, APB2_TIMER_HZ), (48_000_000, 96_000_000));
+        assert_eq!((APB1_TIMER_HZ, APB2_TIMER_HZ), (75_000_000, 150_000_000));
+        assert_eq!(CORE_UPPER_HZ, 154_000_000);
+        assert!(CORE_UPPER_HZ >= CORE_NOMINAL_HZ / 1000 * 1025);
+        let mut previous = runtime;
+        previous.pllcfg = 0x21801;
+        assert_eq!(previous.runtime_profile(), Err(Error::PllConfiguration));
         assert_eq!(stock().runtime_profile(), Err(Error::PllConfiguration));
         assert_eq!(runtime.stock_profile(), Err(Error::PllConfiguration));
         for bit in [0, 1, 24, 25] {

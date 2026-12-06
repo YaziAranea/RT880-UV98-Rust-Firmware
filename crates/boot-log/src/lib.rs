@@ -978,6 +978,29 @@ mod tests {
     }
 
     #[test]
+    fn pll150_uses_75mhz_uart_and_rejects_overclock_or_wrong_prescaler() {
+        let mut logger = Logger::new(FakeIo::hick());
+        assert_eq!(logger.configure_for_current_clock(), Ok(8_000_000));
+        logger.io.regs.insert(CRM_CTRL, 0x0300_0003);
+        logger.io.regs.insert(CRM_PLLCFG, 0x112c1);
+        logger.io.regs.insert(CRM_CFG, 0x940a);
+        logger.io.regs.insert(CRM_MISC1, 0x1000);
+        logger.configure_at_pclk2(75_000_000).unwrap();
+        assert_eq!(logger.io.regs[&USART_BAUDR], 651);
+        logger.io.writes.clear();
+        logger.io.regs.insert(CRM_CFG, 0x140a);
+        assert!(logger.configure_at_pclk2(75_000_000).is_err());
+        assert!(logger.io.writes.is_empty());
+        logger.io.regs.insert(CRM_CFG, 0x940a);
+        logger.io.regs.insert(CRM_PLLCFG, 0x11301); // NS76 -> 152 MHz.
+        assert_eq!(
+            logger.configure_for_current_clock(),
+            Err(Error::Clock(ClockError::FrequencyRange))
+        );
+        assert!(logger.io.writes.is_empty());
+    }
+
+    #[test]
     fn stalled_uart_is_bounded_poisoned_and_never_retried() {
         let mut logger = Logger::with_limits(FakeIo::hick(), 2, 3).unwrap();
         logger.configure_for_current_clock().unwrap();

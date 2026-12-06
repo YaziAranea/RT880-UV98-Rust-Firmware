@@ -100,7 +100,7 @@ fn transaction(bus: &mut Bus<MockPins, MockDelay>, read: bool) -> Result<u16, Er
 }
 
 #[test]
-fn successful_transactions_match_original_thumb_pin_traces() {
+fn successful_transactions_match_thumb_traces_plus_first_read_low() {
     let mut cases = BTreeMap::<(String, String, u8, u16), Vec<(String, u16)>>::new();
     for line in include_str!("fixtures/transactions.csv").lines().skip(1) {
         let v: Vec<&str> = line.split(',').collect();
@@ -117,7 +117,7 @@ fn successful_transactions_match_original_thumb_pin_traces() {
     }
     assert_eq!(cases.len(), 80);
     let mut event_count = 0;
-    for ((profile_name, operation, register, word), expected) in cases {
+    for ((profile_name, operation, register, word), mut expected) in cases {
         let profile = if profile_name == "A" {
             Profile::A
         } else {
@@ -125,6 +125,13 @@ fn successful_transactions_match_original_thumb_pin_traces() {
         };
         let (mut bus, log, _) = make(profile, word, vec![]);
         if operation == "read" {
+            // The unmodified stock fixture omits tNXT. Specify exactly one
+            // additional delay, keeping every original signal and sample.
+            let first_rise = if profile == Profile::A { 45 } else { 46 };
+            assert_eq!(expected[first_rise - 1], ("clock".into(), 0));
+            assert_eq!(expected[first_rise], ("clock".into(), 1));
+            assert_eq!(expected[first_rise + 1].0, "sample");
+            expected.insert(first_rise, ("delay".into(), 10));
             assert_eq!(bus.read(register).unwrap(), word);
         } else {
             bus.write(register, word).unwrap();
@@ -147,11 +154,11 @@ fn successful_transactions_match_original_thumb_pin_traces() {
             TRANSACTION_CLOCKS
         );
         let delays = actual.iter().filter(|(kind, _)| kind == "delay").count();
-        assert_eq!(delays, if operation == "read" { 49 } else { 48 });
+        assert_eq!(delays, if operation == "read" { 50 } else { 48 });
         assert!(delays <= MAX_TRANSACTION_DELAYS);
         assert!(!bus.is_poisoned());
     }
-    assert_eq!(event_count, 10020);
+    assert_eq!(event_count, 10020 + 40);
 }
 
 #[test]
@@ -279,6 +286,35 @@ fn all_word_bit_positions_are_read_msb_first() {
 }
 
 #[test]
+fn first_data_clock_has_a_low_interval_after_address_on_both_buses() {
+    for profile in [Profile::A, Profile::B] {
+        let (mut bus, log, _) = make(profile, 0x8001, vec![]);
+        assert_eq!(bus.read(0x33), Ok(0x8001));
+        let events = log.borrow();
+        let samples: Vec<_> = events
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.kind == "sample")
+            .collect();
+        assert_eq!(samples.len(), 16);
+        for (bit, (at, _)) in samples.into_iter().enumerate() {
+            assert_eq!(
+                (events[at - 3].kind, events[at - 3].value),
+                ("clock", 0),
+                "{profile:?} bit {bit}"
+            );
+            assert_eq!(
+                events[at - 2].phase,
+                Some(Phase::ReadLow),
+                "{profile:?} bit {bit}"
+            );
+            assert_eq!((events[at - 1].kind, events[at - 1].value), ("clock", 1));
+            assert_eq!(events[at + 1].phase, Some(Phase::ReadHigh));
+        }
+    }
+}
+
+#[test]
 fn timing_phases_do_not_invent_a_read_sample_setup_delay() {
     let (mut bus, log, _) = make(Profile::A, 0, vec![]);
     bus.read(0x33).unwrap();
@@ -295,17 +331,18 @@ fn timing_phases_do_not_invent_a_read_sample_setup_delay() {
         (events[turn + 2].kind, events[turn + 2].value),
         ("clock", 0)
     );
+    assert_eq!(events[turn + 3].phase, Some(Phase::ReadLow));
     assert_eq!(
-        (events[turn + 3].kind, events[turn + 3].value),
+        (events[turn + 4].kind, events[turn + 4].value),
         ("clock", 1)
     );
-    assert_eq!(events[turn + 4].kind, "sample");
-    assert_eq!(events[turn + 5].phase, Some(Phase::ReadHigh));
+    assert_eq!(events[turn + 5].kind, "sample");
+    assert_eq!(events[turn + 6].phase, Some(Phase::ReadHigh));
     assert_eq!(
-        (events[turn + 6].kind, events[turn + 6].value),
+        (events[turn + 7].kind, events[turn + 7].value),
         ("clock", 0)
     );
-    assert_eq!(events[turn + 7].phase, Some(Phase::ReadLow));
+    assert_eq!(events[turn + 8].phase, Some(Phase::ReadLow));
 }
 
 #[test]

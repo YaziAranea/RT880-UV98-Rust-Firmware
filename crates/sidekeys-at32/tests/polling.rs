@@ -306,13 +306,13 @@ fn audio_has_wrapping_timestamps_and_restores_the_exact_sample_time_and_mux() {
         .unwrap();
     assert_eq!(samples, [902; RX_AUDIO_SAMPLES]);
     assert!(timing.first_trigger_cycle > timing.last_trigger_cycle);
-    let nominal_span = (RX_AUDIO_SAMPLES as u32 - 1) * 12_000;
+    let nominal_span = (RX_AUDIO_SAMPLES as u32 - 1) * 18_750;
     let span = timing
         .last_trigger_cycle
         .wrapping_sub(timing.first_trigger_cycle);
     assert!(span.abs_diff(nominal_span) < 40);
-    assert!(timing.min_interval_cycles.abs_diff(12_000) < 40);
-    assert!(timing.max_interval_cycles.abs_diff(12_000) < 40);
+    assert!(timing.min_interval_cycles.abs_diff(18_750) < 40);
+    assert!(timing.max_interval_cycles.abs_diff(18_750) < 40);
     assert!(timing.max_late_cycles < 40);
     {
         let model = m.borrow();
@@ -349,7 +349,7 @@ fn audio_deadline_and_stalled_counter_discard_the_block_without_faulting_adc() {
             adc.capture_rx_audio(&mut samples, || {
                 // Inject a missed deadline just after the first retained trigger.
                 if !stalled_counter {
-                    cycle += if m.borrow().triggers == 2 { 12_601 } else { 17 };
+                    cycle += if m.borrow().triggers == 2 { 19_688 } else { 17 };
                 }
                 cycle
             }),

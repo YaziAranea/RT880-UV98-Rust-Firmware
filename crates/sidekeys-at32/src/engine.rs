@@ -199,7 +199,7 @@ impl<R: Registers, T: PollTiming> Engine<R, T> {
     }
 
     /// Temporarily borrow idle ADC1 for one PA5 block. The caller owns the
-    /// analog input. `cycle_count` reads a running 96 MHz wrapping counter
+    /// analog input. `cycle_count` reads a running 150 MHz wrapping counter
     /// without side effects, panic or reentry. The buffer is valid only on Ok.
     pub fn capture_rx_audio(
         &mut self,

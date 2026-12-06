@@ -72,8 +72,8 @@ pub struct Gps {
 impl Gps {
     /// Configures RX-only GPIO/UART but leaves power and NVIC IRQ off.
     /// # Safety
-    /// Exclusive USART2 and token pins; no DMA or other USART2 code. Valid 96 MHz
-    /// HCLK/24MHz APB1 profile; GPIO/CRM RMW serialized in foreground. Parent must
+    /// Exclusive USART2 and token pins; no DMA or other USART2 code. Valid 150 MHz
+    /// HCLK/37.5MHz APB1 profile; GPIO/CRM RMW serialized in foreground. Parent must
     /// install USART2 vector before enabling interrupts. Constructor does not
     /// globally enable interrupts or change any unrelated NVIC line.
     pub unsafe fn new(pins: GpsPins) -> Self {
@@ -130,7 +130,10 @@ impl Gps {
             if enabled {
                 write(
                     UART + 8,
-                    u32::from(baud_divider(24_000_000, nmea::stock_baud(baud_selector)).unwrap()),
+                    u32::from(
+                        baud_divider(uv98_clock_profile::APB1_HZ, nmea::stock_baud(baud_selector))
+                            .unwrap(),
+                    ),
                 );
                 write(UART + 0x0c, (1 << 13) | (1 << 5) | (1 << 2)); // UEN, RXNEIE, REN; TEN=0
                 write(0xe000_e104, 1 << 6); // NVIC ISER1

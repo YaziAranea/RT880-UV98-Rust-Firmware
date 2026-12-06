@@ -129,7 +129,7 @@ fn configure_analog(gpio: &gpioa::RegisterBlock, pin_mask: u16) -> Result<(), Er
 impl<T: PollTiming> SideAdc<T> {
     /// # Safety
     /// Caller verifies the MCU, PC2/PA7 wiring and voltages, quiescent ADC/DMA,
-    /// stable 96 MHz HCLK and exclusive ADC1/ADCCOM/PC2/PA7 ownership. No IRQ,
+    /// stable 150 MHz HCLK and exclusive ADC1/ADCCOM/PC2/PA7 ownership. No IRQ,
     /// DMA, debugger or raw alias may access these resources. Shared GPIOA,
     /// GPIOC and CRM register updates are serialized.
     /// Reset affects only the owned ADC block. Other GPIO fields are preserved.
@@ -160,11 +160,11 @@ impl<T: PollTiming> SideAdc<T> {
         let _ = crm.apb2rst().read().bits();
         crm.apb2rst().modify(|_, w| w.adc().clear_bit());
         let _ = crm.apb2rst().read().bits();
-        // ADCCOM adcdiv[19:16]=6 ->HCLK/8=12MHz; internal sensor/reference off.
+        // ADCCOM adcdiv[19:16]=11 -> HCLK/13 = 11.54 MHz; internal sensor/reference off.
         common
             .cctrl()
-            .modify(|r, w| unsafe { w.bits((r.bits() & !((15 << 16) | (1 << 23))) | (6 << 16)) });
-        if common.cctrl().read().bits() & ((15 << 16) | (1 << 23)) != 6 << 16 {
+            .modify(|r, w| unsafe { w.bits((r.bits() & !((15 << 16) | (1 << 23))) | (11 << 16)) });
+        if common.cctrl().read().bits() & ((15 << 16) | (1 << 23)) != 11 << 16 {
             adc.ctrl2().write(|w| unsafe { w.bits(0) });
             return Err(Error::Configuration);
         }
@@ -190,7 +190,7 @@ impl<T: PollTiming> SideAdc<T> {
     /// Acquire one foreground block while receive audio is audible. Call from
     /// a receive-only diagnostic. Side-key, battery and foreground keyboard
     /// polling pause for about 256 ms.
-    /// `cycle_count` reads the running 96 MHz DWT cycle counter. An error
+    /// `cycle_count` reads the running 150 MHz DWT cycle counter. An error
     /// invalidates the whole buffer. ADC faults disable the shared converter.
     pub fn capture_rx_audio(
         &mut self,

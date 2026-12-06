@@ -130,7 +130,14 @@ def parse_frame(raw):
     # Name transmitted fields without inferring physical RF, watts, button B,
     # measured clock accuracy, or a successful boot from a software state code.
     code, a, b, c = values
-    if code == 0x170:
+    if code == 0xE056 and 0x100 <= a <= 0x17F and b <= 0xFFFF and c <= 0xFFFF:
+        result["decoded_details"] = {"reason": "readback", "register": a & 0x7F,
+                                     "expected": b, "observed": c}
+    elif code == 0xE056 and 0x81 <= a <= 0x86 and b in (0, 1) and c <= 255:
+        reason = ("bus", "control", "clock", "configuration_timeout", "state", "other")[a - 0x81]
+        result["decoded_details"] = {"reason": reason, "cleanup_attempted": bool(b),
+                                     "cleanup_failures": c}
+    elif code == 0x170:
         result["decoded_details"] = {"state_code": a, "frequency_10hz": b, "power_code": c}
     elif code == 0x171:
         result["decoded_details"] = {"adc_raw": a, "stock_auxiliary_code": b,

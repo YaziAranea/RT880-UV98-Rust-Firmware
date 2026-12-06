@@ -176,8 +176,8 @@ def run_case(name, image, start, instructions, overrides, expect_return, expecte
              expected_rf_shutdown=None, gpio_stuck_high=None, expected_b_shutdown=None,
              late_gpio_lock=None, late_gpio_clock_failure=False):
     # Two instructions per SUBS/BNE iteration. Terminal shutdown precedes
-    # normalization and must tolerate the 96 MHz runtime clock.
-    min_phase_instructions = 1000 if early_bootstrap else 2000
+    # normalization and must tolerate the 150 MHz runtime clock plus HICK tolerance.
+    min_phase_instructions = 1000 if early_bootstrap else 3080
     if expected_rf_shutdown is None:
         expected_rf_shutdown = expect_return or terminal_low
     if expected_b_shutdown is None:
@@ -570,6 +570,41 @@ def audit_uart_frame(image, symbols, callers):
     return code, count
 
 
+def check_uart_divisors(image, symbols):
+    # Normal pre-init and HardFault first switch to HICK8. Exercise the
+    # standalone decoder too, so those paths cannot hide a PLL divisor bug.
+    entry, code = disassemble(image, symbols["__diag_uart_init_shared"])
+    dispatch = [ins.address for ins in code if ins.mnemonic == "ubfx"
+                and ins.operands[0].reg == cs_arm.ARM_REG_R0
+                and ins.operands[1].reg == cs_arm.ARM_REG_R12]
+    require(len(dispatch) == 1, "UART continuation dispatcher differs")
+    results = []
+    for name, pll, cfg, divisor in (
+        ("stock48", 0x31801, 0x100a, 417),
+        ("previous96", 0x21801, 0x940a, 417),
+        ("runtime150", 0x112c1, 0x940a, 651),
+        ("runtime150_div4", 0x112c1, 0xb40a, 326),
+        ("unexpected152", 0x11301, 0x940a, 0),
+        ("switch_pending", 0x112c1, 0x9402, 0),
+    ):
+        cpu = unicorn.Uc(unicorn.UC_ARCH_ARM, unicorn.UC_MODE_THUMB | unicorn.UC_MODE_MCLASS)
+        cpu.ctl_set_cpu_model(arm.UC_CPU_ARM_CORTEX_M4)
+        cpu.mem_map(FLASH_BASE, FLASH_SIZE)
+        cpu.mem_write(FLASH_BASE, image)
+        cpu.mem_map(0x40000000, 0x30000)
+        cpu.mem_write(CRM, struct.pack("<3I", 0x03000003, pll, cfg))
+        cpu.mem_write(CRM + 0xa0, struct.pack("<I", 0x1000))
+        cpu.reg_write(arm.UC_ARM_REG_R12, 0x20000)
+        cpu.emu_start(entry | 1, dispatch[0], count=1000)
+        require(cpu.reg_read(arm.UC_ARM_REG_PC) == dispatch[0], f"{name}: UART init did not finish")
+        tag = 0x20000 | (0x80000000 if divisor else 0)
+        require(cpu.reg_read(arm.UC_ARM_REG_R12) == tag, f"{name}: unexpected UART status")
+        actual = int.from_bytes(cpu.mem_read(UART + 8, 4), "little")
+        require(actual == divisor, f"{name}: UART divider {actual} != {divisor}")
+        results.append({"name": name, "divisor": actual})
+    return results
+
+
 def check(path):
     data, image, symbols = read_elf(path)
     require("__pre_init" in symbols, "missing __pre_init symbol")
@@ -592,6 +627,7 @@ def check(path):
             _, code = disassemble(image, symbols[name])
             require(not any(i.mnemonic == "bx" for i in code), f"{name} must use direct branches")
             shared_code.extend(code)
+    uart_divisors = check_uart_divisors(image, symbols)
     pre_decode = instructions + uart_code + frame_code + shared_code
     cases = [
         ("supported_pid43_four_irq_banks", {}, True, 4, False, False),
@@ -677,6 +713,8 @@ def check(path):
                               CRM + 8: 0x100a, CRM + 0xa0: 0x1000}, NORMAL_CODES, 0),
         ("uart_runtime_pll96", {CRM: 0x03000003, CRM + 4: 0x21801,
                                 CRM + 8: 0x940a, CRM + 0xa0: 0x1000}, NORMAL_CODES, 0),
+        ("uart_runtime_pll150", {CRM: 0x03000003, CRM + 4: 0x112c1,
+                                 CRM + 8: 0x940a, CRM + 0xa0: 0x1000}, NORMAL_CODES, 0),
         ("uart_unknown_pll", {CRM: 0x03000003, CRM + 4: 0x31802,
                               CRM + 8: 0x100a, CRM + 0xa0: 0x1000}, NORMAL_CODES, 0),
     ):
@@ -718,6 +756,8 @@ def check(path):
         ("terminal_supported_thread", {}, 0, True, False),
         ("terminal_runtime_pll96", {CRM: 0x03000003, CRM + 4: 0x21801,
                                     CRM + 8: 0x940a, CRM + 0xa0: 0x1000}, 3, True, False),
+        ("terminal_runtime_pll150", {CRM: 0x03000003, CRM + 4: 0x112c1,
+                                     CRM + 8: 0x940a, CRM + 0xa0: 0x1000}, 3, True, False),
         ("terminal_supported_hardfault", {}, 3, True, False),
         ("terminal_unsupported_pid", {PID: 0}, 3, False, False),
         ("terminal_unsupported_family", {SERIES: 0}, 3, False, True),
@@ -791,7 +831,7 @@ def check(path):
                               "r0_r3_r12_only_scratch": True, "uart_tail_branch_abi": True, "complete_disassembly": True},
             "emulator": {"name": "Unicorn", "version": unicorn.__version__, "cpu": "Cortex-M4", "mode": "Thumb MCLASS"},
             "disassembler": {"name": "Capstone", "version": capstone.__version__},
-            "cases": results,
+            "cases": results, "uart_divisor_cases": uart_divisors,
             "uart_helper_symbol": {"address": f"0x{uart_start:08x}", "bytes": symbols["__diag_uart_byte"]["size"]},
             "terminal_symbol": {"name": terminal_name, "address": f"0x{terminal_start:08x}", "bytes": symbols[terminal_name]["size"]},
             "terminal_cases": terminal_results,
@@ -803,7 +843,7 @@ def check(path):
                             "unprivileged CPSID behavior is not a physical CPU qualification; rejection path is modeled",
                             "GPIO latch updates are modeled; electrical RF state and PCB identity are not verified",
                             "RF-A24-bit frames and seeded PA/TX bits are a logical decoder, not measured chip readback",
-                            "delay loops are instruction-count bounded; <=100 MHz runtime assumption and physical pin timing are not measured",
+                            "delay loops are instruction-count bounded; <=154 MHz runtime assumption and physical pin timing are not measured",
                             "no RAM access holds for the enumerated paths; this is not a general formal proof"],
             "disassembly": [f"{item.address:08x}: {item.mnemonic} {item.op_str}" for item in instructions],
             "terminal_disassembly": [f"{item.address:08x}: {item.mnemonic} {item.op_str}" for item in terminal]}
@@ -823,7 +863,7 @@ def main():
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     if report["passed"]:
-        count = sum(len(report[key]) for key in ("cases", "terminal_cases", "exception_cases"))
+        count = sum(len(report[key]) for key in ("cases", "terminal_cases", "exception_cases", "uart_divisor_cases"))
         print(f"PASS: linked startup/terminal/exception ASM, {count} emulated cases; physical hardware verified: false")
     else:
         print(f"FAIL: {report['error_type']}: {report['error']}")

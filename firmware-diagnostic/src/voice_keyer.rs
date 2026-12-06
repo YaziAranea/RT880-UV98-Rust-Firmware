@@ -71,8 +71,8 @@ impl Keyer {
         if crm.apb1rst().read().tmr2().bit_is_set() {
             return None;
         }
-        // The checked 96/24/48 MHz profile yields nominal 48 MHz TMR2 on
-        // divided APB1. Counter 0..5999 gives one update every 125 us.
+        // The checked 150/37.5/75 MHz profile yields nominal 75 MHz TMR2 on
+        // divided APB1. Counter 0..9374 gives one update every 125 us.
         const TIMER_PERIOD: u32 = uv98_clock_profile::APB1_TIMER_HZ / 8_000;
         timer.div().write(|w| unsafe { w.bits(0) });
         timer.pr().write(|w| unsafe { w.bits(TIMER_PERIOD - 1) });
@@ -180,7 +180,7 @@ impl Keyer {
         dac.ctrl().modify(|_, w| w.d2en().set_bit());
         // DAC wake-up is at most 4 us under datasheet test load. Board audio
         // settling and the actual click level still need measurement.
-        cortex_m::asm::delay(384);
+        cortex_m::asm::delay(4 * (uv98_clock_profile::CORE_UPPER_HZ / 1_000_000));
         radio.signaling_keyer_speaker(true)?;
         self.saved_af = Some(saved);
         let started = interrupt::free(|cs| {

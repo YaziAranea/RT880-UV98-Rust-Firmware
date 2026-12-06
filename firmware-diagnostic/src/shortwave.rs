@@ -34,8 +34,8 @@ impl Bus {
     pub fn start(&mut self, crm: &mut CRM) {
         crm.apb1rst().modify(|_, w| w.i2c1().set_bit());
         crm.apb1rst().modify(|_, w| w.i2c1().clear_bit());
-        // PCLK1 = 24 MHz. PRESC=1, SCLH=SCLL=60 gives about 98 kHz.
-        self.i2c.clkctrl().write(|w| unsafe { w.bits(0x1053_3c3c) });
+        // PCLK1 = 37.5 MHz. /2, 97 ticks per half-cycle, <100 kHz even at +2.5%.
+        self.i2c.clkctrl().write(|w| unsafe { w.bits(0x1086_6060) });
         self.i2c.ctrl1().write(|w| unsafe { w.bits(1) });
     }
 

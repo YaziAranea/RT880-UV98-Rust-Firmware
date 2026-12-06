@@ -604,9 +604,12 @@ pub enum ShortcutAction {
     Cb,
     #[cfg(feature = "voice-keyer")]
     VoiceCall,
+    // ID 17 stays reserved for the optional voice override in every build.
+    RxToneSearch = 18,
+    TxTone,
 }
 
-pub const SHORTCUT_ACTIONS: [ShortcutAction; 17 + cfg!(feature = "voice-keyer") as usize] = [
+pub const SHORTCUT_ACTIONS: [ShortcutAction; 19 + cfg!(feature = "voice-keyer") as usize] = [
     ShortcutAction::None,
     ShortcutAction::Power,
     ShortcutAction::Monitor,
@@ -626,6 +629,8 @@ pub const SHORTCUT_ACTIONS: [ShortcutAction; 17 + cfg!(feature = "voice-keyer") 
     ShortcutAction::Cb,
     #[cfg(feature = "voice-keyer")]
     ShortcutAction::VoiceCall,
+    ShortcutAction::RxToneSearch,
+    ShortcutAction::TxTone,
 ];
 
 /// Indices 0..8 retain digits 1..9; index 9 is digit 0.
@@ -1245,7 +1250,7 @@ pub struct Controller {
     /// EXIT restores this value; no other screen changes it.
     step_before: Option<u8>,
     /// True when the Step page was opened from Home rather than from MENU.
-    step_home: bool,
+    opened_from_home: bool,
     contexts: [Context; 2],
     cb_before: Option<Context>,
     cb_last: CbChannel,
@@ -1416,7 +1421,7 @@ impl Controller {
             ptt_tx_requested: false,
             ptt_suppressed_until_release: false,
             step_before: None,
-            step_home: false,
+            opened_from_home: false,
             contexts: [context; 2],
             cb_before: None,
             cb_last: CbChannel::default(),
@@ -1626,8 +1631,16 @@ impl Controller {
     pub fn reject_rx_tone_search(&mut self) {
         if self.view.screen == Screen::RxToneSearch {
             self.view.rx_tone_search = None;
-            self.view.screen = Screen::Menu;
+            self.view.screen = self.return_screen();
             self.view.notice = Notice::RadioUnavailable;
+        }
+    }
+
+    fn return_screen(&self) -> Screen {
+        if self.opened_from_home {
+            Screen::Home
+        } else {
+            Screen::Menu
         }
     }
 
@@ -1655,6 +1668,7 @@ impl Controller {
             self.view.notice = Notice::RadioUnavailable;
             return;
         };
+        self.opened_from_home = self.view.screen == Screen::Home;
         self.view.rx_tone_search = Some(RxToneSearch {
             source,
             result_raw: None,
@@ -1672,7 +1686,7 @@ impl Controller {
         if down {
             self.ptt_suppressed_until_release = true;
             self.view.rx_tone_search = None;
-            self.view.screen = Screen::Menu;
+            self.view.screen = self.return_screen();
         } else if !self.view.ptt_down {
             self.ptt_suppressed_until_release = false;
         }
@@ -1710,6 +1724,7 @@ impl Controller {
     }
 
     fn open_setting(&mut self, setting: Setting) {
+        self.opened_from_home = self.view.screen == Screen::Home;
         self.view.setting_index = match setting {
             Setting::BandPreset => 0,
             Setting::GpsEnable => u8::from(self.view.gps_enabled),
@@ -1862,7 +1877,7 @@ impl Controller {
                 return;
             }
         }
-        self.view.screen = Screen::Menu;
+        self.view.screen = self.return_screen();
     }
 
     pub fn context(&self, slot: Slot) -> Context {
@@ -2834,7 +2849,7 @@ impl Controller {
             match event {
                 InputEvent::Short(Key::Exit) | InputEvent::Hold(Key::Exit) => {
                     self.view.rx_tone_search = None;
-                    self.view.screen = Screen::Menu;
+                    self.view.screen = self.return_screen();
                 }
                 InputEvent::Short(Key::Menu) => self.apply_rx_tone_search(),
                 _ => {}
@@ -3281,6 +3296,19 @@ impl Controller {
             ShortcutAction::Reverse => self.toggle_reverse(),
             ShortcutAction::Mode => self.toggle_mode(bitmap),
             ShortcutAction::Step => self.open_step(true),
+            ShortcutAction::RxToneSearch => self.start_rx_tone_search(bitmap),
+            ShortcutAction::TxTone => {
+                if self.view.mode == Mode::Vfo
+                    && self.selected_cb().is_none()
+                    && !self.view.ptt_down
+                    && self.view.scan == ScanState::Stopped
+                    && !self.radio_am
+                {
+                    self.open_setting(Setting::TxTone);
+                } else {
+                    self.view.notice = Notice::RadioUnavailable;
+                }
+            }
             ShortcutAction::Channels => self.open_channels(bitmap),
             ShortcutAction::Keys => self.view.screen = Screen::Keys,
             ShortcutAction::Lock => self.toggle_lock(),
@@ -3514,7 +3542,7 @@ impl Controller {
         }
         if self.view.screen != Screen::Step {
             self.step_before = Some(self.view.step_index);
-            self.step_home = from_home;
+            self.opened_from_home = from_home;
         }
         self.view.screen = Screen::Step;
     }
@@ -3530,12 +3558,12 @@ impl Controller {
     fn finish_step_cancel(&mut self) {
         self.revert_step();
         self.step_before = None;
-        self.step_home = false;
+        self.opened_from_home = false;
     }
 
     fn finish_step_commit(&mut self) {
         self.step_before = None;
-        self.step_home = false;
+        self.opened_from_home = false;
     }
 
     fn open_spectrum(&mut self) {
@@ -3909,12 +3937,12 @@ impl Controller {
         };
         if self.rx_tone_source() != Some(search.source) {
             self.view.rx_tone_search = None;
-            self.view.screen = Screen::Menu;
+            self.view.screen = self.return_screen();
             self.view.notice = Notice::RadioUnavailable;
             return;
         }
         self.view.rx_tone_search = None;
-        self.view.screen = Screen::Menu;
+        self.view.screen = self.return_screen();
         self.queue_request(Request::ApplyRxToneOverride {
             source: search.source,
             tone_raw,
@@ -4151,7 +4179,7 @@ impl Controller {
         }
         if self.view.screen == Screen::RxToneSearch {
             self.view.rx_tone_search = None;
-            self.view.screen = Screen::Menu;
+            self.view.screen = self.return_screen();
             return;
         }
         self.view.screen = match self.view.screen {
@@ -4165,10 +4193,14 @@ impl Controller {
                 Screen::Menu
             }
             Screen::Menu => Screen::Home,
+            Screen::Setting => {
+                self.view.setting = None;
+                self.return_screen()
+            }
             Screen::ShortcutAction => Screen::Shortcuts,
             Screen::SideAction => Screen::SideKeys,
             Screen::Step => {
-                let from_home = self.step_home;
+                let from_home = self.opened_from_home;
                 self.finish_step_cancel();
                 if from_home {
                     Screen::Home
@@ -5042,6 +5074,95 @@ mod tests {
         assert_eq!(ui.view.microphone_gain, 0);
         ui.apply_microphone_gain(255);
         assert_eq!(ui.view.microphone_gain, 0);
+    }
+
+    #[test]
+    fn tone_hold_bindings_round_trip_and_return_to_home() {
+        let bitmap = [0; 128];
+        let mut ui = Controller::new(&bitmap, DEFAULT_FREQUENCY_10HZ);
+        for (digit, key, action) in [
+            (7, Key::Digit7, ShortcutAction::RxToneSearch),
+            (0, Key::Digit0, ShortcutAction::TxTone),
+        ] {
+            choose_menu(&mut ui, MenuItem::Shortcuts, &bitmap);
+            press(&mut ui, key, &bitmap);
+            for _ in 0..SHORTCUT_ACTIONS.len() {
+                if SHORTCUT_ACTIONS[ui.view.binding_action_index as usize] == action {
+                    break;
+                }
+                press(&mut ui, Key::Down, &bitmap);
+            }
+            press(&mut ui, Key::Menu, &bitmap);
+            assert_eq!(ui.binding(digit), Some(action));
+            ui.handle(InputEvent::Hold(Key::Exit), &bitmap);
+        }
+        let menu = ui.menu_preferences([0, 0]);
+        let mut ui = Controller::new(&bitmap, DEFAULT_FREQUENCY_10HZ);
+        assert!(ui.restore_menu_preferences(&menu).is_some());
+        assert_eq!(ui.binding(7), Some(ShortcutAction::RxToneSearch));
+        assert_eq!(ui.binding(0), Some(ShortcutAction::TxTone));
+        for slot in [Slot::A, Slot::B] {
+            ui.select_slot(slot);
+            let source = ui.rx_tone_source().unwrap();
+            assert!(matches!(source, RxToneSource::Vfo { slot:s, .. } if s==slot));
+            let started = ui.handle(InputEvent::Hold(Key::Digit7), &bitmap);
+            assert_eq!(started.request, Some(Request::StartRxToneSearch { source }));
+            assert_eq!(ui.view.screen, Screen::RxToneSearch);
+            assert!(ui.set_rx_tone_search_result(Some(0x1302)));
+            assert_eq!(
+                press(&mut ui, Key::Menu, &bitmap).request,
+                Some(Request::ApplyRxToneOverride {
+                    source,
+                    tone_raw: 0x1302
+                })
+            );
+            assert_eq!(ui.view.screen, Screen::Home);
+            for key in [Key::Exit, Key::Menu] {
+                ui.handle(InputEvent::Hold(Key::Digit0), &bitmap);
+                assert_eq!(ui.view.setting, Some(Setting::TxTone));
+                assert_eq!(ui.view.setting_index, 0);
+                press(&mut ui, Key::Down, &bitmap);
+                assert_eq!(ui.view.setting_index, 1);
+                press(&mut ui, key, &bitmap);
+                assert_eq!(ui.view.screen, Screen::Home);
+                assert_eq!(ui.view.tx_tone_index, u8::from(key == Key::Menu));
+            }
+        }
+        ui.select_slot(Slot::A);
+        assert_eq!(ui.view.tx_tone_index, 1);
+    }
+
+    #[test]
+    fn tone_shortcut_guards_and_cancellation_never_request_tx() {
+        let bitmap = catalog(&[0]);
+        let mut ui = Controller::new(&bitmap, DEFAULT_FREQUENCY_10HZ);
+        ui.set_binding(7, ShortcutAction::RxToneSearch);
+        ui.set_binding(0, ShortcutAction::TxTone);
+        ui.handle(InputEvent::Hold(Key::Digit0), &bitmap);
+        assert_eq!(ui.view.screen, Screen::Home);
+        assert_eq!(ui.view.notice, Notice::RadioUnavailable);
+        for event in [InputEvent::Short(Key::Exit), InputEvent::Ptt(true)] {
+            ui.handle(InputEvent::Hold(Key::Digit7), &bitmap);
+            assert_eq!(ui.view.screen, Screen::RxToneSearch);
+            let change = ui.handle(event, &bitmap);
+            assert!(!change.ptt_tx_requested);
+            assert_eq!(change.request, None);
+            assert_eq!(ui.view.rx_tone_search, None);
+            assert_eq!(ui.view.screen, Screen::Home);
+        }
+        ui.handle(InputEvent::Ptt(false), &bitmap);
+        for guard in 0..3 {
+            ui.view.locked = guard == 0;
+            ui.radio_am = guard == 1;
+            ui.view.scan = if guard == 2 {
+                ScanState::Running
+            } else {
+                ScanState::Stopped
+            };
+            let change = ui.handle(InputEvent::Hold(Key::Digit7), &bitmap);
+            assert_eq!(change.request, None);
+            assert_eq!(ui.view.screen, Screen::Home);
+        }
     }
 
     #[test]
@@ -5980,6 +6101,13 @@ mod tests {
             assert_eq!(
                 SHORTCUT_ACTIONS[ui.view.binding_action_index as usize],
                 ShortcutAction::VoiceCall,
+            );
+        }
+        for action in [ShortcutAction::RxToneSearch, ShortcutAction::TxTone] {
+            press(&mut ui, Key::Down, &bitmap);
+            assert_eq!(
+                SHORTCUT_ACTIONS[ui.view.binding_action_index as usize],
+                action
             );
         }
         press(&mut ui, Key::Down, &bitmap);

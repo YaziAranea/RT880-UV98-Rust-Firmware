@@ -10,5 +10,6 @@ default = []
 hardware = ["dep:uv98-board-pins"]
 
 [dependencies]
+uv98-clock-profile = { path = "../clock-profile" }
 uv98-gps-nmea = { path = "../gps-nmea" }
 uv98-board-pins = { path = "../board-pins", optional = true }

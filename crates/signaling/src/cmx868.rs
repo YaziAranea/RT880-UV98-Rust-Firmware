@@ -331,8 +331,8 @@ pub mod hardware {
         unsafe { wr(a, (rd(a) & !clear) | set) }
     }
     fn delay() {
-        // >1us at 96 MHz including taken branches, below C-BUS maximum clock.
-        for _ in 0..96 {
+        // >1us even at 154 MHz including taken branches, below C-BUS maximum clock.
+        for _ in 0..154 {
             core::hint::spin_loop();
         }
     }
@@ -341,7 +341,7 @@ pub mod hardware {
     }
     impl CBus {
         /// # Safety
-        /// Verified AT32F423 96 MHz profile, exclusive pins+CRM RMW. Parent owns RF
+        /// Verified AT32F423 150 MHz profile, exclusive pins+CRM RMW. Parent owns RF
         /// state. PB7 is modem audio gate, never PA. PB4 selects board backend.
         /// Unsupported PB4-high leaves modem/audio outputs untouched. Only PB4
         /// input mode is selected; its board strap/pull configuration is retained.

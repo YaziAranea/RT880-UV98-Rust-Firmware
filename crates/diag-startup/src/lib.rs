@@ -204,8 +204,8 @@ pub trait RegisterIo {
 }
 
 /// Bounded terminal RF-A write timing. The concrete MCU implementation waits
-/// at least 1000 core cycles per phase, hence at least 10 us only under the
-/// reviewed <=100 MHz clock assumption. No watchdog reload or UART is allowed.
+/// at least 1540 core cycles per phase, hence at least 10 us only under the
+/// reviewed <=154 MHz clock assumption. No watchdog reload or UART is allowed.
 pub trait TerminalRfTiming: RegisterIo {
     fn terminal_rf_phase_delay(&mut self);
 }
@@ -602,7 +602,7 @@ fn poll(
     })
 }
 
-/// Establish the reviewed nominal 96/24/48 MHz profile. The caller must have
+/// Establish the reviewed nominal 150/37.5/75 MHz profile. The caller must have
 /// successfully executed early_quiesce and must not have assigned GPIO/PAC
 /// ownership or started peripherals yet. All readiness waits are bounded.
 pub fn initialize(io: &mut impl RegisterIo, budget: u32) -> Result<Identity, Error> {

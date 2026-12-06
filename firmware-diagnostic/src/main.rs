@@ -243,6 +243,60 @@ fn checked_fault(
     unsafe { startup::terminal_fail_stop() }
 }
 
+// Keep the same terminal shutdown and error code. Compact builds also
+// report the failing register or error class instead of three zero words.
+fn checked_tick<T, E: Debug>(
+    log: &mut impl Events,
+    result: Result<T, uv98_radio_runtime::Fault<uv98_radio_runtime::hardware::Error<E>>>,
+) -> T {
+    #[cfg(feature = "verbose-faults")]
+    {
+        checked(log, result, 0xE056)
+    }
+    #[cfg(not(feature = "verbose-faults"))]
+    match result {
+        Ok(value) => value,
+        Err(fault) => tick_fault(log, fault),
+    }
+}
+
+#[cfg(not(feature = "verbose-faults"))]
+#[cold]
+#[inline(never)]
+fn tick_fault<E>(
+    log: &mut impl Events,
+    fault: uv98_radio_runtime::Fault<uv98_radio_runtime::hardware::Error<E>>,
+) -> ! {
+    use uv98_radio_runtime::{hardware::Error as Io, Error};
+    // SAFETY: as for checked_fault, all foreground owners are abandoned.
+    let _ = unsafe { startup::terminal_radio_off_requests() };
+    let details = match fault.reason {
+        Error::Readback {
+            register,
+            expected,
+            observed,
+        } => [0x100 | register as u32, expected as u32, observed as u32],
+        other => {
+            let code = match other {
+                Error::Io(Io::Bus(_)) => 1,
+                Error::Io(Io::Control(_)) => 2,
+                Error::Clock => 3,
+                Error::ConfigurationTimeout => 4,
+                Error::State => 5,
+                _ => 6,
+            };
+            [
+                // 1..=96 is reserved for the verbose ErrorText length.
+                0x80 | code,
+                fault.cleanup_attempted as u32,
+                fault.cleanup_failures as u32,
+            ]
+        }
+    };
+    event(log, 0xE056, details);
+    unsafe { startup::terminal_fail_stop() }
+}
+
 fn require<T, E>(result: Result<T, E>, fault: u32) -> T {
     match result {
         Ok(value) => value,
@@ -293,7 +347,7 @@ impl Timing {
     }
 
     fn wait_us<const US: u32>(&mut self) {
-        // Startup selects nominal 96 MHz. Use the same assumed 100 MHz upper
+        // Startup selects nominal 150 MHz. Use the same assumed 154 MHz upper
         // bound as before, expressed in whole cycles per microsecond.
         let cycles = const {
             assert!(CORE_UPPER_HZ % 1_000_000 == 0 && US > 0);
@@ -331,7 +385,7 @@ impl uv98_rf_bus::Delay for Timing {
     // Experimental minimum 10 us; stock's delay(10) is NOT proven to be 10 us.
     fn wait(&mut self, _: uv98_rf_bus::Phase) {
         // Keep the same delay cycles, but do not perform watchdog register
-        // checks at every bit edge. Transactions are bounded (at most 49
+        // checks at every bit edge. Transactions are bounded (at most 50
         // waits); the foreground feeds between bounded operations. A stuck
         // transaction must remain visible to the independent watchdog.
         self.wait_us::<10>();
@@ -800,7 +854,7 @@ fn main() -> ! {
     event(&mut log, 0x111, [0; 3]);
 
     // SAFETY: startup deasserted CS/released matrix, stopped inherited masters,
-    // and selected the checked 96/24/48 MHz profile. Reference wiring/mode/strap
+    // and selected the checked 150/37.5/75 MHz profile. Reference wiring/mode/strap
     // and timing remain experimental hardware assumptions, stated in the README.
     let nor = unsafe {
         uv98_board_at32::hardware::Spi2Nor::from_quiescent(
@@ -808,7 +862,7 @@ fn main() -> ! {
             pins.nor,
             &mut p.CRM,
             uv98_board_at32::Config {
-                // Diagnostic timing experiment: nominal APB1 24 MHz / 8.
+                // Diagnostic timing experiment: APB1 37.5 MHz / 8 = 4.6875 MHz, below stock 12 MHz.
                 divider: uv98_board_at32::Divider::Div8,
                 mode: uv98_board_at32::Mode::Mode0,
                 poll_budget: nz(10_000),
@@ -821,10 +875,9 @@ fn main() -> ! {
             pins.lcd,
             &mut p.CRM,
             uv98_lcd_at32::Config {
-                // Stock SPI3 uses /2 on the nominal 24MHz APB1: 12MHz SCK.
-                // Keep the on-radio working Mode0 and NOR's verified3MHz.
-                // Physical LCD timing at this restored divider needs testing.
-                divider: uv98_lcd_at32::Divider::Div2,
+                // Stay below the stock LCD clock (12 MHz) on unknown panel revisions.
+                // APB1 / 4 = 9.375 MHz. Panel throughput needs a physical test.
+                divider: uv98_lcd_at32::Divider::Div4,
                 mode: uv98_lcd_at32::Mode::Mode0,
                 poll_budget: nz(10_000),
             },
@@ -1703,7 +1756,7 @@ fn main() -> ! {
         // against elapsed time rather than the timestamp before that work.
         let now = sample_time(&mut time);
         tx_tones.applied_at(now);
-        let mut tx_ended = checked(&mut log, radio.tick(now, tx_held), 0xE056).tx_ended;
+        let mut tx_ended = checked_tick(&mut log, radio.tick(now, tx_held)).tx_ended;
         if !tx_ended && (end_release.waiting() || release_action == Some(ptt::ReleaseAction::Wait))
         {
             // Even if the fresh guard recovered a held button, the earlier
@@ -1729,7 +1782,7 @@ fn main() -> ! {
                 let held = voice_held && fresh == Some(digit);
                 let now = sample_time(&mut time);
                 let held = held && tx_timer.is_some_and(|t| tx_hold_within_limit(t, now));
-                tx_ended = checked(&mut log, radio.tick(now, held), 0xE056).tx_ended;
+                tx_ended = checked_tick(&mut log, radio.tick(now, held)).tx_ended;
                 continue;
             }
             let fresh_adc = checked(&mut log, side.sample(), 0xE055);
@@ -1762,7 +1815,7 @@ fn main() -> ! {
                             }))
                 });
             let now = sample_time(&mut time);
-            tx_ended = checked(&mut log, radio.tick(now, held), 0xE056).tx_ended;
+            tx_ended = checked_tick(&mut log, radio.tick(now, held)).tx_ended;
         }
         #[cfg(feature = "voice-keyer")]
         if voice_session.is_some()
@@ -1839,7 +1892,7 @@ fn main() -> ! {
                 feed();
                 Some(sample_time(&mut time))
             });
-            checked(&mut log, advanced, 0xE056);
+            checked_tick(&mut log, advanced);
         }
         let quiet_input = raw == Some((0, false))
             && uncertain_tx_since.is_none()
@@ -4260,7 +4313,12 @@ core::arch::global_asm!(
     ".size DefaultHandler, . - DefaultHandler",
 );
 
-#[cfg(target_arch = "arm")]
+#[cfg(all(target_arch = "arm", not(feature = "voice-keyer")))]
 core::arch::global_asm!(include_str!("memmove.s"), options(raw));
 #[cfg(all(target_arch = "arm", feature = "voice-keyer"))]
-core::arch::global_asm!(include_str!("aeabi_fill.s"), options(raw));
+core::arch::global_asm!(
+    ".equ UV98_SHARED_COPY, 1",
+    include_str!("memmove.s"),
+    include_str!("aeabi_fill.s"),
+    options(raw)
+);

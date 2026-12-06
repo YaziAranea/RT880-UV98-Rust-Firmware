@@ -53,7 +53,7 @@ impl FlashStore {
     ///
     /// # Safety
     /// Startup must identify an AT32F423xC with 256 KiB, initialize .data
-    /// (including SRAM instructions), establish 96 MHz HCLK and HICK, start
+    /// (including SRAM instructions), establish 150 MHz HCLK and HICK, start
     /// DWT and arm the independent watchdog. The linker must exclude both
     /// pages from all executable and loadable sections. No other access to
     /// the flash controller, journal pages or raw aliases may run concurrently.

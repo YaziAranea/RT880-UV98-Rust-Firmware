@@ -519,6 +519,8 @@ pub fn shortcut_label(action: ShortcutAction) -> &'static str {
         ShortcutAction::Crossband => "\x1f097",
         ShortcutAction::DualWatch => "DUAL WATCH A/B",
         ShortcutAction::Cb => cb_label(),
+        ShortcutAction::RxToneSearch => menu_label(MenuItem::RxToneSearch),
+        ShortcutAction::TxTone => menu_label(MenuItem::TxTone),
         #[cfg(feature = "voice-keyer")]
         ShortcutAction::VoiceCall => "\x1f18F",
     }
