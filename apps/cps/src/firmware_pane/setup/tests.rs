@@ -16,6 +16,9 @@ fn template(lang: Language) -> Option<PathBuf> {
 fn wizard_blocks_skipped_steps_port_swaps_and_stale_confirmation() {
     let mut w = Wizard::new(Language::English);
     let ctx = egui::Context::default();
+    assert!(require_same_target(Some(&[1, 2]), &[1, 2]).is_ok());
+    assert!(require_same_target(Some(&[1, 2]), &[3, 4]).is_err());
+    assert!(require_same_target(None, &[1, 2]).is_err());
     assert!(!w.checked());
     assert!(w.read(&ctx).is_err() && w.prepare().is_err() && w.preflight().is_err());
     w.step = Step::Backup;
@@ -43,10 +46,9 @@ fn wizard_blocks_skipped_steps_port_swaps_and_stale_confirmation() {
 }
 
 #[test]
+#[ignore = "requires UV98_SETUP_STOCK and UV98_FLASH_BUNDLE fixtures"]
 fn wizard_full_kit_to_mock_bootloader() {
-    let Some(stock) = std::env::var_os("UV98_SETUP_STOCK") else {
-        return;
-    };
+    let stock = std::env::var_os("UV98_SETUP_STOCK").expect("set UV98_SETUP_STOCK");
     firmware::profile::tests::with_setup_fixture(|root, manifest, hash| {
         for l in Language::ALL {
             let mut w = Wizard::new(l);
@@ -75,13 +77,37 @@ fn wizard_full_kit_to_mock_bootloader() {
             w.preflight().unwrap();
             let image = w.writer.image.clone().unwrap();
             assert_ne!(image.sha256, R62[l.index()]);
-            firmware::tests::write_setup_to_fake(image.clone(), &root.join(l.code()));
+            let ctx = egui::Context::default();
+            let attempt = |w: &mut Wizard, missing_final: bool| {
+                let (tx, rx) = std::sync::mpsc::channel();
+                w.writer.receiver = Some(rx);
+                let report = firmware::tests::write_setup_to_fake(
+                    image.clone(),
+                    &root.join(format!("{}-{missing_final}", l.code())),
+                    missing_final,
+                    |p| tx.send(super::super::Event::Progress(p)).unwrap(),
+                );
+                tx.send(super::super::Event::Finished(report)).unwrap();
+                w.poll(&ctx);
+                assert!(!w.writer.armed && !w.busy());
+                assert_eq!(w.writer.finished, !missing_final);
+                assert_eq!(w.writer.error, missing_final);
+                assert_eq!(
+                    w.writer.progress.as_ref().unwrap().final_ack_received,
+                    !missing_final
+                );
+            };
+            attempt(&mut w, true);
+            assert!(w.preflight().is_err());
+            w.writer.armed = true;
             w.writer.port = "COM7".into();
             assert!(w.preflight().is_err());
             w.writer.port = w.port.clone();
-            w.writer.finished = true;
+            attempt(&mut w, false);
             assert!(w.preflight().is_err());
             w.writer.finished = false;
+            w.writer.progress = None;
+            w.writer.armed = true;
             std::fs::write(&image.path, b"changed").unwrap();
             assert!(w.preflight().is_err());
             w.back();
@@ -187,4 +213,102 @@ fn wizard_pages_render_in_three_languages_and_two_sizes() {
             }
         }
     }
+}
+
+#[test]
+fn wizard_entry_and_close_by_pointer_keep_the_editor_intact() {
+    use egui::{Event, PointerButton, Pos2};
+    for l in Language::ALL {
+        let mut app = App::default();
+        app.set_language(l);
+        let ctx = egui::Context::default();
+        configure_style(&ctx);
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut draw = |app: &mut App, events: Vec<Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    Pos2::ZERO,
+                    egui::vec2(940., 640.),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut frame));
+            output.textures_delta.clear();
+            output
+                .shapes
+                .into_iter()
+                .filter_map(|item| match item.shape {
+                    egui::epaint::Shape::Text(t) => Some((
+                        t.galley.text().to_owned(),
+                        t.visual_bounding_rect().center(),
+                    )),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut click = |app: &mut App, label: &str| {
+            draw(app, vec![]);
+            let items = draw(app, vec![]);
+            let pos = items
+                .iter()
+                .find(|(text, _)| text == label)
+                .unwrap_or_else(|| panic!("{label} {items:?}"))
+                .1;
+            draw(app, vec![Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                draw(
+                    app,
+                    vec![Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    }],
+                );
+            }
+        };
+        click(
+            &mut app,
+            tr!(
+                l,
+                "Первая установка",
+                "First installation",
+                "Erstinstallation"
+            ),
+        );
+        let w = app.setup.as_ref().unwrap();
+        assert_eq!(w.step, Step::Check);
+        assert!(!w.busy() && !w.checked() && !w.writer.armed);
+        click(&mut app, tr!(l, "Далее", "Next", "Weiter"));
+        assert_eq!(app.setup.as_ref().unwrap().step, Step::Check);
+        click(
+            &mut app,
+            tr!(l, "Закрыть мастер", "Close wizard", "Assistent schließen"),
+        );
+        assert!(app.setup.is_none() && !app.firmware.busy() && !app.radio.busy());
+    }
+}
+
+#[test]
+#[ignore = "two full 4 MiB passes with production inter-frame timing, approx. 3 minutes"]
+fn wizard_two_real_protocol_passes_to_saved_backup_without_hardware() {
+    let mut w = Wizard::new(Language::Russian);
+    w.port = "COM4".to_owned();
+    w.step = Step::Backup;
+    let root = std::env::temp_dir().join(format!(
+        "uv98-wizard-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    crate::radio::simulate_setup_read(&mut w.reader, &root, &w.port);
+    w.poll(&egui::Context::default());
+    assert_eq!(w.step, Step::Prepare);
+    let b = w.backup.as_ref().unwrap();
+    assert_eq!(b.port, w.port);
+    firmware::profile::check_setup_backup(&b.manifest, &b.hash, None).unwrap();
+    std::fs::remove_dir_all(root).unwrap();
 }

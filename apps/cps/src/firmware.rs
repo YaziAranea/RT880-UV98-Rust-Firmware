@@ -199,6 +199,7 @@ pub struct Progress {
     pub completed_blocks: usize,
     pub total_blocks: usize,
     pub destructive_started: bool,
+    pub final_ack_received: bool,
 }
 pub struct FlashReport {
     pub confirmed_blocks: usize,
@@ -594,6 +595,7 @@ fn run<T: Transport>(
         completed_blocks: 0,
         total_blocks: BLOCKS,
         destructive_started: false,
+        final_ack_received: false,
     });
     let result = (|| -> Result<(), TransferError> {
         opened = Some(factory(port)?);
@@ -634,6 +636,7 @@ fn run<T: Transport>(
                 completed_blocks: acknowledged,
                 total_blocks: BLOCKS,
                 destructive_started: true,
+                final_ack_received: false,
             });
             let write_result = serial.write_frame(&packet);
             durable(&mut events, format!("{}\n",json!({"event":"tx_return","stage":stage.as_str(Language::Russian),"reported_written":write_result.as_ref().ok().copied(),"error":write_result.as_ref().err().map(ToString::to_string),"unix_ms":ms()})).as_bytes())?;
@@ -688,6 +691,7 @@ fn run<T: Transport>(
             completed_blocks: acknowledged,
             total_blocks: BLOCKS,
             destructive_started: true,
+            final_ack_received: false,
         });
         let byte = serial
             .read_byte(TIMEOUT)
@@ -704,6 +708,17 @@ fn run<T: Transport>(
         }
         ack_count += 1;
         final_ack = true;
+        progress(Progress {
+            phase: msg!(
+                "Закрытие порта и сохранение журнала",
+                "Closing port and saving log",
+                "Port schließen und Protokoll speichern"
+            ),
+            completed_blocks: acknowledged,
+            total_blocks: BLOCKS,
+            destructive_started: true,
+            final_ack_received: true,
+        });
         Ok(())
     })();
     let close = opened.as_mut().map(|serial| serial.close()).transpose();

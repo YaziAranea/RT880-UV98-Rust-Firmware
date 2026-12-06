@@ -38,6 +38,7 @@ pub(crate) struct Wizard {
     stock: Option<PathBuf>,
     normal: bool,
     ports: Vec<String>,
+    read_target: Option<Vec<u16>>,
     port: String,
     folder: Option<PathBuf>,
     reader: RadioPane,
@@ -51,10 +52,55 @@ pub(crate) struct Wizard {
     pub(crate) annotate: bool,
 }
 
+// A DOS target can reveal a remapped COM number. It cannot identify the
+// radio at the other end of a programming cable. Never probe by sending data.
+fn port_target(port: &str) -> Result<Vec<u16>, LocalizedText> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Storage::FileSystem::QueryDosDeviceW;
+        let name: Vec<_> = port.encode_utf16().chain([0]).collect();
+        let mut buf = vec![0u16; 4096];
+        // SAFETY: name is NUL-terminated. buf has room for the supplied length.
+        let n = unsafe { QueryDosDeviceW(name.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) };
+        if n == 0 {
+            return Err(crate::radio::localize_port_list_error(
+                &std::io::Error::last_os_error(),
+            ));
+        }
+        buf.truncate(n as usize);
+        buf.truncate(buf.iter().position(|c| *c == 0).unwrap_or(buf.len()));
+        if buf.is_empty() {
+            return Err(incomplete());
+        }
+        Ok(buf)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = port;
+        Err(incomplete())
+    }
+}
+
+fn require_same_target(before: Option<&[u16]>, now: &[u16]) -> Result<(), LocalizedText> {
+    if !now.is_empty() && before == Some(now) {
+        return Ok(());
+    }
+    Err(msg!("Назначение COM-порта изменилось. Подключите прежний кабель и заново считайте снимок.",
+        "The COM mapping changed. Reconnect the original cable and repeat the backup.",
+        "Die COM-Zuordnung hat sich geändert. Ursprüngliches Kabel anschließen und Sicherung wiederholen."))
+}
+
 fn pick_bin() -> Option<PathBuf> {
     rfd::FileDialog::new()
         .add_filter("BIN", &["bin"])
         .pick_file()
+}
+
+pub(crate) fn guide_url(doc: &str, lang: Language) -> String {
+    format!(
+        "https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/blob/r62-cps014/docs/{doc}.{}.md",
+        lang.code()
+    )
 }
 
 fn bundled(lang: Language) -> PathBuf {
@@ -107,6 +153,7 @@ impl Wizard {
             stock: None,
             normal: false,
             ports: vec![],
+            read_target: None,
             port: String::new(),
             folder: None,
             reader: RadioPane::default(),
@@ -175,6 +222,7 @@ impl Wizard {
             return Err(incomplete());
         }
         self.stock_ok()?;
+        self.read_target = Some(port_target(&self.port)?);
         self.backup = None;
         self.duplicate = false;
         self.reader.start_full(
@@ -241,6 +289,11 @@ impl Wizard {
     }
     fn preflight(&self) -> Result<(), LocalizedText> {
         if self.step != Step::Write
+            || self
+                .writer
+                .progress
+                .as_ref()
+                .is_some_and(|p| p.final_ack_received)
             || self.writer.finished
             || !self.writer.armed
             || self.writer.port != self.port
@@ -262,6 +315,7 @@ impl Wizard {
                     "Port fehlt. Dasselbe Kabel am bisherigen USB-Anschluss anschließen."
                 ));
             }
+            require_same_target(self.read_target.as_deref(), &port_target(&self.port)?)?;
             self.writer.start(ctx, false)
         });
         self.writer.armed = false;
@@ -309,6 +363,8 @@ impl Wizard {
         self.poll(ui.ctx());
         let mut exit = false;
         egui::CentralPanel::default().show(ui, |ui| {
+            ui.visuals_mut().widgets.noninteractive.fg_stroke.color =
+                Color32::from_rgb(211, 226, 233);
             egui::ScrollArea::vertical()
                 .id_salt(("install", self.step as u8))
                 .show(ui, |ui| {
@@ -508,6 +564,13 @@ impl Wizard {
             self.point(ui,&r);
             if r.clicked(){self.error=self.read(ui.ctx()).err();}
         });
+        if let Some(path) = self
+            .reader
+            .setup_directory()
+            .filter(|_| self.reader.busy() || self.error.is_some())
+        {
+            path_label(ui, path);
+        }
         if self.reader.busy() {
             if let Some(p) = self.reader.setup_progress() {
                 let ratio = p.completed_blocks as f32 / p.total_blocks.max(1) as f32;
@@ -678,9 +741,18 @@ impl Wizard {
             }
             if w.error {
                 ui.colored_label(ERROR, w.message.as_str(l));
-                ui.label(tr!(l,"Запись могла прерваться после стирания. Проверьте кабель и заново войдите в загрузчик. Автоповтора нет.",
-                    "Erasure may have started. Check the cable and enter the bootloader again. There is no automatic retry.",
-                    "Der Löschvorgang kann begonnen haben. Kabel prüfen und Bootloader erneut starten. Kein automatischer Wiederholungsversuch."));
+                let detail=match w.progress.as_ref(){
+                    Some(p) if p.final_ack_received => tr!(l,
+                        "Загрузчик подтвердил всю передачу. Ошибка при закрытии порта или сохранении журнала. Проверьте запуск, не повторяйте запись вслепую.",
+                        "The bootloader confirmed the transfer. Closing the port or saving the log failed. Check startup before any retry.",
+                        "Der Bootloader hat die Übertragung bestätigt. Fehler beim Schließen des Ports oder Speichern des Protokolls. Vor erneutem Schreiben den Start prüfen."),
+                    Some(p) if p.destructive_started =>tr!(l,
+                        "Стирание могло начаться. Передача не подтверждена. Проверьте журнал и соединение. Автоповтора нет.",
+                        "Erasure may have started. Transfer unconfirmed. Check the log and cable. No automatic retry.",
+                        "Löschen möglicherweise begonnen. Übertragung unbestätigt. Protokoll und Kabel prüfen. Keine automatische Wiederholung."),
+                    _=>tr!(l,"Проверьте причину выше. Автоматического повтора нет.","Check the error above. No automatic retry.","Fehler oben prüfen. Keine automatische Wiederholung."),
+                };
+                ui.label(detail);
             }
             ui.label(tr!(
                 l,
@@ -697,9 +769,15 @@ impl Wizard {
             ui.label(tr!(l,"3. Экран тёмный, зелёный индикатор горит. Если видны частоты, не начинайте запись.",
                 "3. Confirm a dark screen and a green LED. If you see frequencies, do not write.",
                 "3. Display dunkel, grüne LED an. Bei sichtbaren Frequenzen nicht schreiben."));
-            ui.colored_label(WARNING,tr!(l,"Первой командой загрузчик стирает приложение и журнал настроек. Не меняйте рацию. Дождитесь подтверждения всех 246 блоков и конца передачи.",
-                "The first command erases the application and settings journal. Do not swap radios. Wait for all 246 blocks and final confirmation.",
-                "Der erste Befehl löscht Anwendung und Einstellungsjournal. Gerät nicht wechseln. Alle 246 Blöcke und die Abschlussbestätigung abwarten."));
+            ui.colored_label(WARNING,tr!(l,"Первой командой загрузчик стирает приложение и журнал настроек. CPS не может определить, заменили ли рацию на том же кабеле. Дождитесь подтверждения всех 246 блоков и конца передачи.",
+                "The first command erases the application and settings journal. CPS cannot detect a different radio on the same cable. Wait for all 246 blocks and final confirmation.",
+                "Der erste Befehl löscht Anwendung und Einstellungsjournal. CPS erkennt einen Gerätewechsel am selben Kabel nicht. Alle 246 Blöcke und die Abschlussbestätigung abwarten."));
+            if w.progress.as_ref().is_some_and(|p| p.final_ack_received) {
+                if let Some(dir) = &w.session_dir {
+                    path_label(ui, dir);
+                }
+                return;
+            }
             ui.checkbox(&mut w.armed,tr!(l,"Та же рация в загрузчике. Я готов стереть старую прошивку","The same radio is in bootloader mode. I am ready to erase the old firmware","Dasselbe Gerät ist im Bootloader. Ich bin bereit, die alte Firmware zu löschen"));
             let r = action(
                 ui,

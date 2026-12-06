@@ -874,7 +874,19 @@ impl App {
                             Some(Box::new(firmware_pane::setup::Wizard::new(self.language)));
                     }
                 }
-                ui.small("PRE-ALPHA");
+                if self.setup.is_some() {
+                    ui.hyperlink_to(
+                        tr!(
+                            self.language,
+                            "Инструкция с картинками",
+                            "Illustrated guide",
+                            "Anleitung mit Bildern"
+                        ),
+                        firmware_pane::setup::guide_url("GETTING-STARTED", self.language),
+                    );
+                } else {
+                    ui.small("PRE-ALPHA");
+                }
             });
             if let Some(error) = &self.language_error {
                 ui.colored_label(
@@ -1000,6 +1012,9 @@ impl App {
                 }
             });
         });
+        if self.setup.is_some() {
+            return;
+        }
         egui::Panel::bottom("status").show(ui, |ui| {
             let language = self.language;
             if self.tab == Tab::Calibration {
@@ -1501,7 +1516,18 @@ impl eframe::App for App {
             });
         } else if self.document.is_none() {
             egui::CentralPanel::default().show(ui, |ui| {
-                ui.add_space(70.0);
+                ui.add_space(12.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong(tr!(language, "Инструкции", "Guides", "Anleitungen"));
+                    for (doc,label) in [
+                        ("GETTING-STARTED",tr!(language,"Установка со стока","Install from stock","Von Werksfirmware wechseln")),
+                        ("UPDATING",tr!(language,"Обновление с настройками","Update and keep settings","Update mit Einstellungen")),
+                        ("RECOVERY",tr!(language,"Возврат на сток","Restore stock","Werksfirmware wiederherstellen")),
+                    ] {
+                        ui.hyperlink_to(label,firmware_pane::setup::guide_url(doc,language));
+                    }
+                });
+                ui.add_space(18.0);
                 ui.vertical_centered(|ui| {
                     ui.heading(tr!(language, "Ваши каналы — в отдельной рабочей копии", "Your channels in a separate working copy", "Ihre Kanäle in einer separaten Arbeitskopie"));
                     ui.add_space(12.0);

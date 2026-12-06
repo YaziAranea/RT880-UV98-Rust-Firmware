@@ -385,7 +385,16 @@ impl FirmwarePane {
                         Err(error) => {
                             self.finished = false;
                             self.error = true;
+                            let acknowledged =
+                                self.progress.as_ref().is_some_and(|p| p.final_ack_received);
                             self.message = LocalizedText::from_fn(|lang| {
+                                if acknowledged {
+                                    return trf!(lang,
+                                        "Передача подтверждена. Ошибка завершения операции: {error}",
+                                        "Transfer acknowledged. Cleanup error: {error}",
+                                        "Übertragung bestätigt. Fehler beim Abschluss: {error}",
+                                        error=error.as_str(lang));
+                                }
                                 trf!(
                                     lang,
                                     "Запись не завершена: {error}",
@@ -960,6 +969,7 @@ mod tests {
             completed_blocks: 246,
             total_blocks: 246,
             destructive_started: true,
+            final_ack_received: false,
         }))
         .unwrap();
         let ctx = egui::Context::default();
@@ -988,6 +998,7 @@ mod tests {
             completed_blocks: 0,
             total_blocks: 246,
             destructive_started: true,
+            final_ack_received: false,
         }))
         .unwrap();
         tx.send(Event::Finished(Err(msg!(

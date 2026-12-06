@@ -412,6 +412,10 @@ impl RadioPane {
         Err(self.message.clone())
     }
 
+    pub(crate) fn setup_directory(&self) -> Option<&Path> {
+        self.bundle.as_deref()
+    }
+
     pub(crate) fn setup_progress(&self) -> Option<&Progress> {
         self.progress.as_ref()
     }
@@ -957,4 +961,54 @@ mod tests {
         .is_err());
         assert_eq!(doc.bytes(), bytes);
     }
+}
+
+#[cfg(test)]
+pub(crate) fn simulate_setup_read(pane: &mut RadioPane, folder: &Path, port: &str) {
+    use std::io::{self, Cursor, Read};
+    use uv98_radio_read::{ReadPacket, Transport, BLOCK_SIZE, CONNECT, END};
+    #[derive(Default)]
+    struct Fake(Cursor<Vec<u8>>);
+    impl Transport for Fake {
+        fn read(&mut self, buf: &mut [u8], _timeout: Duration) -> io::Result<usize> {
+            self.0.read(buf)
+        }
+        fn send(&mut self, packet: &ReadPacket, _timeout: Duration) -> io::Result<usize> {
+            let p = packet.as_bytes();
+            assert!(uv98_radio_read::is_allowed_packet(p));
+            let reply = if p == CONNECT {
+                vec![6]
+            } else if p == END {
+                vec![]
+            } else {
+                let block = u16::from_be_bytes([p[1], p[2]]);
+                let mut bytes = p[..3].to_vec();
+                bytes.extend((0..BLOCK_SIZE).map(|i| (usize::from(block) + i) as u8));
+                if block == 0 {
+                    bytes[3] = uv98_calibration::MARKER;
+                }
+                bytes.push(bytes.iter().fold(0u8, |sum, b| sum.wrapping_add(*b)));
+                bytes
+            };
+            self.0 = Cursor::new(reply);
+            Ok(p.len())
+        }
+        fn close(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let cancel = CancelToken::default();
+    let snapshot = uv98_radio_read::read_twice(
+        || Ok(Fake::default()),
+        ReadPlan::FullStorage,
+        &cancel,
+        |_| {},
+    )
+    .unwrap();
+    fs::create_dir(folder).unwrap();
+    save_success(folder, port, &snapshot).unwrap();
+    let (tx, rx) = mpsc::channel();
+    pane.bundle = Some(folder.to_owned());
+    pane.job = Some(Job { rx, cancel });
+    tx.send(Event::Finished(Ok(snapshot))).unwrap();
 }

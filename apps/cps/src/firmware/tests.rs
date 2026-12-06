@@ -596,12 +596,22 @@ fn release_catalog_real_images_match_wire_oracle_when_supplied() {
     }
 }
 
-pub(crate) fn write_setup_to_fake(image: PreparedImage, dir: &Path) {
+pub(crate) fn write_setup_to_fake(
+    image: PreparedImage,
+    dir: &Path,
+    missing_final: bool,
+    progress: impl FnMut(Progress),
+) -> Result<FlashReport, LocalizedText> {
     let state = Rc::new(RefCell::new(FakeState::default()));
     let copy = state.clone();
     let expected = image.bytes.clone();
-    let report = run(image, "FAKE", dir, move |_| Ok(Fake(copy)), |_| {}).unwrap();
-    assert_eq!(report.confirmed_blocks, 246);
+    state.borrow_mut().missing_final = missing_final;
+    let report = run(image, "FAKE", dir, move |_| Ok(Fake(copy)), progress);
+    if missing_final {
+        assert!(report.is_err());
+    } else {
+        assert_eq!(report.as_ref().unwrap().confirmed_blocks, 246);
+    }
     let s = state.borrow();
     assert!(s.closed);
     assert_eq!(s.sent.len(), 249);
@@ -612,4 +622,5 @@ pub(crate) fn write_setup_to_fake(image: PreparedImage, dir: &Path) {
             .collect::<Vec<u8>>(),
         expected
     );
+    report
 }
