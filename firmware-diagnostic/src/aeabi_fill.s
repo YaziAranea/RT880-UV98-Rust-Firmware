@@ -49,22 +49,22 @@ __wrap___aeabi_memcpy4:
     subs    r2, #4
     b       .Lcopy_small
     /* Different alignment: avoid unaligned words and out-of-range reads.
-     * Eight byte pairs amortize loop overhead even on odd addresses. */
+     * Sixteen byte pairs amortize loop overhead even on odd addresses. */
 .Lcopy_mixed:
-    cmp     r2, #8
+    cmp     r2, #16
     blo     .Lcopy_bytes
     push    {r4, r5}
 .Lmixed_block:
-    .irp    offset, 0, 2, 4, 6
+    .irp    offset, 0, 2, 4, 6, 8, 10, 12, 14
     ldrb    r4, [r1, #\offset]
     ldrb    r5, [r1, #(\offset + 1)]
     strb    r4, [r3, #\offset]
     strb    r5, [r3, #(\offset + 1)]
     .endr
-    adds    r1, #8
-    adds    r3, #8
-    subs    r2, #8
-    cmp     r2, #8
+    adds    r1, #16
+    adds    r3, #16
+    subs    r2, #16
+    cmp     r2, #16
     bhs     .Lmixed_block
     pop     {r4, r5}
 .Lcopy_bytes:
