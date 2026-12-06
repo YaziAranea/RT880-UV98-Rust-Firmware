@@ -1,26 +1,28 @@
 ![UV98 Rust-Firmware — Deutsch, English, Русский](docs/images/project-banner.svg)
 
+<table>
+<tr>
+<td width="33%" valign="top"><a href="docs/GETTING-STARTED.de.md"><strong>🟩 Erstinstallation</strong></a><br>Werksfirmware → R62. Ein ZIP mit CPS und Firmware, dazu eine bebilderte Anleitung.</td>
+<td width="33%" valign="top"><a href="docs/UPDATING.de.md"><strong>🟦 Update mit Einstellungen</strong></a><br>Rust-Firmware schon installiert? Bedienprofil sichern und in das neue Image übernehmen.</td>
+<td width="33%" valign="top"><a href="docs/RECOVERY.de.md"><strong>🟧 Zurück zur Werksfirmware</strong></a><br>Passende Werks-BIN auswählen und die Originalanwendung wiederherstellen.</td>
+</tr>
+</table>
+
 # Alternative Firmware für Radtel RT-880 und iRadio UV-98 Plus
 
 Die quelloffene Rust-Firmware für Radtel RT-880 (RT880) und iRadio UV-98 Plus (UV98 Plus) bietet unabhängige A/B-Einstellungen, einen Kanalsuchlauf mit Prioritätskanal, eine farbige Spektrumanzeige und Werkzeuge für den Kurzwellenempfang. Mit der Windows-CPS lassen sich die Funkgerätdaten sichern und ein Firmware-Abbild mit der werkseitigen Kalibrierung erstellen.
 
-> Vor der Installation die Platinenrevision prüfen und das Gerät sichern. Ein Fehler beim Flashen kann das Gerät unbrauchbar machen. Nutzung auf eigenes Risiko und ohne Gewähr. Siehe [Lizenz](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/blob/r62/LICENSE).
+> Vor dem Schreiben die Kompatibilität der AT32F423-Platine bestätigen. Ein Fehler beim Flashen kann das Gerät unbrauchbar machen. Nutzung auf eigenes Risiko und ohne Gewähr. Siehe [Lizenz](LICENSE).
 
 [English](README.md) · **Deutsch** · [Русский](README.ru.md)
 
-[**Version R62**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r62) · [**Hier beginnen — Sicherung und Installation**](docs/GETTING-STARTED.de.md)
-
-[**R62-Komplettpaket (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62/R62-RT880-UV98.zip) · [**CPS 0.13.0 für Windows (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62/UV98-CPS-0.13.0.zip)
-
-R62-BIN [Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62/UV98-r62-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62/UV98-r62-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62/UV98-r62-de.bin) · [PA5-Empfangsdiagnose (ZIP, Russisch)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip)
-
-> **Für Platinen mit AT32F423.** Zuerst die Platinenkompatibilität prüfen. Vor dem Flashen mit CPS ein persönliches R62-Image aus der geprüften NOR-Sicherung des eigenen Geräts erstellen. CPS bindet das Image an die eigenen Werkskalibrierungen. [Sicherungs- und Vorbereitungsanleitung](docs/GETTING-STARTED.de.md#4-kompatibilität-vor-dem-flashen-prüfen)
+[R62 mit Windows-CPS 0.14.0](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r62-cps014) · [Versionshinweise](RELEASE-NOTES-R62-CPS014.md#deutsch)
 
 R62 Performance behält den Takt von 150 MHz bei. Der Wasserfall überspringt unveränderte Streifen. Für die Markierung wird nur ein schmaler Bereich aktualisiert. Beim wiederholten Testdurchlauf sank die Datenmenge zum Display von 38.074 auf 5.177 Byte. Bei gleichbleibendem Signal benötigte die Markierung 129 statt 7.713 Byte. [Versionshinweise](RELEASE-NOTES-R62.md#deutsch)
 
-## Windows-CPS 0.13.0
+## Windows-CPS 0.14.0
 
-In CPS 0.13.0 unter **Firmware → Spektrum und Langdruck…** die exportierte `.uv98profile`-Datei öffnen. Hier lassen sich das Spektrum, die Zifferntasten 0–9 mit CTCSS/DCS-Suche und CTCSS-Sendetonwahl im VFO sowie die Sprachtaste einstellen.
+In CPS 0.14.0 unter **Firmware → Spektrum und Langdruck…** die exportierte `.uv98profile`-Datei öffnen. Hier lassen sich das Spektrum, die Zifferntasten 0–9 mit CTCSS/DCS-Suche und CTCSS-Sendetonwahl im VFO sowie die Sprachtaste einstellen.
 
 Wählen Sie in der Symbolleiste unter **Язык / Language / Sprache** zwischen **Русский**, **English** und **Deutsch**. Alle acht Reiter und bereits angezeigte Statusmeldungen wechseln sofort die Sprache. Ungespeicherte Änderungen bleiben erhalten. CPS speichert die Sprachwahl im Windows-Benutzerprofil. Titel und Filter der Dateidialoge folgen der CPS-Sprache. Die Standardschaltflächen folgen der Windows-Sprache.
 
@@ -89,14 +91,15 @@ ZIP entpacken und `libunwind.dll` neben `UV98-CPS.exe` belassen. Unter **Firmwar
 
 Der originale Modus „800 MHz“ beginnt bei **840 MHz**. Die Vorgabe wählt 850,000 MHz.
 
-## Zuerst sichern
+## Downloads für die manuelle Vorbereitung
 
-1. Die Originalfirmware beibehalten und die ursprüngliche `.880dmf`-/`.98pdmf`-Datei des eigenen Geräts sichern.
-2. Mit unserer CPS **Kalibrierung**, **4 MiB NOR** sowie **Einstellungs-/Kanalsektionen** lesen. Jeder Vorgang liest zweimal und vergleicht die Daten.
-3. Die vollständigen Sicherungsordner und eine passende originale Wiederherstellungsdatei an zwei Orten aufbewahren. Das öffentliche Paket enthält keine Herstellerfirmware.
-4. Die Platinenkompatibilität prüfen und anschließend in CPS ein persönliches R62-Image aus der geprüften NOR-Sicherung erstellen. Dafür wird kein Rust-Compiler benötigt.
+Die ursprünglichen R62-BINs sind Vorlagen zur Personalisierung aus dem Abbild des eigenen Funkgeräts. Für die Erstinstallation steht das komplette ZIP in der Schritt-für-Schritt-Anleitung.
 
-Die [Schritt-für-Schritt-Anleitung](docs/GETTING-STARTED.de.md) nennt die CPS-Schaltflächen, erwarteten Dateien, Prüfkriterien und den Rückweg. **Der 4-MiB-NOR-Dump enthält weder MCU-Firmware noch Bootloader.**
+[Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62-cps014/UV98-r62-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62-cps014/UV98-r62-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62-cps014/UV98-r62-de.bin)
+
+[Nur Windows-CPS 0.14.0 (ZIP)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62-cps014/UV98-CPS-0.14.0.zip) · [PA5-Empfangsdiagnose (ZIP, Russisch)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip) · [Vorherige R62-Version](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r62)
+
+Die [Erstinstallation](docs/GETTING-STARTED.de.md) erklärt die Platinenprüfung, die zwei NOR-Lesedurchläufe und die Erstellung eines persönlichen Images. Für die Übernahme des internen Journals siehe [Update mit Einstellungen](docs/UPDATING.de.md).
 
 ## Aktuelle Grenzen
 

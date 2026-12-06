@@ -1,36 +1,74 @@
-# Back up first, then install
-
-> Check the board revision and back up the radio before installing. Flashing can leave the radio unusable. Use at your own risk, without warranty. See the [license](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/blob/r62/LICENSE).
+# First installation of R62 from stock firmware
 
 [Project home](../README.md) · [Deutsch](GETTING-STARTED.de.md) · [Русский](GETTING-STARTED.ru.md)
 
-This guide covers first-time preparation of a UV-98 Plus / the investigated RT-880 platform. **Read the original data while stock firmware is installed. Choose firmware only after checking compatibility.** You can complete the backup without installing Rust firmware.
+[Update and keep settings](UPDATING.en.md) · [Return to stock](RECOVERY.en.md)
 
-R62 offers separate RU, EN and DE BINs. Without an imported profile, a full firmware write clears the settings journal, including the saved A/B position. [Release page](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r62) · [R62 release notes](../RELEASE-NOTES-R62.md#english) · [Set up the voice key](../RELEASE-NOTES-R57.md#english)
+Download the [**complete R62 package for Windows (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62-cps014/R62-RT880-UV98.zip). It includes CPS 0.14.0 and all three firmware languages. Extract the entire archive. Open `UV98-CPS.exe` with `libunwind.dll` beside it. Choose **English**, then **First installation** in the top toolbar.
 
-When upgrading from R59.2, record your settings manually before flashing. Starting with R60, CPS can save an operator profile before the next update and include it in a new personalized image for the same radio.
+> The firmware targets the investigated **AT32F423** board revision. A failed flash can leave the radio unusable. Use at your own risk, without warranty. See the [license](../LICENSE).
 
-> Save the operator profile before updating. To return to R60-96, use that original profile or remove both new key assignments before exporting. R60-96 rejects the entire menu block if either assignment is present.
+## 1. Check your board and prepare for rollback
 
-In CPS 0.13.0, open **Firmware → Spectrum and long presses…** and select your exported `.uv98profile`. Edit spectrum settings, assign actions to digits 0–9 including CTCSS/DCS search and VFO TX CTCSS selection, and change the voice key.
+Check the PCB revision and microcontroller markings against confirmed information for your revision. Ask the seller or manufacturer if the documentation does not identify your board. The RT-880 / UV-98 Plus model name, the stock version and a successful cable read alone cannot confirm compatibility. If unsure, stop before writing and [open a GitHub issue](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/issues/new). Include your model, stock version and board markings, or a board photo if you already have one. Keep personal dumps and channel files private.
 
-**Save a copy…** creates a separate file. To apply edits, select the original R62 BIN, open the profile in the editor and click **Prepare BIN…**. Use the full backup’s `manifest.json` from the same radio. Flash the prepared image separately. Back up the original profile before updating.
+Charge the radio, attach the cable and turn the radio on normally with PTT released. Use the manufacturer's **stock CPS** to read your channels and settings to an original `.880dmf` / `.98pdmf` file. Open the saved file to verify it, then close the stock CPS and Radio Tuning Software. Use **UV98-CPS** from this ZIP for the memory snapshot, image preparation and flashing.
 
+Confirm stock 1.16 is compatible with your revision. [Download and check the stock 1.16 BIN using the rollback guide](RECOVERY.en.md#stock-116-bin). Click **Check stock BIN…** and select the file. Confirm board compatibility and that channels are backed up, then click **Next**.
 
-## 1. Prepare the radio and a folder
+![Compatibility, stock BIN and channel backup checks](images/setup-en-1.png)
+
+*Wizard example with demonstration data. Compatibility, stock BIN and channel backup checks.*
+
+## 2. Read and verify the memory
+
+The radio should show its normal frequency or channel screen. After using the stock CPS, switch off for 3 seconds and restart with PTT released. Confirm the radio is on with PTT released and the stock CPS is closed. In the wizard, click **Find ports**, select your cable’s COM port and choose a location with **Backup folder…**. Click **Read and verify** and wait for two matching 4 MiB reads. Keep the cable plugged in and leave the radio controls untouched during reading.
+
+On success, CPS creates a `UV98-read-…` folder, saves `manifest.json` inside it and selects that manifest for the next step. Keep the entire folder. For manual preparation or an update, select that `manifest.json` from the same radio’s full snapshot. If a read fails or the results differ, resolve the problem and repeat in a separate folder.
+
+![Cable and backup folder selection, then two matching 4 MiB reads](images/setup-en-2.png)
+
+*Wizard example with demonstration data. Cable and backup folder selection, then two matching 4 MiB reads.*
+
+## 3. Prepare your personal image
+
+Choose the language for the radio menus. The wizard offers the matching template from the complete package. If the template is missing, use **Select BIN…** to open the original R62 BIN for that language. CPS has a separate language selector.
+
+Copy the entire snapshot folder, stock CPS file and verified stock BIN to another drive or your own protected storage. Confirm the second copy. Click **Prepare image**. CPS creates a kit containing `UV98-personal.bin` in the selected folder next to the snapshot and opens the write step. Keep the whole kit. CPS uses the factory calibration from the snapshot to bind the image to your radio.
+
+![Firmware language selection and personalization from your snapshot](images/setup-en-3.png)
+
+*Wizard example with demonstration data. Firmware language selection and personalization from your snapshot.*
+
+## 4. Write the image and check startup
+
+1. Turn the radio off with the power knob. Hold the **upper PTT**, switch on and release PTT after 2–3 seconds. The tested radio shows a black screen and green LED in bootloader mode.
+2. Keep the same COM port. Confirm the loader is ready and click **Write firmware** once.
+3. Wait for **246/246 blocks and the completion message**. Keep the radio powered, cable connected and CPS open until writing finishes.
+4. Switch off for 3 seconds and restart with PTT released. Check the screen, keys, channels and reception. **SYSTEM / TX → ABOUT FIRMWARE** should show **R62**. Keep the write log. If the radio fails to start, follow the [recovery guide](RECOVERY.en.md).
+
+![Bootloader confirmation and write controls for the personal image](images/setup-en-4.png)
+
+*Wizard example with demonstration data. Bootloader confirmation and write controls for the personal image.*
+
+## Manual operations and R62 reference
+
+The following sections describe the individual operations in the CPS tabs. The wizard can prepare the image from a full NOR snapshot with two matching reads. The extra reads save calibration and individual sections for diagnosis.
+
+### 1. Prepare the radio and a folder
 
 1. Charge the battery. Connect the programming cable to the computer and radio.
 2. Turn the radio on **normally, without holding PTT**. The stock channel/frequency screen should appear. A black screen with a green LED is the bootloader and is not the mode for reading backups.
 3. Use the stock CPS for your model to read the radio and save its original `.880dmf` or `.98pdmf` file. Keep an existing original such as `999.880dmf` unchanged.
 4. Close the stock CPS, Radio Tuning Software and other programs using the cable. Before the first read in our CPS, power the radio off for 3 seconds, then start it normally again.
 5. Create a folder such as `Documents/UV98-backup-2026-11-16`. Suggested subfolders: `01-original`, `02-calibration`, `03-nor`, `04-settings`, `05-recovery`. Put the original CPS file in `01-original`.
-6. Extract [CPS 0.13.0 for Windows](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62/UV98-CPS-0.13.0.zip) or the [complete R62 package](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62/R62-RT880-UV98.zip). Keep `libunwind.dll` beside `UV98-CPS.exe`. Run CPS, choose **English** in **Язык / Language / Sprache**, then open **Backups**. Select the actual cable COM port using **Refresh list → Available ports**. Old port numbers in screenshots and logs may differ.
+6. Extract [CPS 0.14.0 for Windows](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62-cps014/UV98-CPS-0.14.0.zip) or the [complete R62 package](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62-cps014/R62-RT880-UV98.zip). Keep `libunwind.dll` beside `UV98-CPS.exe`. Run CPS, choose **English** in **Язык / Language / Sprache**, then open **Backups**. Select the actual cable COM port using **Refresh list → Available ports**. Old port numbers in screenshots and logs may differ.
 
 The toolbar language selector is always visible. All eight tabs and existing status messages switch immediately and unsaved edits stay in place. CPS remembers the selection in your Windows user profile. File dialog titles and filters follow CPS. Standard dialog buttons follow Windows.
 
 Keep a short text note beside the backups with the radio model, stock version and board revision if known.
 
-## 2. Perform three reads
+### 2. Perform three reads
 
 Before each operation, select its subfolder with **Snapshot folder…**. CPS creates a new `UV98-read-…` directory inside it. Keep the complete directory.
 
@@ -55,7 +93,7 @@ Keep `manifest.json`, `started.json` and `pass-*.bin` along with the data files.
 
 A `.bin` file existing on disk does not by itself mean the backup succeeded. If reading fails, is cancelled or produces mismatched passes, do not proceed to flashing. Keep the failed snapshot, resolve the connection problem and start a new read in a new folder.
 
-## 3. Check and store the backups
+### 3. Check and store the backups
 
 - Check the sizes of `calibration.bin` and `storage-address-space.bin` against the table.
 - Compare the `calibration.bin` SHA256 values in the first and second read manifests. The factory block must match. Investigate a difference before proceeding.
@@ -76,23 +114,17 @@ Keep all of the following:
 
 Reading sections **does not automatically create a new `.880dmf`**. To make an updated file, open your original file in CPS, apply the read sections and save a separate copy. The `Time` section stays from that original file; calibration is stored separately. This additional step is not required merely to preserve the raw backups.
 
-### Where to get the stock recovery file
+#### Where to get the stock recovery file
 
-The investigated profile uses stock 1.16: [file page in nicsure's archive](https://github.com/nicsure/RT880-FlasherX/blob/915545ae89f4a7547f6cea37408a5ba1d48e21f6/RT-880_Upgrade_V1_16_250915.bin) · [download BIN](https://raw.githubusercontent.com/nicsure/RT880-FlasherX/915545ae89f4a7547f6cea37408a5ba1d48e21f6/RT-880_Upgrade_V1_16_250915.bin). Expected size: **251904 bytes**. SHA256:
+See the [rollback guide](RECOVERY.en.md#stock-116-bin) for the verified source, SHA-256 and recovery procedure.
 
-```text
-eaef215cc7084dcd94281bbffb7ab6e2dd1e79ce135f01c90e3dbc691dd16bfc
-```
-
-Place the file named `RT-880_Upgrade_V1_16_250915.bin` in a `recovery` folder beside `UV98-CPS.exe` (create the folder if needed). **Save stock BIN 1.16…** can then make a separate copy; CPS checks its SHA. You can also select this original BIN directly on the Firmware tab. Do not rename another version to this filename.
-
-## 4. Check compatibility before flashing
+### 4. Check compatibility before flashing
 
 R62 targets the investigated AT32F423 board profile. Verify the board revision before flashing. The public R62 BINs have a zero calibration digest. CPS fills in your radio's calibration digest when it prepares the personal image from your backup.
 
 For a confirmed compatible board, prepare a personal BIN. **No Rust compiler is needed.**
 
-1. Choose the original R62 BIN for your language from the complete package's `firmware` folder or download it separately. [RU](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62/UV98-r62-ru.bin) · [EN](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62/UV98-r62-en.bin) · [DE](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62/UV98-r62-de.bin) In CPS open **Firmware → Select BIN…** and choose that file. A release catalog is optional for a compatible original application BIN with a calibration profile.
+1. Choose the original R62 BIN for your language from the complete package's `firmware` folder or download it separately. [RU](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62-cps014/UV98-r62-ru.bin) · [EN](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62-cps014/UV98-r62-en.bin) · [DE](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62-cps014/UV98-r62-de.bin) In CPS open **Firmware → Select BIN…** and choose that file. A release catalog is optional for a compatible original application BIN with a calibration profile.
 2. Click **Prepare an image for my radio…**.
 3. Select **`manifest.json` from the full 4 MiB NOR snapshot** created by “Read settings storage (4 MiB)”. Select the manifest, not `storage-address-space.bin` itself. A calibration-only snapshot is not sufficient.
 4. Choose a parent folder for new images, for example `Documents/UV98-personal`. CPS creates a new `UV98-personal-…` directory inside it.
@@ -107,9 +139,9 @@ If preparation is rejected, check that you selected your own complete two-read N
 
 Proceed only after successful preparation, confirmation of board compatibility, and saving verified backups and the correct factory BIN in two places.
 
-## 5. Install a compatible image
+### 5. Install a compatible image
 
-1. Open **Firmware → Select BIN…** in CPS 0.13.0.
+1. Open **Firmware → Select BIN…** in CPS 0.14.0.
 2. Select the prepared `UV98-personal.bin` and check its name and SHA256 on screen. CPS verifies it using the accompanying source BIN and personal catalog.
 3. Switch the radio off. Hold the **upper PTT**, turn it on, then release PTT after 2–3 seconds. On the investigated radio, the stock loader shows a black screen and green LED.
 4. Select the cable's COM port. Tick the loader readiness confirmation, then click **Write firmware** once.
@@ -124,7 +156,7 @@ Loader acknowledgements confirm file transfer. Check startup, reception, short p
 
 Check **R62** under **SYSTEM / TX → ABOUT FIRMWARE** and in the menu header.
 
-### Saving settings
+#### Saving settings
 
 The internal journal keeps A/B positions (VFO or channel and zone), the selected slot, and each slot's tuning step, offset, TX tone, power, FM/AM override and MDC1200 timing and ID. It also keeps the TX timeout, display and keypad lighting, GPS enable and baud rate, side and auxiliary keys, long-press digit assignments, DTMF and all three DTMF memories with the selected memory. Spectrum settings, the Roger name and toggle, microphone gain and the local voice key assignment are also stored.
 
@@ -134,7 +166,7 @@ Confirm the menu change and wait for **SETTINGS SAVED**. For spectrum changes, f
 
 Start a new sweep or scan manually after power-on. Software checks cover saving and restoring. On-radio power-cycle and on-air signalling checks are still pending.
 
-### VFO scan range and log
+#### VFO scan range and log
 
 1. Select A or B on the home screen. Hold **MENU** to switch between channel and VFO mode. In VFO mode, open **SCAN/SPECTRUM → SCAN RANGE**.
 2. Press **MENU** on **MODE** to select **CUSTOM**. Use the arrows to select **LOW, MHZ** and **HIGH, MHZ**. Enter 6–8 digits and press **MENU** to confirm each limit. For example, `145475` sets 145.475 MHz and `145525` sets 145.525 MHz. Press `*` to delete the last digit.
@@ -143,13 +175,13 @@ Start a new sweep or scan manually after power-on. Software checks cover saving 
 
 In **SCAN/SPECTRUM → SCAN LOG**, use the arrows to browse up to 16 frequencies. A continuous signal counts as one opening. After stopping the scan, press **MENU**, select **↑** for A or **↓** for B, and press **MENU** to tune. **EXIT** cancels the selection. Tap **#** to mark a frequency for the VFO scan to skip. Tap it again to restore the frequency. The radio keeps the limits, log and marks until power-off.
 
-### Spectrum AM/FM and waterfall
+#### Spectrum AM/FM and waterfall
 
 1. Enter **126400** in VFO mode and press **MENU**. Hold **0** with the default shortcut, or open **SCAN/SPECTRUM → SPECTRUM**. In the spectrum view, the digit keys control the sweep.
 2. In **AUTO**, the cursor shows **AM** at 126.400 MHz and throughout the band from 118.000 MHz up to but excluding 137.000 MHz. It shows **FM** outside that band. During a sweep, press **MENU → ↑**, then press **MENU** in **AM/FM** to choose a mode. Tap **EXIT** to close the menu.
 3. Press **6** to listen manually at the cursor. Tap **0** to resume sweeping. Tap **#** to cycle through **AUTO AUDIO → AUTO SWEEP → RX+SWEEP**. The default is **AUTO AUDIO**. In **RX+SWEEP**, after one second of automatic listening the radio measures the whole band. The adjacent columns update and audio pauses during the sweep. If the previous signal is still above threshold, the radio returns to it. The cursor stays where you placed it and the large **RX** readout shows the received frequency.
 
-### CB grid
+#### CB grid
 
 1. Open **MENU → CHANNELS / VFO → CB GRID**. The first opening after power-on selects channel **15 AM, 27.135 MHz** in the 40-channel CEPT grid.
 2. Use ↑/↓ or enter channel **1–40**, then press MENU to tune VFO A. Use `#` to switch between the five- and zero-ending grids. Channel 15 on the zero-ending grid is **27.130 MHz**. Use `*` to choose AM or FM.
@@ -160,15 +192,15 @@ In **SCAN/SPECTRUM → SCAN LOG**, use the arrows to browse up to 16 frequencies
 
 An AM receiver may detect the offset FM signal on the slope of its filter. Reception depends on the receiver's filter and FM deviation. Compatibility on the radio remains to be tested.
 
-### Shortwave AM
+#### Shortwave AM
 
 Hold `1` to cycle the 6, 3 and 1 kHz filters. Hold `2` to toggle soft mute. In R54 AM, hold `3` to toggle the 100 Hz high-pass filter independently. In ordinary listening these changes keep the current Si4732 frequency.
 
-### Incoming DTMF
+#### Incoming DTMF
 
 In ordinary BK4819 FM reception with audio open, the home-screen popup appears automatically. It retains the most recent 16 symbols for three seconds after the last symbol. It closes when reception mode changes or TX starts. AM, spectrum, shortwave and crossband use no DTMF decode window. Select V, ZVEI and CCIR are removed.
 
-### Numeric MDC1200
+#### Numeric MDC1200
 
 1. On the home screen, select A or B. Hold `*` to switch slots. Open **MENU → GPS / SIGNALS → MDC1200** and check the slot in the header.
 2. In **MDC TIMING**, choose **OFF**, **START OF TX**, **END OF TX** or **START AND END OF TX**. The initial mode is **OFF**. Confirm with MENU.
@@ -176,7 +208,7 @@ In ordinary BK4819 FM reception with audio open, the home-screen popup appears a
 
 To send a numeric ID, set a valid UNIT ID for the transmitting slot and enable the desired TX timing. Clearing the ID disables numeric transmission. Confirmed timing and ID are stored separately for A and B.
 
-### Radio name after PTT
+#### Radio name after PTT
 
 1. Open **MENU → SYSTEM / TX → RADIO NAME**. Enter up to 16 uppercase Latin letters, digits or spaces. Tap a digit repeatedly to cycle its characters. For example, `2` cycles A, B, C and 2. Tap `0` for a space or hold a digit to enter the digit itself.
 2. Press ↑ to finish the current character, or wait about 650 ms before using the same key for another letter. Use `*` to delete the last character. Press **MENU/OK** to save or EXIT to cancel.
@@ -186,20 +218,10 @@ The Roger name and toggle are stored in internal Flash. With an empty journal, t
 
 The radio sends the name on PTT release in the stock RT880 1.16 alphanumeric Roger format. An enabled and configured name takes priority at the end of TX. Numeric MDC1200 can still send at the start when its timing includes that point and the transmitting slot has a valid UNIT ID.
 
-### Separate PA5 audio test
+#### Separate PA5 audio test
 
 The RX-only PA5 image records a short block of PA5 ADC samples during reception for inspection on a PC. [PA5 test procedure (Russian)](../research/r54/PA5-TEST-RU.txt)
 
-## 6. Return to stock if needed
+### 6. Return to stock if needed
 
-Rollback through this CPS requires the compatible **stock 1.16 BIN with the SHA256 listed above**. For a different stock version or hardware revision, verify the manufacturer's procedure and matching image in advance. If your radio is compatible with the verified 1.16 image, close other programs, enter the loader with the upper PTT, select that BIN and write it using the same procedure. Start the radio normally after completion.
-
-On the investigated device, writing the MCU application does not overwrite the external channels and calibration. **Reinstalling stock does not repair an already damaged NOR.** Our CPS does not yet write a raw 4 MiB dump or calibration block back to the radio. Damage to those areas needs a separate recovery plan using your saved files; never select them as an MCU firmware image.
-
-| Problem | Next action |
-|---|---|
-| COM port busy or unavailable | Close all CPS programs. Reconnect the cable's USB end, refresh the list and select the actual port. |
-| Read failed | Check normal stock boot. Retry into a new folder and retain the previous capture. |
-| Writing interrupted | Keep the log. Re-enter the loader and write the correct complete BIN again. Once erasure has started, normal boot may fail until a write succeeds. |
-| New image does not boot | Restore known matching stock through the loader. Do not erase NOR or alter calibration at random. |
-| Loader does not appear | Stop and report the model, version, steps and log. Do not try unrelated BIN files. |
+See [returning to stock and troubleshooting](RECOVERY.en.md).

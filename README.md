@@ -1,26 +1,28 @@
 ![UV98 Rust firmware — English, Deutsch, Русский](docs/images/project-banner.svg)
 
+<table>
+<tr>
+<td width="33%" valign="top"><a href="docs/GETTING-STARTED.en.md"><strong>🟩 First installation</strong></a><br>Stock → R62. One ZIP with CPS and firmware, plus an illustrated walkthrough.</td>
+<td width="33%" valign="top"><a href="docs/UPDATING.en.md"><strong>🟦 Update and keep settings</strong></a><br>Already running Rust firmware? Export your settings and add them to the new image.</td>
+<td width="33%" valign="top"><a href="docs/RECOVERY.en.md"><strong>🟧 Return to stock</strong></a><br>Find the correct factory BIN and restore the stock application.</td>
+</tr>
+</table>
+
 # Custom firmware for Radtel RT-880 and iRadio UV-98 Plus
 
 This open-source Rust firmware gives the Radtel RT-880 (RT880) and iRadio UV-98 Plus (UV98 Plus) independent A/B operation, priority channel scanning, a colour spectrum display and shortwave receiver tools. The Windows CPS backs up the radio and prepares a firmware image with its factory calibration.
 
-> Check the board revision and back up the radio before installing. Flashing can leave the radio unusable. Use at your own risk, without warranty. See the [license](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/blob/r62/LICENSE).
+> Confirm AT32F423 board compatibility before writing. Flashing can leave the radio unusable. Use at your own risk, without warranty. See the [license](LICENSE).
 
 **English** · [Deutsch](README.de.md) · [Прошивка и установка на русском](README.ru.md)
 
-[**R62 release**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r62) · [**Start here — backup and installation**](docs/GETTING-STARTED.en.md)
-
-[**Complete R62 package (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62/R62-RT880-UV98.zip) · [**Windows CPS 0.13.0 (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62/UV98-CPS-0.13.0.zip)
-
-R62 BIN [Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62/UV98-r62-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62/UV98-r62-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62/UV98-r62-de.bin) · [PA5 RX-only diagnostics (ZIP, Russian)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip)
-
-> **For AT32F423 boards.** Verify board compatibility. Use CPS to prepare a personal R62 image from your radio's verified NOR backup before flashing. CPS binds the image to your factory calibration. [Backup and preparation guide](docs/GETTING-STARTED.en.md#4-check-compatibility-before-flashing)
+[R62 with Windows CPS 0.14.0](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r62-cps014) · [Release notes](RELEASE-NOTES-R62-CPS014.md#english)
 
 R62 Performance keeps the 150 MHz clock. The waterfall skips identical bands and redraws the marker in a narrow strip. In a repeated sweep test, display traffic fell from 38,074 to 5,177 bytes. A steady-signal marker update took 129 bytes instead of 7,713. [Release notes](RELEASE-NOTES-R62.md#english)
 
-## Windows CPS 0.13.0
+## Windows CPS 0.14.0
 
-In CPS 0.13.0, open **Firmware → Spectrum and long presses…** and select your exported `.uv98profile`. Edit spectrum settings, assign actions to digits 0–9 including CTCSS/DCS search and VFO TX CTCSS selection, and change the voice key.
+In CPS 0.14.0, open **Firmware → Spectrum and long presses…** and select your exported `.uv98profile`. Edit spectrum settings, assign actions to digits 0–9 including CTCSS/DCS search and VFO TX CTCSS selection, and change the voice key.
 
 Use **Язык / Language / Sprache** in the toolbar to select **Русский**, **English** or **Deutsch**. All eight tabs and existing status messages switch immediately. Unsaved edits stay in place, and CPS remembers the selection in your Windows user profile. File dialog titles and filters follow CPS. Standard dialog buttons follow Windows.
 
@@ -89,14 +91,15 @@ Extract the ZIP and keep `libunwind.dll` beside `UV98-CPS.exe`. In **Firmware �
 
 The stock “800 MHz” mode starts at **840 MHz**. The preset uses 850.000 MHz.
 
-## Start with a backup
+## Downloads for manual preparation
 
-1. Keep the radio on its stock firmware and save its original `.880dmf` / `.98pdmf` file.
-2. Use our CPS to save **calibration**, **4 MiB NOR** and **settings/channel sections**. Each operation reads twice and compares the results.
-3. Keep the complete snapshot folders and a matching factory recovery file in two places. The public package does not include the manufacturer's firmware.
-4. Check board compatibility, then prepare your personal R62 image in CPS from the verified NOR snapshot. No Rust compiler is needed for this step.
+The original R62 BINs are templates for personalization from your own radio’s snapshot. For a first installation, download the complete ZIP from the walkthrough.
 
-The [file checklist and step-by-step guide](docs/GETTING-STARTED.en.md) names every CPS button and expected file. **The 4 MiB NOR backup is not an MCU firmware or bootloader dump.**
+[Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62-cps014/UV98-r62-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62-cps014/UV98-r62-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62-cps014/UV98-r62-de.bin)
+
+[Windows CPS 0.14.0 only (ZIP)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62-cps014/UV98-CPS-0.14.0.zip) · [PA5 RX-only diagnostics (ZIP, Russian)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip) · [Previous R62 release](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r62)
+
+The [first installation guide](docs/GETTING-STARTED.en.md) covers board verification, two NOR reads and preparation of a personal image. To carry the internal journal forward, follow [Update and keep settings](docs/UPDATING.en.md).
 
 ## Current limits
 
