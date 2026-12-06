@@ -1,10 +1,10 @@
 //! Hardware-independent hold qualification and PCM limits for the keyer.
 
 pub const MAX_MS: u32 = 1_500;
-pub const PERIOD_CYCLES: u32 = 6_000; // nominal 8 kHz at 48 MHz
+pub const PERIOD_CYCLES: u32 = uv98_clock_profile::CORE_NOMINAL_HZ / 8_000;
 const MAX_SAMPLES: u16 = 12_000;
 const MAX_CYCLES: u32 = (MAX_SAMPLES as u32) * PERIOD_CYCLES;
-const CYCLES_PER_MS: u32 = 48_000; // confirmed run clock, also used by the 8 kHz DAC
+const CYCLES_PER_MS: u32 = uv98_clock_profile::CORE_NOMINAL_HZ / 1_000;
 const LEASE_CYCLES: u32 = 20 * CYCLES_PER_MS;
 const START_MARGIN_MS: u32 = 25;
 const MAX_GAP: u32 = PERIOD_CYCLES * 3 / 2;

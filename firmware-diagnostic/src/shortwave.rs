@@ -55,8 +55,8 @@ impl Bus {
             if (status & mask != 0) == set {
                 return Ok(());
             }
-            if DWT::cycle_count().wrapping_sub(started) >= 240_000 {
-                return Err(3); // 5 ms per whole transaction at 48 MHz
+            if DWT::cycle_count().wrapping_sub(started) >= crate::CORE_NOMINAL_HZ / 200 {
+                return Err(3); // 5 ms per whole transaction
             }
         }
     }

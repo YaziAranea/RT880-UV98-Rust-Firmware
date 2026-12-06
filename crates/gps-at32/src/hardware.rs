@@ -72,7 +72,7 @@ pub struct Gps {
 impl Gps {
     /// Configures RX-only GPIO/UART but leaves power and NVIC IRQ off.
     /// # Safety
-    /// Exclusive USART2 and token pins; no DMA or other USART2 code. Valid 48MHz
+    /// Exclusive USART2 and token pins; no DMA or other USART2 code. Valid 96 MHz
     /// HCLK/24MHz APB1 profile; GPIO/CRM RMW serialized in foreground. Parent must
     /// install USART2 vector before enabling interrupts. Constructor does not
     /// globally enable interrupts or change any unrelated NVIC line.

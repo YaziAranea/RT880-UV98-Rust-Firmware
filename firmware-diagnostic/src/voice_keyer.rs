@@ -3,7 +3,7 @@
 //! required to actually get that audio to MICI. This module cannot key RF.
 
 use crate::voice_clip::Samples;
-use crate::voice_keyer_logic::{enough_time, Sample, Stream, PERIOD_CYCLES};
+use crate::voice_keyer_logic::{enough_time, Sample, Stream};
 use at32f4xx_pac::at32f423::{self as pac, Interrupt, CRM, DAC, GPIOA, TMR2};
 use core::cell::RefCell;
 use cortex_m::{
@@ -71,10 +71,11 @@ impl Keyer {
         if crm.apb1rst().read().tmr2().bit_is_set() {
             return None;
         }
-        // The checked 48/24/48 MHz profile yields nominal 48 MHz TMR2 on
+        // The checked 96/24/48 MHz profile yields nominal 48 MHz TMR2 on
         // divided APB1. Counter 0..5999 gives one update every 125 us.
+        const TIMER_PERIOD: u32 = uv98_clock_profile::APB1_TIMER_HZ / 8_000;
         timer.div().write(|w| unsafe { w.bits(0) });
-        timer.pr().write(|w| unsafe { w.bits(PERIOD_CYCLES - 1) });
+        timer.pr().write(|w| unsafe { w.bits(TIMER_PERIOD - 1) });
         timer.swevt().write(|w| w.ovfswtr().set_bit());
         timer.ists().write(|w| unsafe { w.bits(0) });
         dac.ctrl()
@@ -90,7 +91,7 @@ impl Keyer {
         if gpio.cfgr().read().bits() & mode != mode
             || gpio.pull().read().bits() & mode != 0
             || dac.ctrl().read().bits() & DAC2_FIELDS != 0
-            || timer.pr().read().bits() != PERIOD_CYCLES - 1
+            || timer.pr().read().bits() != TIMER_PERIOD - 1
             || timer.div().read().bits() != 0
             || timer.ctrl1().read().tmren().bit_is_set()
         {

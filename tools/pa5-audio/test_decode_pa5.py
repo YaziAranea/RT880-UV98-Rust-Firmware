@@ -39,6 +39,9 @@ class DecoderTest(unittest.TestCase):
         # Each result is the count of valid blocks and the count of issue records.
         cases = {
             'tone': (frames, [1, 0]),
+            'tone96': (frames[:1] + [frame(0xA5100001, 0xFFFF0000, (0xFFFF0000 + 2047*12000) & 0xffffffff, 600),
+                                     frame(0xA5100002, 11400, 12600, 96000000)] + frames[3:], [1, 0]),
+            'wrong_clock96': (frames[:2] + [frame(0xA5100002, 5900, 6100, 96000000)] + frames[3:], [0, 1]),
             'truncated': (frames[:-1], [0, 1]),
             'missing': (frames[:40] + frames[41:], [0, 1]),
             'duplicate': (frames[:40] + [frames[39]] + frames[40:], [0, 1]),

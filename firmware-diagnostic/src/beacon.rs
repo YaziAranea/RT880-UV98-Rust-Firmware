@@ -47,7 +47,7 @@ pub struct Beacon<B: Bus> {
 #[cfg(target_arch = "arm")]
 impl Beacon<CBus> {
     /// # Safety
-    /// Verified 48 MHz AT32F423, exclusive ModemPins/CRM configuration, and
+    /// Verified 96 MHz AT32F423, exclusive ModemPins/CRM configuration, and
     /// serialized foreground access. An unsupported PB4 strap does not create
     /// a modem or enable any RF backend.
     pub unsafe fn new(pins: ModemPins, config: Option<Config>, level: u8) -> Self {

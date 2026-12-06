@@ -33,7 +33,7 @@ public static class DecodePa5 {
     const uint Header = 0xa5100000U, Context = 0xa6100000U;
     const uint FirstChunk = 0xa5200000U, Trailer = 0xa51f0000U;
     const int ChunkCount = 342;
-    const uint Period = 6000, Intervals = 2047;
+    const uint Intervals = 2047;
     static readonly Regex Pattern = new Regex(
         @"UV98D1 ([0-9A-F]{8}) ([0-9A-F]{8}) ([0-9A-F]{8}) ([0-9A-F]{8})\*([0-9A-F]{2})\r\n");
 
@@ -142,7 +142,8 @@ public static class DecodePa5 {
         uint late = report.MaxLateCycles;
         // The deviation of one interval is the difference of two trigger
         // latenesses. Both reported interval extrema must occur in the span.
-        if (clock != 48000000 || late > 300 || minimum > maximum ||
+        uint Period = clock / 8000;
+        if ((clock != 48000000 && clock != 96000000) || late > Period / 20 || minimum > maximum ||
             minimum < Period - late || maximum > Period + late ||
             elapsed < Period * Intervals - late || elapsed > Period * Intervals + late ||
             elapsed < minimum * (Intervals - 1) + maximum ||

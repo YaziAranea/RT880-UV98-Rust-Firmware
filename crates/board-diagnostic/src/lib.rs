@@ -172,7 +172,7 @@ pub mod hardware {
             lcd: uv98_lcd_at32::Config,
             timing: Timing,
         ) -> Result<Self, ConstructionError> {
-            let clocks = uv98_clock_profile::hardware::observe(&resources.crm)
+            let clocks = uv98_clock_profile::hardware::observe_runtime(&resources.crm)
                 .map_err(ConstructionError::Clock)?;
             if timing.core_upper_hz.get() < clocks.core_hz() {
                 return Err(ConstructionError::UpperBoundBelowNominal);

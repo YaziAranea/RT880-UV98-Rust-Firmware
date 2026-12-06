@@ -3080,6 +3080,7 @@ dependencies = [
  "uv98-band-plan",
  "uv98-board-pins",
  "uv98-calibration",
+ "uv98-clock-profile",
  "uv98-codeplug",
  "uv98-diag-quiesce",
  "uv98-gps-nmea",
@@ -3158,6 +3159,7 @@ name = "uv98-settings-store"
 version = "0.1.0"
 dependencies = [
  "at32f4xx-pac",
+ "uv98-clock-profile",
 ]
 
 [[package]]
@@ -3166,6 +3168,7 @@ version = "0.1.0"
 dependencies = [
  "at32f4xx-pac",
  "uv98-board-pins",
+ "uv98-clock-profile",
  "uv98-keys",
 ]
 

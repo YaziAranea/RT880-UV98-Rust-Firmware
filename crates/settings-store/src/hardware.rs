@@ -17,8 +17,8 @@ const SRAM_START: usize = 0x2000_0000;
 const SRAM_END: usize = 0x2000_c000;
 const FLASH_SIZE_KIB: *const u16 = 0x1fff_f7e0 as *const u16;
 const DWT_CTRL: *const u32 = 0xe000_1000 as *const u32;
-const ERASE_DEADLINE_CYCLES: u32 = 48_000 * 50; // 50 ms, DS max 16 ms.
-const PROGRAM_DEADLINE_CYCLES: u32 = 48_000 * 2; // 2 ms, DS max 42 us.
+const ERASE_DEADLINE_CYCLES: u32 = uv98_clock_profile::CORE_NOMINAL_HZ / 1_000 * 50; // 50 ms, DS max 16 ms.
+const PROGRAM_DEADLINE_CYCLES: u32 = uv98_clock_profile::CORE_NOMINAL_HZ / 1_000 * 2; // 2 ms, DS max 42 us.
 
 // Read the base from the PAC's const generic. A pointer-to-integer cast is
 // unavailable in const evaluation, and the RAM routine needs immediates.
@@ -53,7 +53,7 @@ impl FlashStore {
     ///
     /// # Safety
     /// Startup must identify an AT32F423xC with 256 KiB, initialize .data
-    /// (including SRAM instructions), establish 48 MHz HCLK and HICK, start
+    /// (including SRAM instructions), establish 96 MHz HCLK and HICK, start
     /// DWT and arm the independent watchdog. The linker must exclude both
     /// pages from all executable and loadable sections. No other access to
     /// the flash controller, journal pages or raw aliases may run concurrently.

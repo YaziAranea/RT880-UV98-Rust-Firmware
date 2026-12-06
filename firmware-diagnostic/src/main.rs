@@ -293,7 +293,7 @@ impl Timing {
     }
 
     fn wait_us<const US: u32>(&mut self) {
-        // Startup selects nominal 48 MHz. Use the same assumed 50 MHz upper
+        // Startup selects nominal 96 MHz. Use the same assumed 100 MHz upper
         // bound as before, expressed in whole cycles per microsecond.
         let cycles = const {
             assert!(CORE_UPPER_HZ % 1_000_000 == 0 && US > 0);
@@ -729,7 +729,7 @@ fn main() -> ! {
         // Even a partial transition can change APB2. Re-derive before logging.
         let _ = log.configure_for_current_clock();
         checked(&mut log, clocks, 0xE010);
-        event(&mut log, 0x103, [CORE_NOMINAL_HZ, 24_000_000, 48_000_000]);
+        event(&mut log, 0x103, [CORE_NOMINAL_HZ, uv98_clock_profile::APB1_HZ, uv98_clock_profile::APB2_HZ]);
     }
     let mut p = match at32f4xx_pac::at32f423::Peripherals::take() {
         Some(p) => p,
@@ -758,7 +758,7 @@ fn main() -> ! {
     let cable = diagnostic.reserved.with_boot_log();
     // SAFETY: pre-init qualified the family; clocks now stable, IRQs masked,
     // PA11/USART6 exclusively transferred from the temporary raw logger.
-    let mut log = require(TxLogger::new_radio(p.USART6, cable.tx, 48_000_000), 0xE040);
+    let mut log = require(TxLogger::new_radio(p.USART6, cable.tx, uv98_clock_profile::APB2_HZ), 0xE040);
     event(&mut log, 0x104, [DWT::cycle_count(), 0, 0]);
 
     // SAFETY: this experimental image explicitly selects the related reference
@@ -789,7 +789,7 @@ fn main() -> ! {
     event(&mut log, 0x111, [0; 3]);
 
     // SAFETY: startup deasserted CS/released matrix, stopped inherited masters,
-    // and selected the checked 48/24/48 MHz profile. Reference wiring/mode/strap
+    // and selected the checked 96/24/48 MHz profile. Reference wiring/mode/strap
     // and timing remain experimental hardware assumptions, stated in the README.
     let nor = unsafe {
         uv98_board_at32::hardware::Spi2Nor::from_quiescent(
@@ -1655,7 +1655,7 @@ fn main() -> ! {
                     signaling::mdc_config(&view, tx_slot.unwrap_or(view.active_slot)),
                     view.roger_name(),
                     || {
-                        if DWT::cycle_count().wrapping_sub(slice_at) >= 384_000 {
+                        if DWT::cycle_count().wrapping_sub(slice_at) >= CORE_NOMINAL_HZ / 125 {
                             return None;
                         }
                         feed();
@@ -1707,7 +1707,7 @@ fn main() -> ! {
             if beacon.active()
                 || !radio.tx_active_or_starting()
                 || !radio.configuration_step_ready(now)
-                || DWT::cycle_count().wrapping_sub(burst_started) >= 96_000
+                || DWT::cycle_count().wrapping_sub(burst_started) >= CORE_NOMINAL_HZ / 500
             {
                 break;
             }
@@ -1822,7 +1822,7 @@ fn main() -> ! {
         if !beacon.active() && radio.state() == RfState::Configuring {
             let burst_started = DWT::cycle_count();
             let advanced = signaling::advance_receive(&mut radio, || {
-                if DWT::cycle_count().wrapping_sub(burst_started) >= 384_000 {
+                if DWT::cycle_count().wrapping_sub(burst_started) >= CORE_NOMINAL_HZ / 125 {
                     return None;
                 }
                 feed();
@@ -4133,7 +4133,7 @@ fn main() -> ! {
             max_loop_cycles = max_loop_cycles.max(DWT::cycle_count().wrapping_sub(loop_started));
             loop_count = loop_count.saturating_add(1);
             active_loop_us =
-                active_loop_us.saturating_add(DWT::cycle_count().wrapping_sub(loop_started) / 48);
+                active_loop_us.saturating_add(DWT::cycle_count().wrapping_sub(loop_started) / (CORE_NOMINAL_HZ / 1_000_000));
             if let Some(start) = redraw_since {
                 // Oldest outstanding dirty pass, possibly including coalesced
                 // telemetry. This is backlog duration, not key-to-photon latency.
@@ -4172,7 +4172,7 @@ fn main() -> ! {
                 event(
                     &mut log,
                     0x172,
-                    [max_loop_cycles / 48, max_render_cycles / 48, render_rows],
+                    [max_loop_cycles / (CORE_NOMINAL_HZ / 1_000_000), max_render_cycles / (CORE_NOMINAL_HZ / 1_000_000), render_rows],
                 );
                 max_loop_cycles = 0;
                 max_render_cycles = 0;

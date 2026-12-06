@@ -27,6 +27,7 @@ uv98-handheld-ui = { path = "../handheld-ui" }
 uv98-band-plan = { path = "../band-plan" }
 
 [dev-dependencies]
+uv98-clock-profile = { path = "../clock-profile" }
 uv98-settings-store = { path = "../settings-store", features = ["simulation"] }
 uv98-gps-nmea = { path = "../gps-nmea" }
 uv98-smart-beacon = { path = "../smart-beacon" }

@@ -14,7 +14,7 @@ use uv98_sidekeys_at32::{
 mod collect_tone;
 const _: () = assert!(RX_AUDIO_HZ == collect_tone::SAMPLE_RATE);
 
-const POST_CAPTURE_CYCLES: u32 = 2_400_000;
+const POST_CAPTURE_CYCLES: u32 = crate::CORE_NOMINAL_HZ / 20;
 
 #[derive(Default)]
 struct Context {
@@ -211,7 +211,7 @@ impl Capture {
                 [
                     timing.min_interval_cycles,
                     timing.max_interval_cycles,
-                    48_000_000,
+                    crate::CORE_NOMINAL_HZ,
                 ],
             ),
             3 => self.context.frame(self.view.sequence, self.view.quiet),

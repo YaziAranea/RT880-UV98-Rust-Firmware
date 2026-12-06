@@ -38,7 +38,7 @@ const BATTERY_CHANNEL: u32 = 7;
 const RX_AUDIO_CHANNEL: u32 = 5;
 const SIDE_KEY_SAMPLE_TIME: u32 = 7 << (3 * (SIDE_KEY_CHANNEL - 10));
 const BATTERY_SAMPLE_TIME: u32 = 7 << (3 * BATTERY_CHANNEL);
-// SDK ADC_SAMPLETIME_640_5, ~53 us of acquisition at HCLK/4 = 12 MHz.
+// SDK ADC_SAMPLETIME_640_5, ~53 us of acquisition at HCLK/8 = 12 MHz.
 const RX_AUDIO_SAMPLE_TIME: u32 = 7 << (3 * RX_AUDIO_CHANNEL);
 
 impl<R: Registers, T: PollTiming> Engine<R, T> {
@@ -199,7 +199,7 @@ impl<R: Registers, T: PollTiming> Engine<R, T> {
     }
 
     /// Temporarily borrow idle ADC1 for one PA5 block. The caller owns the
-    /// analog input. `cycle_count` reads a running 48 MHz wrapping counter
+    /// analog input. `cycle_count` reads a running 96 MHz wrapping counter
     /// without side effects, panic or reentry. The buffer is valid only on Ok.
     pub fn capture_rx_audio(
         &mut self,
