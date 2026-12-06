@@ -87,7 +87,8 @@ pub fn permits(view: View, profile: Profile, input: Input) -> bool {
 /// 2^31 ms apart; a backwards clock change in that range fails closed.
 pub fn hold_within_limit(start: u32, now: u32) -> bool {
     let elapsed = now.wrapping_sub(start);
-    elapsed < 0x8000_0000 && elapsed < MAX_HELD_MS
+    const { assert!(MAX_HELD_MS < 0x8000_0000) };
+    elapsed < MAX_HELD_MS
 }
 
 #[cfg(test)]

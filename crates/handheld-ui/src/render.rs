@@ -666,7 +666,7 @@ pub fn render_window_cached<B: DisplayBus, D: Delay>(
         if !reuse_band
             || y == start_y
             || !(WATERFALL_TOP..WATERFALL_BOTTOM).contains(&y)
-            || (y - WATERFALL_TOP) % 4 == 0
+            || (y - WATERFALL_TOP).is_multiple_of(4)
         {
             render_validated_row(y, &mut pixels, model, menu_cache);
         }

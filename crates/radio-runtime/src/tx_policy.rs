@@ -287,7 +287,8 @@ pub fn permits(view: View, profile: policy::Profile, input: Input) -> bool {
 /// fails closed; normal u32 wrap is supported for intervals below 2^31 ms.
 pub fn hold_within_limit(start: u32, now: u32) -> bool {
     let elapsed = now.wrapping_sub(start);
-    elapsed < 0x8000_0000 && elapsed < TX_TIMEOUT_MS
+    const { assert!(TX_TIMEOUT_MS < 0x8000_0000) };
+    elapsed < TX_TIMEOUT_MS
 }
 
 #[cfg(test)]
