@@ -11,6 +11,7 @@ import json
 import re
 import struct
 from pathlib import Path
+from typing import NamedTuple, Optional
 
 import capstone
 from capstone import arm as cs_arm
@@ -69,6 +70,104 @@ def word_spill(instructions):
     return first, registers
 
 
+class ForegroundLayout(NamedTuple):
+    start: int
+    iterator: int
+    pointer_slot: Optional[int]
+    iterator_registers: tuple
+    stack_words: tuple = ()
+    argument_register: Optional[int] = None
+
+
+def check_counter_address(image, literal, counter, destination):
+    address_load = re.fullmatch(rf"r0, \[pc, #{IMMEDIATE}\]", literal.op_str)
+    require(address_load and counter.op_str == f"{destination}, [r0]",
+            "unsupported ABI: DWT counter load")
+    literal_at = ((literal.address + 4) & ~3) + int(address_load[1], 0) - FLASH_BASE
+    require(0 <= literal_at <= len(image) - 4
+            and struct.unpack_from("<I", image, literal_at)[0] == COUNTER,
+            "foreground does not read DWT CYCCNT")
+
+
+def register_argument(md, code, address, offset, iterator_offset):
+    """Check that the foreground formed SL from SP before entering this block."""
+    constructors = []
+    for at in range(32, offset - 46, 2):
+        codeword = struct.unpack_from("<H", code, at)[0]
+        if codeword >> 11 != 30:
+            continue
+        add = next(md.disasm(code[at:at+4], address + at), None)
+        if not add or add.mnemonic != "add.w":
+            continue
+        high = re.fullmatch(rf"sl, r1, #{IMMEDIATE}", add.op_str)
+        if not high:
+            continue
+        before = list(md.disasm(code[at-32:at], address + at - 32))
+        if ([i.mnemonic for i in before] !=
+                ["add", "str.w", "movs", "strb.w", "movw", "str.w",
+                 "mov", "str.w", "add", "str.w"]):
+            continue
+        low = re.fullmatch(rf"r1, sp, #{IMMEDIATE}", before[0].op_str)
+        if (low and sum(i.size for i in before) == 32
+                and not any(cs_arm.ARM_REG_R1 in i.regs_access()[1] for i in before[1:])
+                and int(low[1], 0) + int(high[1], 0) == iterator_offset):
+            constructors.append(add.address)
+    require(len(constructors) == 1, "unsupported ABI: no unique spill pointer formation in SL")
+
+
+def register_spill_start(image, md, code, address, offset, pre):
+    """R62 keeps the spill pointer in SL and seeds two words from stack slots."""
+    if [i.mnemonic for i in pre] != (["add", "add.w", "ldr.w", "str.w", "ldr.w", "str.w", "ldr"]
+                                     + ["str.w"] * 4 + ["ldr.w", "mov"]):
+        return None
+    require(pre[-1].address + pre[-1].size == address + offset,
+            "unsupported ABI: discontinuous iterator setup")
+    low = re.fullmatch(rf"r0, sp, #{IMMEDIATE}", pre[0].op_str)
+    high = re.fullmatch(rf"r5, r0, #{IMMEDIATE}", pre[1].op_str)
+    require(low and high and pre[-1].op_str == "r0, sl",
+            "unsupported ABI: iterator argument in SL")
+    base = int(low[1], 0) + int(high[1], 0)
+    offsets = {}
+    for word, index, register in ((0, 7, "r4"), (1, 8, "r8"), (2, 3, "r0"),
+                                  (3, 9, "fp"), (4, 10, "sb"), (5, 5, "r0")):
+        store = re.fullmatch(rf"{register}, \[r5, #{IMMEDIATE}\]", pre[index].op_str)
+        require(store, "unsupported ABI: iterator spill write")
+        offsets[word] = int(store[1], 0)
+    first = offsets[0]
+    require(first % 4 == 0 and list(offsets.values()) == list(range(first, first + 24, 4)),
+            "unsupported ABI: iterator spill offsets")
+    iterator_offset = base + first
+    iterator = STACK + iterator_offset
+    require(iterator % 4 == 0 and STACK <= iterator <= RAM_BASE + RAM_SIZE - 24,
+            "iterator outside test stack")
+
+    stack_words = []
+    for word, index in ((2, 2), (5, 4)):
+        load = re.fullmatch(rf"r0, \[sp, #{IMMEDIATE}\]", pre[index].op_str)
+        require(load, "unsupported ABI: iterator spill source")
+        slot = STACK + int(load[1], 0)
+        require(slot % 4 == 0 and STACK <= slot <= iterator - 4,
+                "unsupported ABI: iterator stack overlap")
+        stack_words.append((slot, word))
+    require(stack_words[0][0] != stack_words[1][0], "unsupported ABI: iterator stack sources alias")
+    register_argument(md, code, address, offset, iterator_offset)
+    check_counter_address(image, pre[6], pre[-2], "fp")
+
+    # On success, the five words left by next() are loaded from SL + 4.
+    early = list(md.disasm(code[offset+4:offset+26], address + offset + 4))
+    require([i.mnemonic for i in early] == ["lsls", "beq.w", "add.w", "ldr.w", "mov", "mov", "ldm.w"]
+            and early[0].op_str == "r0, r0, #0x1f"
+            and early[2].op_str == "r0, sl, #4"
+            and early[3].op_str == f"sb, [r5, #{first:#x}]"
+            and early[4].op_str == "r8, r6" and early[5].op_str == "ip, r1"
+            and early[6].op_str == "r0, {r2, r3, r4, r5, r6}",
+            "unsupported ABI: iterator interior register pointer")
+    registers = (arm.UC_ARM_REG_R4, arm.UC_ARM_REG_R8, None,
+                 arm.UC_ARM_REG_R11, arm.UC_ARM_REG_R9, None)
+    return ForegroundLayout(pre[0].address, iterator, None, registers,
+                            tuple(stack_words), arm.UC_ARM_REG_R10)
+
+
 def foreground_start(image, symbols, decoder):
     """Locate the start block by its real decoder call. Reject other private ABIs."""
     main = [s for name, s in symbols.items() if name.endswith("___cortex_m_rt_main")]
@@ -92,6 +191,10 @@ def foreground_start(image, symbols, decoder):
 
     def preceding(size):
         return list(md.disasm(code[offset-size:offset], address + offset - size))
+
+    register_layout = register_spill_start(image, md, code, address, offset, preceding(46))
+    if register_layout is not None:
+        return register_layout
 
     # Later LLVM output uses six word stores and can form the decoder's
     # argument with one wide add. Recover register order from those stores.
@@ -149,12 +252,7 @@ def foreground_start(image, symbols, decoder):
             )
     require(pre[-1].address + pre[-1].size == address + offset,
             "unsupported ABI: discontinuous iterator setup")
-    address_load = re.fullmatch(rf"r0, \[pc, #{immediate}\]", literal.op_str)
-    require(address_load and counter.op_str == "sb, [r0]", "unsupported ABI: DWT counter load")
-    literal_at = ((literal.address + 4) & ~3) + int(address_load[1], 0) - FLASH_BASE
-    require(0 <= literal_at <= len(image) - 4
-            and struct.unpack_from("<I", image, literal_at)[0] == COUNTER,
-            "foreground does not read DWT CYCCNT")
+    check_counter_address(image, literal, counter, "sb")
     iterator_offset = stack_offset(argument)
     require(iterator_offset is not None, "unsupported ABI: iterator stack location")
     iterator = STACK + iterator_offset
@@ -170,7 +268,7 @@ def foreground_start(image, symbols, decoder):
     require(len(indirect) == 1, "unsupported ABI: iterator interior stack pointer")
     pointer_slot = STACK + int(indirect[0][1], 0)
     require(STACK <= pointer_slot < iterator, "unsupported ABI: iterator stack overlap")
-    return pre[0].address, iterator, pointer_slot, iterator_registers
+    return ForegroundLayout(pre[0].address, iterator, pointer_slot, iterator_registers)
 
 
 class Probe:
@@ -205,18 +303,25 @@ class Probe:
                 and self.cpu.reg_read(arm.UC_ARM_REG_SP) == STACK, "linked call did not return cleanly")
 
     def begin(self, accessor, decoder, slot, layout, expected):
-        start, iterator, pointer_slot, iterator_registers = layout
+        start, iterator, pointer_slot, iterator_registers, stack_words, argument_register = layout
         self.cpu.reg_write(arm.UC_ARM_REG_R0, iterator)
         self.call(accessor, 400_000)
         require(self.read(iterator) == slot + HEADER_SIZE, "unexpected iterator result ABI")
         initial = bytes(self.cpu.mem_read(iterator, 24))
         if iterator_registers:
-            for register, word in zip(iterator_registers, struct.unpack("<6I", initial)):
-                self.cpu.reg_write(register, word)
+            words = struct.unpack("<6I", initial)
+            for register, word in zip(iterator_registers, words):
+                if register is not None:
+                    self.cpu.reg_write(register, word)
+            for stack_slot, word_index in stack_words:
+                self.put(stack_slot, words[word_index])
             # Force every word to be written by the linked spill, including
             # fields whose initial value happens to be zero.
             self.cpu.mem_write(iterator, bytes(b ^ 0xff for b in initial))
-        self.put(pointer_slot, iterator + 4)
+        if pointer_slot is not None:
+            self.put(pointer_slot, iterator + 4)
+        if argument_register is not None:
+            self.cpu.reg_write(argument_register, iterator)
         self.put(COUNTER, BASE_TIME)
         self.cpu.reg_write(arm.UC_ARM_REG_PRIMASK, 1)
 
@@ -303,7 +408,7 @@ def check(path):
         cases[name] = {"dac_samples_before_park": count, "completed": complete,
                        "dac_sha256": hashlib.sha256(probe.samples[:-1]).hexdigest()}
     return {"passed": True, "elf_sha256": hashlib.sha256(raw).hexdigest(), "cases": cases,
-            "release_policy": f"{version:#010x}", "foreground_start": f"{layout[0]:#010x}",
+            "release_policy": f"{version:#010x}", "foreground_start": f"{layout.start:#010x}",
             "tmr2_vector": f"{handler:#010x}",
             "scope": __doc__, "hardware_qualified": False, "device_accessed": False}
 
