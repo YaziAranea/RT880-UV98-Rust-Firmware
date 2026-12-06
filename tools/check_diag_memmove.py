@@ -184,7 +184,7 @@ if __name__ == "__main__":
             if "__wrap_" + name in old.symbols:
                 old.symbols[name] = old.symbols["__wrap_" + name]
             if "__wrap_" + name in new.symbols:
-                for length in (4, 8, 12, 16, 20, 32, 64, 240, 480, 1024):
+                for length in (*range(1, 21), 32, 64, 240, 480, 1024):
                     copy = (ARENA + 0x4000, ARENA + 0x100, length)
                     was, _ = old.run(name, *copy, count=True)
                     now, _ = new.run("__wrap_" + name, *copy, count=True)

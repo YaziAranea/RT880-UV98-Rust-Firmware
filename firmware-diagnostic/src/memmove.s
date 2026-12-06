@@ -9,8 +9,7 @@
 .type __wrap___aeabi_memmove, %function
 .thumb_func
 __wrap___aeabi_memmove:
-    cmp     r2, #0
-    beq     .Ldone
+    cbz     r2, .Ldone
     cmp     r0, r1
     beq     .Ldone
     mov     r3, r0
@@ -76,31 +75,36 @@ __wrap___aeabi_memmove:
     bne     .Lb_align
     bx      lr
 .Lb_aligned:
-    cmp     r2, #16
-    blo     .Lb_words
+    /* Subtract each chunk before copying. Carry reports whether it fits;
+     * restore the subtracted length once at the end of each loop. */
+    subs    r2, #16
+    blo     .Lb_blocks_done
     push    {r4-r7}
 .Lb_block:
     ldmdb   r1!, {r4-r7}
     stmdb   r3!, {r4-r7}
     subs    r2, #16
-    cmp     r2, #16
     bhs     .Lb_block
     pop     {r4-r7}
-.Lb_words:
-    cmp     r2, #4
-    blo     .Lb_bytes
+.Lb_blocks_done:
+    /* Undo the last -16 and try -4 in one step. Carry iff >=4 remain. */
+    adds    r2, #12
+    blo     .Lb_words_done
+.Lb_word:
     ldr.w   ip, [r1, #-4]!
     str.w   ip, [r3, #-4]!
     subs    r2, #4
-    b       .Lb_words
+    bhs     .Lb_word
+.Lb_words_done:
+    adds    r2, #4
 .Lb_bytes:
-    cmp     r2, #0
-    beq     .Ldone
+    cbz     r2, .Lb_done
 .Lb_byte:
     ldrb.w  ip, [r1, #-1]!
     strb.w  ip, [r3, #-1]!
     subs    r2, #1
     bne     .Lb_byte
+.Lb_done:
     bx      lr
 
 .size __wrap___aeabi_memmove, . - __wrap___aeabi_memmove

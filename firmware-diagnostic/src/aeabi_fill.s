@@ -11,9 +11,9 @@
 .type __wrap___aeabi_memcpy, %function
 .thumb_func
 __wrap___aeabi_memcpy:
+    eor.w   r3, r0, r1
+    lsls    r3, r3, #30
     mov     r3, r0
-    eor.w   ip, r0, r1
-    tst.w   ip, #3
     bne     .Lcopy_mixed
 .Lcopy_align:
     tst     r1, #3
@@ -57,10 +57,14 @@ __wrap___aeabi_memcpy4:
 .Lcopy_small:
     cmp     r2, #4
     blo     .Lcopy_bytes
+.Lcopy_word:
     ldr     ip, [r1], #4
     str     ip, [r3], #4
     subs    r2, #4
-    b       .Lcopy_small
+    beq     .Lcopy_done
+    cmp     r2, #4
+    bhs     .Lcopy_word
+    b       .Lcopy_byte     /* exactly 1..3 bytes remain; skip the zero test */
     /* Different alignment: avoid unaligned words and out-of-range reads.
      * Sixteen byte pairs amortize loop overhead even on odd addresses. */
 .Lcopy_mixed:

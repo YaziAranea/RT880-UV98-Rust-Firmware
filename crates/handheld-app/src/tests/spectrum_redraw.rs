@@ -282,3 +282,91 @@ fn automatic_capture_at_the_edge_preserves_the_manual_cursor_and_its_arrow() {
     app.set_spectrum_listening(false).unwrap();
     assert_eq!(app.status.view.spectrum_rx_bin(), 2);
 }
+
+// Count command/address bytes as well as RGB565 data at the display bus.
+#[test]
+fn spectrum_spi_budget_and_full_frame_equivalence() {
+    let capture = Rc::new(RefCell::new(CapturedFrame::new()));
+    let panel = Panel {
+        capture: Some(capture.clone()),
+        ..Panel::default()
+    };
+    let writes = panel.observed_writes.clone();
+    let mut app = App::new(
+        Memory::new(),
+        panel,
+        NoDelay,
+        Timing::new(30, 600).unwrap(),
+        PRESERVED_CALIBRATION_SHA256,
+    );
+    app.start(0).unwrap();
+    menu(&mut app, controller::MenuItem::Spectrum);
+    let mut snapshot = SpectrumSnapshot {
+        state: SpectrumState::Sweeping,
+        window_id: 1,
+        start_10hz: 43_200_000,
+        center_10hz: 43_250_000,
+        step_10hz: 1250,
+        len: 81,
+        plot: Plot::EMPTY,
+    };
+    snapshot.plot.sweep = 1;
+    snapshot.plot.display_floor = Some(128);
+    snapshot.plot.latest.fill(144);
+    snapshot.plot.valid.fill(255);
+    snapshot.plot.valid[10] = 1;
+    assert!(app.set_spectrum(snapshot).unwrap());
+    drain_spectrum_rows(&mut app);
+    let mut check = |frame, expected, name| {
+        let before = writes.get();
+        assert!(app.set_spectrum(frame).unwrap());
+        let rows = drain_spectrum_rows(&mut app);
+        let bytes = writes.get() - before;
+        std::println!("{name} {rows} rows {bytes} bytes");
+        assert_eq!(rows, expected, "{name}");
+        assert!(bytes <= usize::from(rows) * (2 * render::WIDTH + 11));
+        assert_matches_complete_frame(&mut app, &capture);
+    };
+    snapshot.plot.elapsed_ms = 123;
+    check(snapshot, 7, "elapsed");
+    snapshot.plot.sweep += 1;
+    check(snapshot, 79, "repeat");
+    snapshot.plot.trigger_bin = Some(80);
+    check(snapshot, 4, "trigger");
+    snapshot.plot.peaks[80] = 171;
+    snapshot.plot.peak_valid[10] = 1;
+    check(snapshot, 60, "peak");
+    snapshot.plot.display_floor = Some(136);
+    check(snapshot, 60, "floor");
+    snapshot.plot.sweep += 1;
+    snapshot.plot.latest[0] = 187;
+    check(snapshot, 139, "changed");
+
+    // A new window can retain both geometry and sweep number. Queue two
+    // complete passes behind one pending row, then publish the newest.
+    snapshot.window_id += 1;
+    assert!(app.set_spectrum(snapshot).unwrap());
+    assert_eq!(app.render_step(1).unwrap().rows, 1);
+    for raw in [151, 192] {
+        snapshot.plot.sweep += 1;
+        snapshot.plot.latest[80] = raw;
+        assert!(!app.set_spectrum(snapshot).unwrap());
+    }
+    drain_spectrum_rows(&mut app);
+    assert!(app.set_spectrum(snapshot).unwrap());
+    assert_matches_complete_frame(&mut app, &capture);
+    assert_ne!(
+        spectrum_row(&capture, 190)[227],
+        spectrum_row(&capture, 194)[227]
+    );
+
+    snapshot.plot.elapsed_ms += 1;
+    assert!(app.set_spectrum(snapshot).unwrap());
+    assert_eq!(app.render_step(1).unwrap().rows, 1);
+    event(&mut app, InputEvent::Short(Key::Menu));
+    assert!(app.status.view.spectrum_menu);
+    app.render_step(1).unwrap();
+    event(&mut app, InputEvent::Short(Key::Exit));
+    assert!(!app.status.view.spectrum_menu);
+    assert_matches_complete_frame(&mut app, &capture);
+}

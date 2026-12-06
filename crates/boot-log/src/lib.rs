@@ -189,7 +189,7 @@ impl ClockSnapshot {
                 // The 500..=1000 MHz VCO range is 62.5..=125 times the 8 MHz input.
                 if self.pllcfg & (1 << 22) != 0
                     || ms == 0
-                    || !(31..=500).contains(&ns)
+                    || !matches!(ns, 31..=500)
                     || fr > 5
                     || self.misc1 & (1 << 12) == 0
                     || ms > 4
@@ -218,11 +218,13 @@ impl ClockSnapshot {
 /// Rounded APB2 / baud, matching the vendor USART initialization. Reject
 /// unsupported oversampling ratios and a nominal baud error above 2%.
 pub fn baud_divisor(pclk2_hz: u32) -> Result<u16, ClockError> {
-    if !(BAUD * 16..=150_000_000).contains(&pclk2_hz) {
+    const MIN_PCLK: u32 = BAUD * 16;
+    if !matches!(pclk2_hz, MIN_PCLK..=150_000_000) {
         return Err(ClockError::FrequencyRange);
     }
     let div = (pclk2_hz + BAUD / 2) / BAUD;
-    if !(16..=u32::from(u16::MAX)).contains(&div) {
+    const MAX_DIV: u32 = u16::MAX as u32;
+    if !matches!(div, 16..=MAX_DIV) {
         return Err(ClockError::FrequencyRange);
     }
     let error = pclk2_hz.abs_diff(div * BAUD);

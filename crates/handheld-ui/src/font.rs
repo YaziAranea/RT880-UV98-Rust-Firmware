@@ -1,39 +1,65 @@
 // Original 5x7 glyphs. Each row uses bits 4..0, left to right.
 // Lowercase labels are displayed in uppercase to keep a legible small font.
-pub fn glyph(ch: char) -> [u8; 7] {
-    match ch {
-        ' '..='Z' => ASCII[(ch as u8 - b' ') as usize],
-        'a'..='z' => ASCII[(ch as u8 - b'a' + b'A' - b' ') as usize],
-        'А'..='я' => CYRILLIC[((ch as u32 - 'А' as u32) % 32) as usize],
-        'Ё' | 'ё' => bitmap('Ё'),
-        'Ä' | 'ä' => bitmap('Ä'),
-        'Ö' | 'ö' => bitmap('Ö'),
-        'Ü' | 'ü' => bitmap('Ü'),
-        'ß' => bitmap('ß'),
-        '_' => bitmap('_'),
-        '−' => bitmap('-'),
-        '↑' => bitmap('↑'),
-        '↓' => bitmap('↓'),
-        '←' => bitmap('←'),
-        '→' => bitmap('→'),
-        '·' => bitmap('·'),
-        _ => bitmap('?'),
+// One byte per cached character, including Cyrillic and extended symbols.
+// Indices, not pointers, keep the menu cache small on the MCU.
+const LATIN: usize = (b'Z' - b' ' + 1) as usize;
+const EXTRA: [char; 11] = ['Ё', 'Ä', 'Ö', 'Ü', 'ß', '_', '↑', '↓', '←', '→', '·'];
+const COUNT: usize = LATIN + 32 + EXTRA.len();
+
+#[derive(Clone, Copy)]
+pub(super) struct Glyph(u8);
+
+impl Glyph {
+    pub(super) const SPACE: Self = Self(0);
+
+    #[inline(never)]
+    pub(super) fn new(ch: char) -> Self {
+        let extra = (LATIN + 32) as u8;
+        Self(match ch {
+            ' '..='Z' => ch as u8 - b' ',
+            'a'..='z' => ch as u8 - b'a' + b'A' - b' ',
+            'А'..='я' => LATIN as u8 + ((ch as u32 - 'А' as u32) % 32) as u8,
+            'Ё' | 'ё' => extra,
+            'Ä' | 'ä' => extra + 1,
+            'Ö' | 'ö' => extra + 2,
+            'Ü' | 'ü' => extra + 3,
+            'ß' => extra + 4,
+            '_' => extra + 5,
+            '↑' => extra + 6,
+            '↓' => extra + 7,
+            '←' => extra + 8,
+            '→' => extra + 9,
+            '·' => extra + 10,
+            '−' => b'-' - b' ',
+            _ => b'?' - b' ',
+        })
+    }
+
+    pub(super) fn row(self, y: usize) -> u8 {
+        GLYPHS[self.0 as usize][y]
     }
 }
 
-// Use the glyph definitions at build time to lay out the two consecutive
-// ranges in Flash. Each draw is an indexed load of a seven-byte bitmap.
-const ASCII: [[u8; 7]; (b'Z' - b' ' + 1) as usize] = range(' ');
-const CYRILLIC: [[u8; 7]; 32] = range('А');
-
-const fn range<const N: usize>(first: char) -> [[u8; 7]; N] {
-    let mut table = [[0; 7]; N];
-    let mut index = 0;
-    while index < N {
-        table[index] = bitmap(char::from_u32(first as u32 + index as u32).unwrap());
-        index += 1;
+static GLYPHS: [[u8; 7]; COUNT] = {
+    let mut table = [[0; 7]; COUNT];
+    let mut i = 0;
+    while i < COUNT {
+        let ch = if i < LATIN {
+            char::from_u32(' ' as u32 + i as u32).unwrap()
+        } else if i < LATIN + 32 {
+            char::from_u32('А' as u32 + (i - LATIN) as u32).unwrap()
+        } else {
+            EXTRA[i - LATIN - 32]
+        };
+        table[i] = bitmap(ch);
+        i += 1;
     }
     table
+};
+
+#[cfg(test)]
+fn glyph(ch: char) -> [u8; 7] {
+    core::array::from_fn(|y| Glyph::new(ch).row(y))
 }
 
 const fn bitmap(ch: char) -> [u8; 7] {
@@ -130,6 +156,17 @@ const fn bitmap(ch: char) -> [u8; 7] {
 #[cfg(test)]
 mod tests {
     use super::glyph;
+
+    #[test]
+    fn atlas_matches_original_bitmaps() {
+        for ch in (' '..='Z').chain('А'..='Я').chain(super::EXTRA) {
+            assert_eq!(glyph(ch), super::bitmap(ch), "{ch}");
+        }
+        for ch in 'a'..='z' {
+            assert_eq!(glyph(ch), super::bitmap(ch.to_ascii_uppercase()));
+        }
+        assert_eq!(glyph('☃'), super::bitmap('?'));
+    }
 
     #[test]
     fn every_russian_letter_is_present_and_fits_five_pixels() {

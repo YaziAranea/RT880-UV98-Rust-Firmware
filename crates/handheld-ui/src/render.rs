@@ -1362,7 +1362,7 @@ pub const VERSION: &str = "0.1.8-r54";
 #[cfg(feature = "pa5-audio")]
 pub const VERSION: &str = "R55-CT";
 #[cfg(all(feature = "voice-keyer", not(feature = "pa5-audio")))]
-pub const VERSION: &str = "R60-150A";
+pub const VERSION: &str = "R61";
 /// Header has a fixed 42 px slot; About shows the full string.
 #[cfg(not(any(feature = "pa5-audio", feature = "voice-keyer")))]
 pub const VERSION_SHORT: &str = "R54";
@@ -1532,6 +1532,18 @@ impl Waterfall {
             let floor = spectrum_floor(plot).unwrap_or(128);
             let mut level = waterfall_level(sample.raw, floor);
             let held = (u16::from(sample.bin) << 3) | u16::from(level);
+            self.held_tick = self.held_tick.wrapping_add(1);
+            self.repeats = if self.last_held == held {
+                self.repeats.saturating_add(1)
+            } else {
+                0
+            };
+            self.last_held = held;
+            // After one complete column of equal levels the shift is an
+            // identity. The marker still advances for every measurement.
+            if usize::from(self.repeats) >= WATERFALL_ROWS {
+                return;
+            }
             // Carry one real sample down the held bin. The other columns keep
             // the same sweep history until the next full sweep.
             let mut row = self.newest;
@@ -1542,13 +1554,6 @@ impl Waterfall {
                     break;
                 }
             }
-            self.held_tick = self.held_tick.wrapping_add(1);
-            self.repeats = if self.last_held == held {
-                self.repeats.saturating_add(1)
-            } else {
-                0
-            };
-            self.last_held = held;
         }
     }
 
@@ -1569,6 +1574,14 @@ const SPECTRUM_MODE_X: usize = 110;
 const SPECTRUM_MENU_LABELS: [&str; SPECTRUM_MENU_LEN as usize] = [
     "\x1f121", "\x1f0F4", "\x1f048", "\x1f09B", "\x1f13B", "\x1f13C", "\x1f10B", "\x1f07A", "AM/FM",
 ];
+
+// Q16 pixels per bin. Rounding the step upwards keeps exact boundaries.
+// The accumulated excess is < bins / 65536, below the smallest non-zero
+// distance 1 / bins to an integer. The validated range is 1..=81.
+fn bin_step(bins: usize) -> usize {
+    const { assert!(SPECTRUM_BINS * SPECTRUM_BINS < 65536) };
+    (GRAPH_WIDTH << 16).div_ceil(bins)
+}
 
 fn spectrum_bin_x(index: usize, len: usize) -> usize {
     GRAPH_X + (2 * index + 1) * GRAPH_WIDTH / (2 * len.max(1))
@@ -1797,10 +1810,11 @@ fn spectrum(row: u16, out: &mut Row<'_>, model: &Model<'_>) {
         }
         let low = spectrum_floor(view.plot).unwrap_or(0);
         let bins = usize::from(view.len);
+        let step = bin_step(bins);
         let mut next = GRAPH_X;
         for index in 0..bins {
             let x = next;
-            next = GRAPH_X + (index + 1) * GRAPH_WIDTH / bins;
+            next = GRAPH_X + (((index + 1) * step) >> 16);
             let end = next - usize::from(next - x >= 3);
             if view.plot.valid(index) {
                 let tip = spectrum_level_y(view.plot.latest[index], low);
@@ -1844,9 +1858,10 @@ fn spectrum(row: u16, out: &mut Row<'_>, model: &Model<'_>) {
             let age = usize::from((row - WATERFALL_TOP) / 4);
             let levels = history.row(age);
             let bins = usize::from(view.len);
+            let step = bin_step(bins);
             let mut start = GRAPH_X;
             for index in 0..bins {
-                let end = GRAPH_X + (index + 1) * GRAPH_WIDTH / bins;
+                let end = GRAPH_X + (((index + 1) * step) >> 16);
                 out[start..end].fill(WATERFALL_COLORS[usize::from(levels.level(index))]);
                 start = end;
             }
@@ -3515,14 +3530,14 @@ fn raw_text(row: u16, out: &mut Row<'_>, x: usize, y: u16, scale: u16, value: &s
         if origin >= WIDTH {
             break;
         }
-        draw_glyph_row(out, origin, glyph_rows(ch)[glyph_row], scale, color);
+        draw_glyph_row(
+            out,
+            origin,
+            font::Glyph::new(ch).row(glyph_row),
+            scale,
+            color,
+        );
     }
-}
-
-// Keep one copy of the glyph dispatch for cached and uncached text.
-#[inline(never)]
-fn glyph_rows(ch: char) -> [u8; 7] {
-    font::glyph(ch)
 }
 
 fn draw_glyph_row(out: &mut Row<'_>, origin: usize, bits: u8, scale: usize, color: u16) {
@@ -3543,6 +3558,16 @@ mod tests {
     use super::*;
     use crate::controller::Entry;
     use std::{cell::RefCell, rc::Rc, vec, vec::Vec};
+
+    #[test]
+    fn every_spectrum_boundary_matches_integer_division() {
+        for bins in 1..=SPECTRUM_BINS {
+            let step = bin_step(bins);
+            for edge in 0..=bins {
+                assert_eq!((edge * step) >> 16, edge * GRAPH_WIDTH / bins);
+            }
+        }
+    }
 
     #[test]
     fn packed_levels_do_not_change_neighboring_bins() {
@@ -3599,6 +3624,41 @@ mod tests {
                     "row {row}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn stable_column_matches_sample_by_sample_shift_across_tick_wrap_and_sweep() {
+        use uv98_spectrum::compact::HeldSample;
+        let mut plot = Plot::EMPTY;
+        plot.display_floor = Some(128);
+        let mut history = Waterfall::new();
+        let mut expected = [[0u8; SPECTRUM_BINS]; WATERFALL_ROWS];
+        for i in 0..720u32 {
+            let bin = if i < 300 { 80 } else { 0 };
+            let raw = if i < 640 { 160 } else { 210 };
+            if i == 600 {
+                plot.valid[0] = 1;
+                plot.latest[0] = 136;
+                history.push(&plot, SPECTRUM_BINS as u8);
+                expected.rotate_right(1);
+                expected[0] = [0; SPECTRUM_BINS];
+                expected[0][0] = waterfall_level(136, 128);
+            }
+            plot.held_sample = Some(HeldSample {
+                sequence: core::num::NonZeroU32::new(i + 1).unwrap(),
+                bin: bin as u8,
+                raw,
+            });
+            history.push_held(&plot, SPECTRUM_BINS as u8);
+            let mut level = waterfall_level(raw, 128);
+            for (age, row) in expected.iter_mut().enumerate() {
+                core::mem::swap(&mut row[bin], &mut level);
+                for (index, &value) in row.iter().enumerate() {
+                    assert_eq!(history.row(age).level(index), value);
+                }
+            }
+            assert_eq!(history.held_tick, (i + 1) as u8);
         }
     }
 

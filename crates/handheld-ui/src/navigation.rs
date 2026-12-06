@@ -370,10 +370,10 @@ pub(super) const MENU_LABEL_X: usize = 44;
 const MENU_GLYPHS: usize = (WIDTH - MENU_LABEL_X).div_ceil(6);
 
 /// The label depends only on an item's semantic ID and current language.
-/// Store glyph rows once, independently of the selection and LCD window.
+/// Store glyph indices once, independently of the selection and LCD window.
 pub struct MenuCache {
     pub(super) key: Option<(MenuEntry, Language)>,
-    glyphs: [[u8; 7]; MENU_GLYPHS],
+    glyphs: [font::Glyph; MENU_GLYPHS],
     len: usize,
     scale: u16,
     #[cfg(test)]
@@ -384,7 +384,7 @@ impl MenuCache {
     pub const fn new() -> Self {
         Self {
             key: None,
-            glyphs: [[0; 7]; MENU_GLYPHS],
+            glyphs: [font::Glyph::SPACE; MENU_GLYPHS],
             len: 0,
             scale: 1,
             #[cfg(test)]
@@ -412,7 +412,7 @@ impl MenuCache {
             self.len = 0;
             let limit = (WIDTH - MENU_LABEL_X).div_ceil(6 * usize::from(self.scale));
             for (glyph, ch) in self.glyphs[..limit].iter_mut().zip(text.chars()) {
-                *glyph = glyph_rows(ch);
+                *glyph = font::Glyph::new(ch);
                 self.len += 1;
             }
             self.key = Some(key);
@@ -430,7 +430,7 @@ impl MenuCache {
             draw_glyph_row(
                 out,
                 MENU_LABEL_X + index * 6 * scale,
-                glyph[glyph_row],
+                glyph.row(glyph_row),
                 scale,
                 ink,
             );

@@ -795,21 +795,31 @@ fn spectrum_damage(model: &Model<'_>, previous: Option<SpectrumView<'_>>) -> Dir
             let after = new.plot;
             let menu = model.view.spectrum_menu;
             let new_window = old.window_id != new.window_id;
-            let wide_changed = new_window && after.sweep != 0
-                || before.sweep != after.sweep
-                || before.latest != after.latest
-                || before.peaks != after.peaks
-                || before.valid != after.valid
-                || before.fresh != after.fresh
-                || before.peak_valid != after.peak_valid
-                || before.trigger_bin != after.trigger_bin
-                || before.display_floor != after.display_floor
-                || before.elapsed_ms != after.elapsed_ms;
-            if wide_changed {
-                dirty.push(94, if menu { 111 } else { 176 });
-                if !menu {
-                    dirty.push(WATERFALL_TOP, 262);
+            // A sweep advances history even with identical measurements.
+            // Changes to elapsed time, trigger or peak alone do not scroll it.
+            let sweep = before.sweep != after.sweep || new_window && after.sweep != 0;
+            let samples = before.latest != after.latest || before.valid != after.valid;
+            if sweep || samples {
+                dirty.push(104, 111);
+            }
+            if !menu {
+                if before.trigger_bin != after.trigger_bin {
+                    dirty.push(112, 116);
                 }
+                if samples
+                    || before.peaks != after.peaks
+                    || before.fresh != after.fresh
+                    || before.peak_valid != after.peak_valid
+                    || before.display_floor != after.display_floor
+                {
+                    dirty.push(GRAPH_TOP, GRAPH_BOTTOM + 1);
+                }
+                if samples || before.elapsed_ms != after.elapsed_ms {
+                    dirty.push(255, 262);
+                }
+            }
+            if !menu && sweep {
+                dirty.push(WATERFALL_TOP, 262);
             } else if !menu
                 && model.view.spectrum_listening
                 && (before.held_sample != after.held_sample
