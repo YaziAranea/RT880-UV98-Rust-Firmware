@@ -12,6 +12,17 @@ pub struct PublishedWindow {
     pub len: u8,
 }
 
+/// A complete new row can bypass the ordinary UI timer once LCD is ready.
+/// Empty, already published or still drawing snapshots wait for the normal path.
+pub fn fresh_row_ready(
+    published: Option<(u32, u32)>,
+    generation: u32,
+    sweep: u32,
+    lcd_busy: bool,
+) -> bool {
+    !lcd_busy && sweep != 0 && published != Some((generation, sweep))
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SelectionError {
     NoPublishedGrid,
@@ -113,6 +124,16 @@ pub const fn after_listen(resume: Option<bool>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_complete_row_bypasses_the_display_timer_only_with_a_ready_lcd() {
+        assert!(!fresh_row_ready(None, 1, 0, false));
+        assert!(!fresh_row_ready(Some((1, 2)), 1, 2, false));
+        assert!(!fresh_row_ready(Some((1, 2)), 1, 3, true));
+        assert!(fresh_row_ready(Some((1, 2)), 1, 3, false));
+        assert!(fresh_row_ready(Some((1, 1)), 2, 1, false));
+        assert!(fresh_row_ready(None, 1, 1, false));
+    }
 
     #[test]
     fn only_the_matching_restore_reason_completes_each_intent() {

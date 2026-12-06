@@ -1129,6 +1129,194 @@ fn scope_pass(r: &mut Runtime<Mock>, scope: &mut scope::Scope, now: &mut u32) ->
 }
 
 #[test]
+fn scope_read_to_tune_removes_one_foreground_turn_per_bin_without_changing_samples() {
+    use uv98_spectrum::{compact::Plot, Window};
+
+    fn frame(points: usize, foreground_ms: u32, batched: bool) -> Plot {
+        let (mut radio, mut now) = ready();
+        let original = rx();
+        let calibration = cal();
+        let step = 1_250;
+        let window =
+            Window::centered(original.frequency_10hz, (points as u32 - 1) * step, step).unwrap();
+        let mut scope = scope::Scope::new();
+        scope
+            .start_window(&radio, &calibration, original, window, now)
+            .unwrap();
+        let mut read_count = 0;
+        let mut tuned_at = None;
+        for _ in 0..1_400 {
+            now += foreground_ms;
+            radio.io.events.clear();
+            radio.io.words[0x67] = 120 + (read_count as u16 * 7) % 101;
+            radio.tick(now, false).unwrap();
+            if batched {
+                scope
+                    .step_pass(&mut radio, &calibration, || now, || scope::NextTune::Quiet)
+                    .unwrap();
+            } else {
+                scope.step(&mut radio, &calibration, || now).unwrap();
+            }
+            for event in &radio.io.events {
+                match event {
+                    Event::Write(0x30, 0xbff1) if radio.state() == State::Sweeping => {
+                        tuned_at = Some(now);
+                    }
+                    Event::Read(0x67) => {
+                        assert!(now - tuned_at.take().unwrap() >= sweep::SETTLE_MS);
+                        read_count += 1;
+                    }
+                    _ => {}
+                }
+            }
+            if scope.completed_plot().sweep == 1 {
+                assert_eq!(read_count, points);
+                return *scope.completed_plot();
+            }
+        }
+        panic!("complete sweep never reached the waterfall");
+    }
+
+    for foreground_ms in [1, 2, 3] {
+        for points in [5, 21, 81] {
+            let old = frame(points, foreground_ms, false);
+            let new = frame(points, foreground_ms, true);
+            let sample_ms = sweep::SETTLE_MS.div_ceil(foreground_ms) * foreground_ms;
+            assert_eq!(u32::from(new.elapsed_ms), points as u32 * sample_ms);
+            assert_eq!(
+                u32::from(old.elapsed_ms - new.elapsed_ms),
+                (points as u32 - 1) * foreground_ms
+            );
+            assert_eq!(
+                Plot {
+                    elapsed_ms: old.elapsed_ms,
+                    ..new
+                },
+                old
+            );
+        }
+    }
+}
+
+#[test]
+fn scope_fresh_press_between_read_and_tune_restores_original_even_after_release() {
+    use uv98_spectrum::compact::{Event as SweepEvent, StopReason};
+
+    let (mut radio, mut now) = ready();
+    let calibration = cal();
+    let mut scope = scope::Scope::new();
+    scope.start(&radio, &calibration, rx(), 1_250, now).unwrap();
+    for _ in 0..140 {
+        now += 2;
+        radio.io.events.clear();
+        radio.tick(now, false).unwrap();
+        let mut observed = false;
+        assert_eq!(
+            scope
+                .step_pass(
+                    &mut radio,
+                    &calibration,
+                    || now,
+                    || {
+                        observed = true;
+                        scope::NextTune::Ptt
+                    }
+                )
+                .unwrap(),
+            scope::Completion::None
+        );
+        if observed {
+            assert!(radio.io.events.contains(&Event::Read(0x67)));
+            assert!(!radio
+                .io
+                .events
+                .iter()
+                .any(|event| matches!(event, Event::Write(0x38, _))));
+            assert_eq!(radio.state(), State::Configuring);
+            assert_eq!(
+                scope.state(),
+                uv98_spectrum::compact::State::Restoring(StopReason::Ptt)
+            );
+            now += 1;
+            scope.event(now, SweepEvent::Ptt(false));
+            let restored =
+                (0..200).find_map(|_| match scope_pass(&mut radio, &mut scope, &mut now) {
+                    scope::Completion::None => None,
+                    completion => Some(completion),
+                });
+            assert_eq!(
+                restored,
+                Some(scope::Completion::Restored {
+                    request: rx(),
+                    reason: StopReason::Ptt,
+                })
+            );
+            assert_eq!(radio.state(), State::Receiving);
+            return;
+        }
+    }
+    panic!("post-read PTT guard not reached");
+}
+
+#[test]
+fn scope_busy_input_defers_next_bin_and_a_held_peak_stops_followup_tunes() {
+    use uv98_spectrum::{compact::State as ScopeState, Window};
+
+    let (mut radio, mut now) = ready();
+    let calibration = cal();
+    let mut scope = scope::Scope::new();
+    let window = Window::centered(rx().frequency_10hz, 5_000, 1_250).unwrap();
+    scope
+        .start_window(&radio, &calibration, rx(), window, now)
+        .unwrap();
+    scope.set_trigger(Some(24), true);
+    let mut guard_calls = 0;
+    for _ in 0..140 {
+        now += 2;
+        radio.io.events.clear();
+        radio.io.words[0x67] = if scope.plot().fresh(2) { 120 } else { 180 };
+        radio.tick(now, false).unwrap();
+        let before = guard_calls;
+        scope
+            .step_pass(
+                &mut radio,
+                &calibration,
+                || now,
+                || {
+                    guard_calls += 1;
+                    if guard_calls == 1 {
+                        scope::NextTune::Yield
+                    } else {
+                        scope::NextTune::Quiet
+                    }
+                },
+            )
+            .unwrap();
+        if before == 0 && guard_calls == 1 {
+            assert_eq!(scope.state(), ScopeState::Tuning);
+            assert!(radio.io.events.contains(&Event::Read(0x67)));
+            assert!(!radio
+                .io
+                .events
+                .iter()
+                .any(|event| matches!(event, Event::Write(0x38, _))));
+        }
+        if scope.completed_plot().held_bin.is_some() {
+            assert_eq!(guard_calls, window.len() - 1);
+            assert_eq!(scope.state(), ScopeState::SweepComplete);
+            assert!(radio.io.events.contains(&Event::Read(0x67)));
+            assert!(!radio
+                .io
+                .events
+                .iter()
+                .any(|event| matches!(event, Event::Write(0x38, _))));
+            return;
+        }
+    }
+    panic!("first complete sweep did not hold its peak");
+}
+
+#[test]
 fn scope_actual_samples_two_sweeps_and_full_original_receive_restore() {
     let (mut r, mut now) = ready();
     let mut scope = scope::Scope::new();

@@ -39,6 +39,13 @@ pub enum Completion {
     },
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NextTune {
+    Quiet,
+    Yield,
+    Ptt,
+}
+
 #[derive(Clone, Copy)]
 enum Waiting {
     Prepare(Ticket),
@@ -552,14 +559,26 @@ impl Scope {
         }
     }
 
-    /// At most one sweep command is performed per call. Full receive plans
-    /// advance independently through Runtime::tick. `clock` must be sampled
-    /// after synchronous writes, never a captured pre-transaction timestamp.
+    /// Perform one sweep command. The foreground may instead admit a follow-up
+    /// command with a fresh input observation through `step_pass`.
     pub fn step<I: Io>(
         &mut self,
         radio: &mut Runtime<I>,
         calibration: &Calibration<'_>,
+        clock: impl FnMut() -> u32,
+    ) -> Result<Completion, Fault<I::Error>> {
+        self.step_pass(radio, calibration, clock, || NextTune::Yield)
+    }
+
+    /// Admit at most one following tune after a real RSSI read. A fresh input
+    /// observation can defer it or request the original RX restore. Full RX
+    /// plans advance through Runtime::tick. Sample `clock` after sync writes.
+    pub fn step_pass<I: Io>(
+        &mut self,
+        radio: &mut Runtime<I>,
+        calibration: &Calibration<'_>,
         mut clock: impl FnMut() -> u32,
+        mut next_tune: impl FnMut() -> NextTune,
     ) -> Result<Completion, Fault<I::Error>> {
         if !self.active() {
             return Ok(Completion::None);
@@ -604,89 +623,107 @@ impl Scope {
             // outstanding action except with a timeout restoration/terminal.
             self.event(now, compact::Event::Poll);
         }
-        let Some(action) = self.pending.take() else {
-            return Ok(Completion::None);
-        };
-        match action {
-            compact::Action::Prepare { ticket } => {
-                radio.stop()?;
-                let mut request = self.original.ok_or_else(|| radio.fail(Error::State))?;
-                request.frequency_10hz = self
-                    .window
-                    .ok_or_else(|| radio.fail(Error::State))?
-                    .center_10hz();
-                request.tone = 0;
-                request.tone_mode = 0;
-                request.option_nibble = 0;
-                request.level = 0;
-                radio.receive(calibration, request, clock())?;
-                self.waiting = Some(Waiting::Prepare(ticket));
-            }
-            compact::Action::Tune { ticket, index, .. } => {
-                let started = clock();
-                if index == 0 {
-                    self.sweep_started_at = started;
-                }
-                radio.sweep_tune(usize::from(index), started)?;
-                let completed_at = clock();
-                // Establish the runtime's independent post-write settle anchor.
-                if radio.sweep_read_rssi(completed_at)?.is_some() {
-                    return Err(radio.fail(Error::State));
-                }
-                self.pending = self
-                    .engine
-                    .handle(completed_at, compact::Event::Tuned(ticket));
-            }
-            compact::Action::Read { ticket, index } => {
-                if let Some(sample) = radio.sweep_read_rssi(clock())? {
-                    if sample.index != usize::from(index) {
-                        return Err(radio.fail(Error::State));
-                    }
-                    self.pending = self.engine.handle(
-                        clock(),
-                        compact::Event::Sample {
-                            ticket,
-                            raw: sample.raw,
-                        },
-                    );
-                    // Capture before the next Poll clears freshness and starts
-                    // rewriting bins. UI publication may lag several RF steps.
-                    if matches!(self.pending, Some(compact::Action::SweepComplete { .. })) {
-                        self.finish_plot(clock());
-                    }
-                } else {
-                    self.pending = Some(compact::Action::Read { ticket, index });
-                }
-            }
-            compact::Action::Restore {
-                ticket,
-                frequency_10hz,
-                reason,
-            } => {
-                radio.stop()?;
-                let mut request = self.original.ok_or_else(|| radio.fail(Error::State))?;
-                let listen_modulation = self.listen_modulation.take();
-                if matches!(reason, compact::StopReason::Accepted { .. }) {
-                    request.modulation = match listen_modulation {
-                        Some(mode) if mode.is_am(frequency_10hz) => Modulation::Am,
-                        Some(_) => Modulation::Fm,
-                        None => self.vfo_modulation(frequency_10hz),
-                    };
-                    request.frequency_10hz = frequency_10hz;
-                    request.width = Width::Wide;
+        while let Some(action) = self.pending.take() {
+            match action {
+                compact::Action::Prepare { ticket } => {
+                    radio.stop()?;
+                    let mut request = self.original.ok_or_else(|| radio.fail(Error::State))?;
+                    request.frequency_10hz = self
+                        .window
+                        .ok_or_else(|| radio.fail(Error::State))?
+                        .center_10hz();
                     request.tone = 0;
                     request.tone_mode = 0;
                     request.option_nibble = 0;
+                    request.level = 0;
+                    radio.receive(calibration, request, clock())?;
+                    self.waiting = Some(Waiting::Prepare(ticket));
                 }
-                radio.receive(calibration, request, clock())?;
-                self.waiting = Some(Waiting::Restore {
+                compact::Action::Tune { ticket, index, .. } => {
+                    let started = clock();
+                    if index == 0 {
+                        self.sweep_started_at = started;
+                    }
+                    radio.sweep_tune(usize::from(index), started)?;
+                    let completed_at = clock();
+                    // Establish the runtime's independent post-write settle anchor.
+                    if radio.sweep_read_rssi(completed_at)?.is_some() {
+                        return Err(radio.fail(Error::State));
+                    }
+                    self.pending = self
+                        .engine
+                        .handle(completed_at, compact::Event::Tuned(ticket));
+                }
+                compact::Action::Read { ticket, index } => {
+                    if let Some(sample) = radio.sweep_read_rssi(clock())? {
+                        if sample.index != usize::from(index) {
+                            return Err(radio.fail(Error::State));
+                        }
+                        self.pending = self.engine.handle(
+                            clock(),
+                            compact::Event::Sample {
+                                ticket,
+                                raw: sample.raw,
+                            },
+                        );
+                        // Capture before the next Poll clears freshness and starts
+                        // rewriting bins. UI publication may lag several RF steps.
+                        if matches!(self.pending, Some(compact::Action::SweepComplete { .. })) {
+                            self.finish_plot(clock());
+                        }
+                        let follows_sample = match self.pending {
+                            Some(compact::Action::Tune { .. }) => true,
+                            Some(compact::Action::SweepComplete { .. }) => {
+                                self.completed_plot.held_bin.is_none()
+                            }
+                            _ => false,
+                        };
+                        if follows_sample {
+                            match next_tune() {
+                                NextTune::Quiet => self.event(clock(), compact::Event::Poll),
+                                NextTune::Yield => break,
+                                // Preserve a short contact that may open again
+                                // before the next foreground pass.
+                                NextTune::Ptt => self.event(clock(), compact::Event::Ptt(true)),
+                            }
+                            // The engine can now issue only Tune, Restore or Terminal.
+                            continue;
+                        }
+                    } else {
+                        self.pending = Some(compact::Action::Read { ticket, index });
+                    }
+                }
+                compact::Action::Restore {
                     ticket,
-                    request,
+                    frequency_10hz,
                     reason,
-                });
+                } => {
+                    radio.stop()?;
+                    let mut request = self.original.ok_or_else(|| radio.fail(Error::State))?;
+                    let listen_modulation = self.listen_modulation.take();
+                    if matches!(reason, compact::StopReason::Accepted { .. }) {
+                        request.modulation = match listen_modulation {
+                            Some(mode) if mode.is_am(frequency_10hz) => Modulation::Am,
+                            Some(_) => Modulation::Fm,
+                            None => self.vfo_modulation(frequency_10hz),
+                        };
+                        request.frequency_10hz = frequency_10hz;
+                        request.width = Width::Wide;
+                        request.tone = 0;
+                        request.tone_mode = 0;
+                        request.option_nibble = 0;
+                    }
+                    radio.receive(calibration, request, clock())?;
+                    self.waiting = Some(Waiting::Restore {
+                        ticket,
+                        request,
+                        reason,
+                    });
+                }
+                compact::Action::SweepComplete { .. } => {}
+                compact::Action::Terminal { .. } => return Err(radio.fail(Error::State)),
             }
-            compact::Action::SweepComplete { .. } => {}
-            compact::Action::Terminal { .. } => return Err(radio.fail(Error::State)),
+            break;
         }
         Ok(Completion::None)
     }

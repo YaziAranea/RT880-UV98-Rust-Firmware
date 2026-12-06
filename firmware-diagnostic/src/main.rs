@@ -2611,11 +2611,28 @@ fn main() -> ! {
                 Some(u16::from(view.spectrum_trigger)),
                 view.spectrum_capture.listens(),
             );
-            let completion = checked(
-                &mut log,
-                scope.step(&mut radio, &calibration, || sample_time(&mut time)),
-                0xE05E,
+            let completion = scope.step_pass(
+                &mut radio,
+                &calibration,
+                || sample_time(&mut time),
+                || {
+                    feed();
+                    let guard = keys.guard_scan();
+                    let adc = checked(&mut log, side.sample(), 0xE055);
+                    if guard.as_ref().is_ok_and(|sample| sample.ptt_pressed())
+                        || (LOWER_PTT_ENABLED && ptt::lower_pressed(adc.raw))
+                    {
+                        scope::NextTune::Ptt
+                    } else if guard.as_ref().is_ok_and(|sample| sample.matrix_clear())
+                        && ptt::side_idle(adc.raw)
+                    {
+                        scope::NextTune::Quiet
+                    } else {
+                        scope::NextTune::Yield
+                    }
+                },
             );
+            let completion = checked(&mut log, completion, 0xE05E);
             if let scope::Completion::Restored { request, reason } = completion {
                 let intent = spectrum_intent.take();
                 last_signal = None;
@@ -2836,7 +2853,15 @@ fn main() -> ! {
         }
         let now = sample_time(&mut time);
         if (scope.active() || publish_spectrum_final)
-            && now.wrapping_sub(spectrum_published_at) >= 125
+            && (now.wrapping_sub(spectrum_published_at) >= 125
+                || (app.view_ref().screen == Screen::Spectrum
+                    && spectrum_flow::fresh_row_ready(
+                        app.spectrum_view()
+                            .map(|view| (view.window_id, view.plot.sweep)),
+                        scope.generation(),
+                        scope.completed_plot().sweep,
+                        app.render_pending(),
+                    )))
         {
             if let Some(range) = scope.range() {
                 let state = if scope.listening() {
