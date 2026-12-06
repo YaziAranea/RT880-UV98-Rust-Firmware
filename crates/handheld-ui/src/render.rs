@@ -1451,22 +1451,31 @@ const WATERFALL_COLORS: [u16; 8] = [
     0x001f,
 ];
 
-// Eight palette entries. Two nibbles per byte keep every column independently
-// writable when a held signal advances without a complete sweep.
+// Three bits per bin. A sentinel byte makes the two-byte window valid even
+// for the last bin. Two complete histories still fit below the old 1296 B.
+const LEVEL_BYTES: usize = (SPECTRUM_BINS * 3).div_ceil(8) + 1;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct WaterfallRow([u8; SPECTRUM_BINS.div_ceil(2)]);
+struct WaterfallRow([u8; LEVEL_BYTES]);
 
 impl WaterfallRow {
-    const EMPTY: Self = Self([0; SPECTRUM_BINS.div_ceil(2)]);
+    const EMPTY: Self = Self([0; LEVEL_BYTES]);
 
     fn level(&self, bin: usize) -> u8 {
-        (self.0[bin / 2] >> ((bin & 1) * 4)) & 7
+        let bit = bin * 3;
+        let i = bit / 8;
+        let pair = u16::from_le_bytes([self.0[i], self.0[i + 1]]);
+        ((pair >> (bit % 8)) & 7) as u8
     }
 
     fn replace(&mut self, bin: usize, level: u8) -> u8 {
         debug_assert!(level < 8);
         let old = self.level(bin);
-        self.0[bin / 2] ^= (level ^ old) << ((bin & 1) * 4);
+        let bit = bin * 3;
+        let i = bit / 8;
+        let [lo, hi] = (u16::from(level ^ old) << (bit % 8)).to_le_bytes();
+        self.0[i] ^= lo;
+        self.0[i + 1] ^= hi;
         old
     }
 }
@@ -3534,6 +3543,22 @@ mod tests {
     use super::*;
     use crate::controller::Entry;
     use std::{cell::RefCell, rc::Rc, vec, vec::Vec};
+
+    #[test]
+    fn packed_levels_do_not_change_neighboring_bins() {
+        let mut row = WaterfallRow::EMPTY;
+        let mut reference = [0; SPECTRUM_BINS];
+        for level in 0..8 {
+            for bin in 0..SPECTRUM_BINS {
+                let value = (level + bin as u8) & 7;
+                assert_eq!(row.replace(bin, value), reference[bin]);
+                reference[bin] = value;
+                for (i, &expected) in reference.iter().enumerate() {
+                    assert_eq!(row.level(i), expected);
+                }
+            }
+        }
+    }
 
     #[test]
     fn waterfall_bands_match_independent_lines_across_split_windows() {

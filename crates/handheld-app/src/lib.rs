@@ -299,6 +299,9 @@ pub struct App<N, L, D> {
     battery_mv: Option<u16>,
     spectrum: Option<SpectrumSnapshot>,
     waterfall: render::Waterfall,
+    // Keep the LCD snapshot immutable until its last pending row is sent.
+    staged_waterfall: render::Waterfall,
+    staged_sweep: Option<(u32, u32)>,
     shortwave_scope: render::ShortwaveScope,
     shortwave_scope_selection: Option<(controller::ShortwaveMode, u16, i16, u8, bool, bool, u8)>,
     last_spectrum: Option<SpectrumSnapshot>,
@@ -377,6 +380,8 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
             battery_mv: None,
             spectrum: None,
             waterfall: render::Waterfall::new(),
+            staged_waterfall: render::Waterfall::new(),
+            staged_sweep: None,
             shortwave_scope: render::ShortwaveScope::new(),
             shortwave_scope_selection: None,
             last_spectrum: None,
@@ -782,17 +787,35 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
         if cursor.is_none() && previous == Some(&snapshot) {
             return Ok(true);
         }
-        if self.status.view.screen == Screen::Spectrum
-            && previous.is_some()
-            && self.pending_rows.any()
-        {
-            return Ok(false);
-        }
         let geometry_changed = previous.is_none_or(|old| {
             old.start_10hz != snapshot.start_10hz
                 || old.step_10hz != snapshot.step_10hz
                 || old.len != snapshot.len
         });
+        let new_window =
+            geometry_changed || previous.is_some_and(|old| old.window_id != snapshot.window_id);
+        let new_row = snapshot.plot.sweep != 0
+            && (new_window || previous.is_some_and(|old| old.plot.sweep != snapshot.plot.sweep));
+        let key = (snapshot.window_id, snapshot.plot.sweep);
+        if self.status.view.screen == Screen::Spectrum
+            && previous.is_some()
+            && self.pending_rows.any()
+        {
+            // A narrow sweep may finish several times while the panel drains.
+            // Retry of the same measurement must not scroll the history.
+            if new_row && self.staged_sweep != Some(key) {
+                if self.staged_sweep.map(|s| s.0) != Some(snapshot.window_id) {
+                    if geometry_changed {
+                        self.staged_waterfall = render::Waterfall::new();
+                    } else {
+                        self.staged_waterfall.clone_from(&self.waterfall);
+                    }
+                }
+                self.staged_waterfall.push(&snapshot.plot, snapshot.len);
+                self.staged_sweep = Some(key);
+            }
+            return Ok(false);
+        }
         if snapshot.len > 0 {
             let new_len = snapshot.len;
             let old_cursor = self.status.view.spectrum_cursor;
@@ -821,14 +844,16 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
                 self.controller.place_spectrum_cursor((new_len - 1) / 2);
             }
         }
-        let new_window =
-            geometry_changed || previous.is_some_and(|old| old.window_id != snapshot.window_id);
-        if geometry_changed {
+        let queued = self
+            .staged_sweep
+            .take()
+            .filter(|s| s.0 == snapshot.window_id);
+        if queued.is_some() && new_row {
+            self.waterfall.clone_from(&self.staged_waterfall);
+        } else if geometry_changed {
             self.waterfall = render::Waterfall::new();
         }
-        if snapshot.plot.sweep != 0
-            && (new_window || previous.is_some_and(|old| old.plot.sweep != snapshot.plot.sweep))
-        {
+        if new_row && queued != Some(key) {
             self.waterfall.push(&snapshot.plot, snapshot.len);
         }
         if snapshot.state == SpectrumState::Listening
@@ -942,6 +967,7 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
         }
         self.controller.cancel_spectrum_pending();
         self.spectrum = None;
+        self.staged_sweep = None;
         self.waterfall = render::Waterfall::new();
         self.redraw_ready()
     }
@@ -1403,6 +1429,7 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
         if change.request == Some(Request::StartSpectrum) {
             // A newly requested grid cannot display a previous session's bins.
             self.spectrum = None;
+            self.staged_sweep = None;
             self.waterfall = render::Waterfall::new();
         }
         if let Some(Request::ApplyRxToneOverride { source, tone_raw }) = change.request {

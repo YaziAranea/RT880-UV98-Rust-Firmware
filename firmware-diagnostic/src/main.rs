@@ -2601,6 +2601,7 @@ fn main() -> ! {
             ),
             0xE032,
         );
+        let sweep_before_step = scope.completed_plot().sweep;
         if scope.active() {
             let calibration = match app.calibration_view() {
                 Some(c) => c,
@@ -2853,7 +2854,8 @@ fn main() -> ! {
         }
         let now = sample_time(&mut time);
         if (scope.active() || publish_spectrum_final)
-            && (now.wrapping_sub(spectrum_published_at) >= 125
+            && (scope.completed_plot().sweep != sweep_before_step
+                || now.wrapping_sub(spectrum_published_at) >= 125
                 || (app.view_ref().screen == Screen::Spectrum
                     && spectrum_flow::fresh_row_ready(
                         app.spectrum_view()

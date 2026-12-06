@@ -2281,6 +2281,67 @@ fn codex_listen_confirmation_after_external_slot_change_is_refused() {
 }
 
 #[test]
+fn slow_panel_preserves_complete_sweeps_without_tearing_or_duplicate_retries() {
+    let mut app = app(Memory::new(), PRESERVED_CALIBRATION_SHA256);
+    app.start(0).unwrap();
+    menu(&mut app, controller::MenuItem::Spectrum);
+    let mut s = SpectrumSnapshot {
+        state: SpectrumState::Sweeping,
+        window_id: 4,
+        start_10hz: 43_200_000,
+        center_10hz: 43_205_000,
+        step_10hz: 2_500,
+        len: 5,
+        plot: uv98_spectrum::compact::Plot::EMPTY,
+    };
+    s.plot.valid[0] = 31;
+    s.plot.display_floor = Some(100);
+    let mut expected = render::Waterfall::new();
+    for batch in [3, 21] {
+        s.plot.sweep += 1;
+        s.plot.latest[1] = 101;
+        expected.push(&s.plot, s.len);
+        assert!(app.set_spectrum(s).unwrap());
+        app.render_step(2).unwrap();
+        let visible = app.waterfall.clone();
+        for i in 0..batch {
+            s.plot.sweep += 1;
+            s.plot.latest[1] = 100 + (i % 7) * 8;
+            expected.push(&s.plot, s.len);
+            for _ in 0..2 {
+                assert!(!app.set_spectrum(s).unwrap());
+                assert_eq!(app.waterfall, visible);
+            }
+        }
+        while app.render_pending() {
+            app.render_step(6).unwrap();
+        }
+        assert!(app.set_spectrum(s).unwrap());
+        assert_eq!(app.waterfall, expected);
+        while app.render_pending() {
+            app.render_step(6).unwrap();
+        }
+    }
+    // A grid change must drop delayed rows from the previous window.
+    s.plot.sweep += 1;
+    assert!(app.set_spectrum(s).unwrap());
+    s.plot.sweep += 1;
+    assert!(!app.set_spectrum(s).unwrap());
+    s.window_id += 1;
+    s.start_10hz += 5_000;
+    s.center_10hz += 5_000;
+    s.plot.sweep = 1;
+    assert!(!app.set_spectrum(s).unwrap());
+    while app.render_pending() {
+        app.render_step(6).unwrap();
+    }
+    assert!(app.set_spectrum(s).unwrap());
+    let mut only_new_grid = render::Waterfall::new();
+    only_new_grid.push(&s.plot, s.len);
+    assert_eq!(app.waterfall, only_new_grid);
+}
+
+#[test]
 fn spectrum_publications_stay_immutable_until_rows_drain_and_never_read_nor() {
     let mut app = app(Memory::new(), PRESERVED_CALIBRATION_SHA256);
     app.start(0).unwrap();
