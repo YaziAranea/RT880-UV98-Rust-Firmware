@@ -20,5 +20,8 @@ uv98-codeplug = { path = "../codeplug" }
 uv98-signaling = { path = "../signaling" }
 uv98-handheld-ui-state = { path = "../handheld-ui-state" }
 
+[target.'cfg(all(target_arch = "arm", target_os = "none"))'.dependencies]
+uv98-ui-render-thumb = { path = "../ui-render-thumb" }
+
 [target.'cfg(not(target_os = "none"))'.dev-dependencies]
 uv98-handheld-ui-state = { path = "../handheld-ui-state", features = ["renderer-tests"] }

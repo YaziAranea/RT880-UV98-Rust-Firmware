@@ -1872,13 +1872,26 @@ fn spectrum(row: u16, out: &mut Row<'_>, model: &Model<'_>) {
         if let Some(history) = view.waterfall {
             let age = usize::from((row - WATERFALL_TOP) / 4);
             let levels = history.row(age);
-            let bins = usize::from(view.len);
-            let step = bin_step(bins);
-            let mut start = GRAPH_X;
-            for index in 0..bins {
-                let end = GRAPH_X + (((index + 1) * step) >> 16);
-                out[start..end].fill(WATERFALL_COLORS[usize::from(levels.level(index))]);
-                start = end;
+            #[cfg(all(target_arch = "arm", target_os = "none"))]
+            {
+                let graph = out
+                    .pixels
+                    .split_at_mut(GRAPH_X)
+                    .1
+                    .first_chunk_mut::<GRAPH_WIDTH>()
+                    .expect("graph fits the row");
+                uv98_ui_render_thumb::draw_waterfall(graph, &levels.0, view.len, &WATERFALL_COLORS);
+            }
+            #[cfg(not(all(target_arch = "arm", target_os = "none")))]
+            {
+                let bins = usize::from(view.len);
+                let step = bin_step(bins);
+                let mut start = GRAPH_X;
+                for index in 0..bins {
+                    let end = GRAPH_X + (((index + 1) * step) >> 16);
+                    out[start..end].fill(WATERFALL_COLORS[usize::from(levels.level(index))]);
+                    start = end;
+                }
             }
             // The marker advances once per published measurement, even when
             // a steady carrier produces identical rows throughout the history.
@@ -3555,6 +3568,13 @@ fn raw_text(row: u16, out: &mut Row<'_>, x: usize, y: u16, scale: u16, value: &s
     }
 }
 
+#[cfg(all(target_arch = "arm", target_os = "none"))]
+#[inline]
+fn draw_glyph_row(out: &mut Row<'_>, origin: usize, bits: u8, scale: usize, color: u16) {
+    uv98_ui_render_thumb::draw_glyph(out.pixels, origin, bits, scale, color);
+}
+
+#[cfg(not(all(target_arch = "arm", target_os = "none")))]
 fn draw_glyph_row(out: &mut Row<'_>, origin: usize, bits: u8, scale: usize, color: u16) {
     for column in 0..5 {
         if bits & (1 << (4 - column)) == 0 {
