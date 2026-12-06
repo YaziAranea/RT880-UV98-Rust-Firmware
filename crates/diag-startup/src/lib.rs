@@ -59,9 +59,10 @@ pub mod registers {
 use registers::*;
 
 pub const APPLICATION_BASE: u32 = 0x0800_2800;
-pub const CORE_NOMINAL_HZ: u32 = 48_000_000;
-/// Experimental delay-bound assumption, not a measured or qualified limit.
-pub const CORE_UPPER_HZ: u32 = 50_000_000;
+pub use uv98_clock_profile::{
+    APB1_HZ, APB1_TIMER_HZ, APB2_HZ, APB2_TIMER_HZ, CORE_NOMINAL_HZ, CORE_UPPER_HZ,
+};
+use uv98_clock_profile::{BUS_FIELDS, PLL_FIELDS, RUNTIME_BUS_DIVIDERS, RUNTIME_PLLCFG};
 pub const DEFAULT_POLL_BUDGET: u32 = 100_000;
 pub const DMA_CLOCKS: u32 = (1 << 22) | (1 << 24);
 pub const USB_CLOCK: u32 = 1 << 7;
@@ -203,8 +204,8 @@ pub trait RegisterIo {
 }
 
 /// Bounded terminal RF-A write timing. The concrete MCU implementation waits
-/// at least 500 core cycles per phase, hence at least 10 us only under the
-/// reviewed <=50 MHz clock assumption. No watchdog reload or UART is allowed.
+/// at least 1000 core cycles per phase, hence at least 10 us only under the
+/// reviewed <=100 MHz clock assumption. No watchdog reload or UART is allowed.
 pub trait TerminalRfTiming: RegisterIo {
     fn terminal_rf_phase_delay(&mut self);
 }
@@ -601,7 +602,7 @@ fn poll(
     })
 }
 
-/// Establish the reviewed nominal 48/24/48 MHz profile. The caller must have
+/// Establish the reviewed nominal 96/24/48 MHz profile. The caller must have
 /// successfully executed early_quiesce and must not have assigned GPIO/PAC
 /// ownership or started peripherals yet. All readiness waits are bounded.
 pub fn initialize(io: &mut impl RegisterIo, budget: u32) -> Result<Identity, Error> {
@@ -625,36 +626,53 @@ pub fn initialize(io: &mut impl RegisterIo, budget: u32) -> Result<Identity, Err
 
     // FLASH_PSR changes access latency/prefetch only. No key, control, USD,
     // program, erase, option byte or protection register is written.
+    // Retain four wait states and 1.3 V through the handover. Both settings
+    // cover even a 150 MHz inherited PLL. Check before selecting faster clocks.
     modify(io, FLASH_PSR, 0x157, 0x154);
+    poll(io, FLASH_PSR, 0x157, 0x154, budget)?;
     modify(io, CRM_APB1EN, 0, 1 << 28);
-    let _ = io.read32(CRM_APB1EN);
+    poll(io, CRM_APB1EN, 1 << 28, 1 << 28, budget)?;
     modify(io, PWC_LDOOV, 0x13, 3);
+    poll(io, PWC_LDOOV, 0x13, 3, budget)?;
 
     modify(io, CRM_MISC2, 0x30, 0x30); // Artery auto-step mode enabled.
     modify(io, CRM_CTRL, 1 << 19, 1); // HICK on, clock-failure interrupt off.
     poll(io, CRM_CTRL, 2, 2, budget)?;
-    // Artery crm_hick_sclk_frequency_select sequence: /16, >=40 core
-    // cycles, select HICK48/NODIV, then direct 8 MHz. PLL input untouched.
+    // Inherited HICK-sourced PLL may still be running. Force direct HICK8
+    // without changing HICKDIV until the PLL is confirmed off (RM p. 55).
     modify(io, CRM_MISC2, 7 << 16, 4 << 16);
+    poll(io, CRM_MISC2, 0x70030, 0x40030, budget)?;
     io.settle_hick_divider();
-    modify(io, CRM_MISC1, 0, 1 << 14);
-    modify(io, CRM_MISC1, 0, 1 << 12);
     modify(io, CRM_MISC1, 1 << 14, 0);
+    io.barrier();
+    poll(io, CRM_MISC1, 1 << 14, 0, budget)?;
     modify(io, CRM_CFG, 3, 0);
     poll(io, CRM_CFG, 12, 0, budget)?;
     // Once on HICK, PLL can be stopped without removing the executing clock.
     modify(io, CRM_CTRL, 1 << 24, 0);
-    poll(io, CRM_CTRL, 1 << 25, 0, budget)?;
+    poll(io, CRM_CTRL, 3 << 24, 0, budget)?;
+    // Artery crm_hick_sclk_frequency_select requires separate writes with
+    // instruction barriers while the /16 divider is still in effect.
+    modify(io, CRM_MISC1, 0, 1 << 14);
+    io.barrier();
+    modify(io, CRM_MISC1, 0, 1 << 12);
+    io.barrier();
+    modify(io, CRM_MISC1, 1 << 14, 0);
+    io.barrier();
+    poll(io, CRM_MISC1, 0x5000, 0x1000, budget)?;
     modify(io, CRM_MISC2, 7 << 16, 0);
-    modify(io, CRM_CFG, (15 << 4) | (7 << 10) | (7 << 13), 4 << 10);
-    const PLL_FIELDS: u32 = (1 << 22) | (0x1ff << 6) | 15 | (7 << 16);
-    modify(io, CRM_PLLCFG, PLL_FIELDS, 0x31801);
+    poll(io, CRM_MISC2, 0x70030, 0x30, budget)?;
+    modify(io, CRM_CFG, BUS_FIELDS, RUNTIME_BUS_DIVIDERS);
+    poll(io, CRM_CFG, BUS_FIELDS | 15, RUNTIME_BUS_DIVIDERS, budget)?;
+    modify(io, CRM_PLLCFG, PLL_FIELDS, RUNTIME_PLLCFG);
+    poll(io, CRM_PLLCFG, PLL_FIELDS, RUNTIME_PLLCFG, budget)?;
     io.write32(CRM_CLKINT, 0x009f_0000);
     modify(io, CRM_CTRL, 0, 1 << 24);
-    poll(io, CRM_CTRL, 1 << 25, 1 << 25, budget)?;
+    poll(io, CRM_CTRL, 3 << 24, 3 << 24, budget)?;
     modify(io, CRM_CFG, 3, 2);
     poll(io, CRM_CFG, 12, 8, budget)?;
     modify(io, CRM_MISC2, 0x30, 0);
+    poll(io, CRM_MISC2, 0x70030, 0, budget)?;
     io.barrier();
     let snapshot = uv98_clock_profile::Snapshot {
         ctrl: io.read32(CRM_CTRL),
@@ -662,7 +680,7 @@ pub fn initialize(io: &mut impl RegisterIo, budget: u32) -> Result<Identity, Err
         cfg: io.read32(CRM_CFG),
         misc1: io.read32(CRM_MISC1),
     };
-    snapshot.stock_profile().map_err(Error::ClockProfile)?;
+    snapshot.runtime_profile().map_err(Error::ClockProfile)?;
     feed_watchdog(io)?;
     // Both constructors perform their own selected SPI reset after enabling its
     // clock. Release our reset now while clocks remain gated and CS remains HIGH.

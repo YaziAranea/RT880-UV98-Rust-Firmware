@@ -209,7 +209,7 @@ __diag_uart_frame:
 .size __diag_uart_frame, . - __diag_uart_frame
 
 /* Result r3=rounded USART DIV. Accept direct HICK, or exact known HICK PLL
- * parameters (48 MHz); AHB/APB2 prescalers decoded per vendor CRM tables.
+ * parameters (48 or 96 MHz); AHB/APB2 prescalers decoded per vendor CRM tables.
  * Caller repeats decode and compares divisor to reject visible clock changes.
  */
 .macro diag_baud bad
@@ -228,13 +228,20 @@ __diag_uart_frame:
     ldr r2, [r0, #4]
     diag_load r3, 0x00477fcf
     and r2, r2, r3
+    diag_load r3, 0x00021801
+    cmp r2, r3
+    beq .Lpll96\@
     diag_load r3, 0x00031801
     cmp r2, r3
     bne.w \bad
+    diag_load r3, 48000000
+    b .Lpll_check\@
+.Lpll96\@:
+    diag_load r3, 96000000
+.Lpll_check\@:
     ldr r2, [r0, #0xa0]
     tst r2, #0x1000
     beq.w \bad
-    diag_load r3, 48000000
     b .Lbus\@
 .Lhick\@:
     ldr r2, [r0]

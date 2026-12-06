@@ -175,6 +175,9 @@ def run_case(name, image, start, instructions, overrides, expect_return, expecte
              hick_ready=True, switch_ready=True, gpio_clocks_latch=True,
              expected_rf_shutdown=None, gpio_stuck_high=None, expected_b_shutdown=None,
              late_gpio_lock=None, late_gpio_clock_failure=False):
+    # Two instructions per SUBS/BNE iteration. Terminal shutdown precedes
+    # normalization and must tolerate the 96 MHz runtime clock.
+    min_phase_instructions = 1000 if early_bootstrap else 2000
     if expected_rf_shutdown is None:
         expected_rf_shutdown = expect_return or terminal_low
     if expected_b_shutdown is None:
@@ -366,7 +369,7 @@ def run_case(name, image, start, instructions, overrides, expect_return, expecte
                                 rf_bits, last_rf_data, last_rf_high = [], None, None
                             elif rf_selected == chip:
                                 require(len(rf_bits) == 24, f"{name}: RF frame has {len(rf_bits)} edges")
-                                require(last_rf_high is not None and len(trace) - last_rf_high >= 1000,
+                                require(last_rf_high is not None and len(trace) - last_rf_high >= min_phase_instructions,
                                         f"{name}: last RF clock high phase too short in instruction model")
                                 frame = 0
                                 for bit in rf_bits:
@@ -379,12 +382,12 @@ def run_case(name, image, start, instructions, overrides, expect_return, expecte
                             last_rf_data = len(trace)
                         if port == clock_port and value & clock_mask and rf_selected == chip:
                             if address == port + 0x18 and current & clock_mask == 0 and new & clock_mask:
-                                require(last_rf_data is not None and len(trace) - last_rf_data >= 1000,
-                                        f"{name}: RF DATA setup lacks bounded500-iteration phase")
+                                require(last_rf_data is not None and len(trace) - last_rf_data >= min_phase_instructions,
+                                        f"{name}: RF DATA setup phase too short")
                                 rf_bits.append(1 if read32(GPIO[2] + 0x14) & data_mask else 0)
                                 last_rf_high = len(trace)
                             elif address == port + 0x28 and current & clock_mask and new & clock_mask == 0:
-                                require(last_rf_high is not None and len(trace) - last_rf_high >= 1000,
+                                require(last_rf_high is not None and len(trace) - last_rf_high >= min_phase_instructions,
                                         f"{name}: RF clock high phase lacks bounded delay")
                     uc.mem_write(port + 0x14, struct.pack("<I", new & 0xFFFFFFFF))
         elif not is_flash:
@@ -672,6 +675,8 @@ def check(path):
         ("inherited_bus_divisors_normalized", {CRM + 0xa0: 0x5000, CRM + 8: 0x8080}, NORMAL_CODES, 0),
         ("uart_stock_pll48", {CRM: 0x03000003, CRM + 4: 0x31801,
                               CRM + 8: 0x100a, CRM + 0xa0: 0x1000}, NORMAL_CODES, 0),
+        ("uart_runtime_pll96", {CRM: 0x03000003, CRM + 4: 0x21801,
+                                CRM + 8: 0x940a, CRM + 0xa0: 0x1000}, NORMAL_CODES, 0),
         ("uart_unknown_pll", {CRM: 0x03000003, CRM + 4: 0x31802,
                               CRM + 8: 0x100a, CRM + 0xa0: 0x1000}, NORMAL_CODES, 0),
     ):
@@ -711,6 +716,8 @@ def check(path):
     terminal_decode = terminal + shared_stop + uart_code + frame_code + shared_code
     terminal_cases = [
         ("terminal_supported_thread", {}, 0, True, False),
+        ("terminal_runtime_pll96", {CRM: 0x03000003, CRM + 4: 0x21801,
+                                    CRM + 8: 0x940a, CRM + 0xa0: 0x1000}, 3, True, False),
         ("terminal_supported_hardfault", {}, 3, True, False),
         ("terminal_unsupported_pid", {PID: 0}, 3, False, False),
         ("terminal_unsupported_family", {SERIES: 0}, 3, False, True),

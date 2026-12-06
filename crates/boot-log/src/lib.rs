@@ -957,6 +957,27 @@ mod tests {
     }
 
     #[test]
+    fn hick_to_runtime_pll96_keeps_apb2_and_rejects_missing_prescaler() {
+        for (cfg, valid) in [(0x940a, true), (0x140a, false)] {
+            let mut logger = Logger::new(FakeIo::hick());
+            assert_eq!(logger.configure_for_current_clock(), Ok(8_000_000));
+            assert_eq!(logger.io.regs[&USART_BAUDR], 69);
+            logger.io.regs.insert(CRM_CTRL, 0x0300_0003);
+            logger.io.regs.insert(CRM_PLLCFG, 0x21801);
+            logger.io.regs.insert(CRM_CFG, cfg);
+            logger.io.regs.insert(CRM_MISC1, 0x1000);
+            logger.io.writes.clear();
+            if valid {
+                logger.configure_at_pclk2(48_000_000).unwrap();
+                assert_eq!(logger.io.regs[&USART_BAUDR], 417);
+            } else {
+                assert!(logger.configure_at_pclk2(48_000_000).is_err());
+                assert!(logger.io.writes.is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn stalled_uart_is_bounded_poisoned_and_never_retried() {
         let mut logger = Logger::with_limits(FakeIo::hick(), 2, 3).unwrap();
         logger.configure_for_current_clock().unwrap();

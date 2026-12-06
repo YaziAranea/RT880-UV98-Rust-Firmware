@@ -19,6 +19,7 @@ struct Mock {
     context: bool,
     clocks_respond: bool,
     ignore_gpio_clock: bool,
+    ignore_clock_bits: Option<(u32, u32)>,
     stuck_high: Option<(u32, u32)>,
     wdt_config_latches: bool,
     wdt_update_stuck_after_write: bool,
@@ -59,6 +60,7 @@ impl Mock {
             context: true,
             clocks_respond: true,
             ignore_gpio_clock: false,
+            ignore_clock_bits: None,
             stuck_high: None,
             wdt_config_latches: true,
             wdt_update_stuck_after_write: false,
@@ -93,6 +95,12 @@ impl RegisterIo for Mock {
     }
     fn write32(&mut self, address: u32, value: u32) {
         self.events.push(Event::Write(address, value));
+        let mut value = value;
+        if let Some((register, mask)) = self.ignore_clock_bits {
+            if register == address {
+                value = (value & !mask) | (self.value(register) & mask);
+            }
+        }
         for port in [GPIOA, GPIOB, GPIOC, GPIOF] {
             if address == port + CLR {
                 self.put(port + ODT, self.value(port + ODT) & !value);
@@ -585,11 +593,11 @@ fn clock_takeover_reaches_nominal_profile_only_after_hick_switch() {
         cfg: io.value(CRM_CFG),
         misc1: io.value(CRM_MISC1),
     }
-    .stock_profile()
+    .runtime_profile()
     .unwrap();
     assert_eq!(
         (profile.core_hz(), profile.apb1_hz(), profile.apb2_hz()),
-        (48_000_000, 24_000_000, 48_000_000)
+        (96_000_000, 24_000_000, 48_000_000)
     );
     let hick = io
         .events
@@ -616,6 +624,16 @@ fn clock_takeover_reaches_nominal_profile_only_after_hick_switch() {
         })
         .unwrap();
     assert!(hick < pll_off && pll_off < pll_change);
+    let divider_change = io
+        .events
+        .iter()
+        .position(
+            |event| matches!(event, Event::Write(a, v) if *a == CRM_MISC1 && v & (1 << 12) != 0),
+        )
+        .unwrap();
+    assert!(pll_off < divider_change && divider_change < pll_change);
+    assert_eq!(io.value(CRM_PLLCFG) & PLL_FIELDS, 0x21801);
+    assert_eq!(io.value(CRM_CFG) & (BUS_FIELDS | 15), 0x940a);
     assert_eq!(io.value(FLASH_PSR) & 0x157, 0x154);
     assert_eq!(io.value(PWC_LDOOV) & 0x13, 3);
     assert_eq!(io.value(CRM_MISC2) & (0x30 | (7 << 16)), 0);
@@ -640,6 +658,36 @@ fn clock_takeover_reaches_nominal_profile_only_after_hick_switch() {
         .writes()
         .all(|(a, _)| !(FLASH_PSR..FLASH_PSR + 0x400).contains(&a) || a == FLASH_PSR));
     assert!(io.writes().all(|(a, v)| a != WDT_CMD || v == 0xaaaa));
+}
+
+#[test]
+fn clock_takeover_rejects_failed_register_writes_before_selecting_pll() {
+    for (register, bits) in [
+        (FLASH_PSR, 7),
+        (CRM_APB1EN, 1 << 28),
+        (PWC_LDOOV, 3),
+        (CRM_MISC2, 0x30),
+        (CRM_MISC2, 7 << 16),
+        (CRM_MISC1, 1 << 14),
+        (CRM_MISC1, 1 << 12),
+        (CRM_CTRL, 1 << 24),
+        (CRM_CFG, 7 << 10),
+        (CRM_CFG, 7 << 13),
+        (CRM_PLLCFG, PLL_FIELDS),
+    ] {
+        let mut io = Mock::new();
+        early_quiesce(&mut io).unwrap();
+        io.events.clear();
+        io.ignore_clock_bits = Some((register, bits));
+        assert!(
+            matches!(initialize(&mut io, 3),
+            Err(Error::ClockTimeout { register: failed, .. }) if failed == register),
+            "register {register:#x}, mask {bits:#x}"
+        );
+        assert!(io.writes().all(|(a, v)| a != CRM_CFG || v & 3 != 2));
+        assert_eq!(io.value(CRM_APB1RST) & SPI_CLOCKS, SPI_CLOCKS);
+        assert_eq!(io.value(CRM_APB1EN) & SPI_CLOCKS, 0);
+    }
 }
 
 #[test]
@@ -741,5 +789,6 @@ fn fixed_millis_matches_runtime_rate_at_fractional_and_wrap_boundaries() {
 
     check::<1_000>();
     check::<48_000_000>();
+    check::<CORE_NOMINAL_HZ>();
     check::<4_294_967_000>();
 }

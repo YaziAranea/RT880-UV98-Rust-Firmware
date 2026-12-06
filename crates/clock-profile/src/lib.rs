@@ -3,6 +3,22 @@
 //! Nominal clock-profile check, not a clock initializer or physical measurement.
 //! Reviewed stock profile: HICK -> PLL NS96/MS1/FR8/fixed2 -> 48 MHz;
 //! AHB /1, APB1 /2, APB2 /1. Reference: research/startup/clock_oracle.py.
+//! Runtime uses the same HICK PLL input and VCO, with FR4, APB1 /4 and APB2 /2.
+
+// Artery AT32F423 driver, crm_clocks_freq_get: HICK_VALUE * NS / MS / FR / 2.
+// The PLL input is 8 MHz; NS96/MS1 keeps the VCO at 768 MHz.
+pub const RUNTIME_PLLCFG: u32 = (2 << 16) | (96 << 6) | 1;
+pub const RUNTIME_BUS_DIVIDERS: u32 = (5 << 10) | (4 << 13);
+pub const PLL_FIELDS: u32 = (1 << 22) | (0x1ff << 6) | 15 | (7 << 16);
+pub const BUS_FIELDS: u32 = (15 << 4) | (7 << 10) | (7 << 13);
+pub const CORE_NOMINAL_HZ: u32 = 8_000_000 * 96 / 4 / 2;
+/// Assumed delay bound, including HICK tolerance. Not a measured frequency.
+pub const CORE_UPPER_HZ: u32 = 100_000_000;
+pub const APB1_HZ: u32 = CORE_NOMINAL_HZ / 4;
+pub const APB2_HZ: u32 = CORE_NOMINAL_HZ / 2;
+// RM AT32F423 clock tree: each divided APB feeds its timers at twice its bus rate.
+pub const APB1_TIMER_HZ: u32 = APB1_HZ * 2;
+pub const APB2_TIMER_HZ: u32 = APB2_HZ * 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Snapshot {
@@ -38,11 +54,38 @@ impl NominalStockClocks {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RuntimeClocks {
+    _private: (),
+}
+
+impl RuntimeClocks {
+    pub const fn core_hz(self) -> u32 {
+        CORE_NOMINAL_HZ
+    }
+    pub const fn apb1_hz(self) -> u32 {
+        APB1_HZ
+    }
+    pub const fn apb2_hz(self) -> u32 {
+        APB2_HZ
+    }
+}
+
 impl Snapshot {
     /// Accept only the selected stock profile. Unrelated CRM fields are
     /// preserved/ignored. Does not identify the MCU, voltage, flash latency,
     /// actual oscillator calibration, peripheral ownership, IRQ or RF state.
     pub fn stock_profile(self) -> Result<NominalStockClocks, Error> {
+        self.check(0x31801, 4 << 10)?;
+        Ok(NominalStockClocks { _private: () })
+    }
+
+    pub fn runtime_profile(self) -> Result<RuntimeClocks, Error> {
+        self.check(RUNTIME_PLLCFG, RUNTIME_BUS_DIVIDERS)?;
+        Ok(RuntimeClocks { _private: () })
+    }
+
+    fn check(self, pll: u32, bus: u32) -> Result<(), Error> {
         const OSC: u32 = (1 << 0) | (1 << 1) | (1 << 24) | (1 << 25);
         if self.ctrl & OSC != OSC {
             return Err(Error::OscillatorNotReady);
@@ -50,17 +93,16 @@ impl Snapshot {
         if self.cfg & 0xf != 0xa {
             return Err(Error::ClockSource);
         }
-        const PLL_MASK: u32 = (1 << 22) | (0x1ff << 6) | 0xf | (7 << 16);
-        if self.pllcfg & PLL_MASK != 0x31801 {
+        if self.pllcfg & PLL_FIELDS != pll {
             return Err(Error::PllConfiguration);
         }
-        if self.cfg & ((0xf << 4) | (7 << 10) | (7 << 13)) != (4 << 10) {
+        if self.cfg & BUS_FIELDS != bus {
             return Err(Error::BusDividers);
         }
         if self.misc1 & (1 << 12) == 0 {
             return Err(Error::HickDivider);
         }
-        Ok(NominalStockClocks { _private: () })
+        Ok(())
     }
 }
 
@@ -90,16 +132,24 @@ pub mod hardware {
     /// Read CRM twice, rejecting visible changes. Equal reads are not a lock or
     /// proof against intervening changes. No clock or GPIO register is written.
     pub fn observe(crm: &CRM) -> Result<NominalStockClocks, Error> {
+        stable_snapshot(crm)?.stock_profile()
+    }
+
+    pub fn observe_runtime(crm: &CRM) -> Result<RuntimeClocks, Error> {
+        stable_snapshot(crm)?.runtime_profile()
+    }
+
+    fn stable_snapshot(crm: &CRM) -> Result<Snapshot, Error> {
         let first = read(crm);
         let second = read(crm);
         if first != second {
             return Err(Error::ChangedDuringRead);
         }
-        first.stock_profile()
+        Ok(first)
     }
 
     /// Timer-free minimum delay. Does not own/reconfigure SysTick or enable IRQ.
-    /// Upper bound must include oscillator tolerance; nominal 48 MHz alone is
+    /// Upper bound must include oscillator tolerance; a nominal rate alone is
     /// not a guarantee of a 48 MHz physical upper bound. Longer delays are OK
     /// for this contract; it is not a precise clock or scheduling source.
     pub struct CycleDelay {
@@ -154,6 +204,42 @@ mod tests {
             (clocks.core_hz(), clocks.apb1_hz(), clocks.apb2_hz()),
             (48_000_000, 24_000_000, 48_000_000)
         );
+    }
+    #[test]
+    fn runtime_keeps_spi_and_uart_rates_and_rejects_mixed_profiles() {
+        let runtime = Snapshot {
+            pllcfg: 0x21801,
+            cfg: 0x4000940a,
+            ..stock()
+        };
+        let clocks = runtime.runtime_profile().unwrap();
+        assert_eq!(
+            (clocks.core_hz(), clocks.apb1_hz(), clocks.apb2_hz()),
+            (96_000_000, 24_000_000, 48_000_000)
+        );
+        assert_eq!((APB1_TIMER_HZ, APB2_TIMER_HZ), (48_000_000, 96_000_000));
+        assert_eq!(stock().runtime_profile(), Err(Error::PllConfiguration));
+        assert_eq!(runtime.stock_profile(), Err(Error::PllConfiguration));
+        for bit in [0, 1, 24, 25] {
+            let mut s = runtime;
+            s.ctrl ^= 1 << bit;
+            assert_eq!(s.runtime_profile(), Err(Error::OscillatorNotReady));
+        }
+        for bit in 0..23 {
+            let mut s = runtime;
+            if PLL_FIELDS & (1 << bit) != 0 {
+                s.pllcfg ^= 1 << bit;
+                assert_eq!(s.runtime_profile(), Err(Error::PllConfiguration));
+            }
+            if (BUS_FIELDS | 15) & (1 << bit) != 0 {
+                s = runtime;
+                s.cfg ^= 1 << bit;
+                assert!(s.runtime_profile().is_err());
+            }
+        }
+        let mut s = runtime;
+        s.misc1 &= !(1 << 12);
+        assert_eq!(s.runtime_profile(), Err(Error::HickDivider));
     }
     #[test]
     fn rejects_stopped_or_unstable_oscillators() {

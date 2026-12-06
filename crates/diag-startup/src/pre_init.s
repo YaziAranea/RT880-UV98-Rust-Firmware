@@ -17,7 +17,8 @@
 
 /* RF-off checks/bitbang. No stack, BL, RAM, or callee-saved register.
  * r12 carries the shared path tag. r3 shifts 24 RF bits plus a stop bit.
- * The500-iteration phase loop supplies >=500core cycles (>=10us at <=50MHz).
+ * Startup runs at HICK8. The terminal path can precede clock normalization,
+ * so use 1000 iterations there for at least 10 us at up to 100 MHz.
  * Actual pin timing/voltage and RF-chip acceptance remain unmeasured.
  */
 .macro diag_rf_require address, mask, expected, bad=.Ldiag_terminal_report
@@ -60,6 +61,9 @@
 
 .macro diag_rf_phase
     movw r2, #500
+    tst.w r12, #1
+    it ne
+    lslne.w r2, r2, #1
 .Lrf_delay\@:
     subs r2, #1
     bne .Lrf_delay\@

@@ -14,13 +14,13 @@ struct Mmio;
 
 impl crate::TerminalRfTiming for Mmio {
     fn terminal_rf_phase_delay(&mut self) {
-        // Minimum500 core cycles, deliberately conservative. This is a
+        // Minimum 1000 core cycles, deliberately conservative. This is a
         // bounded instruction loop, not a calibrated physical-time claim.
         // SAFETY: no stack/data memory access; flags and temporary register
         // are declared clobbered. Terminal callers already mask interrupts.
         unsafe {
             core::arch::asm!(
-                "movw {remaining}, #500", "2:",
+                "movw {remaining}, #1000", "2:",
                 "subs {remaining}, {remaining}, #1", "bne 2b",
                 // Keep the compiler memory barrier around volatile pin writes.
                 remaining = out(reg) _, options(nostack)
@@ -139,7 +139,7 @@ pub unsafe fn terminal_low_requests() -> Result<(), Error> {
 /// Terminal MCU gate LOW plus RF-A registers33/36/30/37 shutdown requests.
 ///
 /// # Safety
-/// Requires initialized RAM, privileged supported AT32 MMIO and <=50 MHz core.
+/// Requires initialized RAM, privileged supported AT32 MMIO and <=100 MHz core.
 /// All GPIO/RF owners must be abandoned; interrupts stay masked and no normal
 /// driver may resume after this call. Error logging may start only AFTER this
 /// bounded attempt returns. Unsupported identity performs no GPIO writes.
