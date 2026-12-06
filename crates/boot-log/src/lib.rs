@@ -7,6 +7,7 @@
 //! explicitly reconfigure afterwards. Unknown clock sources fail closed.
 
 pub mod error_text;
+pub mod lcd_profile;
 
 pub const BAUD: u32 = 115_200;
 pub const FRAME_LEN: usize = 47;

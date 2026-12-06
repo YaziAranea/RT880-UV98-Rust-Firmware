@@ -738,6 +738,11 @@ impl<T: Bus> Bus for Serviced<T> {
         self.0.deselect()
     }
 }
+// Only the foreground display writer updates this counter. No locking or
+// timing instrumentation in the ordinary voice-keyer image.
+#[cfg(feature = "lcd-profile")]
+static PIXEL_CYCLES: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
 impl<T: DisplayBus> DisplayBus for Serviced<T> {
     type Error = T::Error;
     fn reset(&mut self, high: bool) -> Result<(), Self::Error> {
@@ -754,7 +759,16 @@ impl<T: DisplayBus> DisplayBus for Serviced<T> {
     }
     fn pixels_rgb565(&mut self, pixels: &[u16]) -> Result<(), Self::Error> {
         feed();
-        self.0.pixels_rgb565(pixels)
+        #[cfg(feature = "lcd-profile")]
+        let started = DWT::cycle_count();
+        let result = self.0.pixels_rgb565(pixels);
+        #[cfg(feature = "lcd-profile")]
+        {
+            use core::sync::atomic::Ordering::Relaxed;
+            let delta = DWT::cycle_count().wrapping_sub(started);
+            PIXEL_CYCLES.store(PIXEL_CYCLES.load(Relaxed).wrapping_add(delta), Relaxed);
+        }
+        result
     }
 }
 
@@ -1290,6 +1304,8 @@ fn main() -> ! {
     // unfinished one. Send one record after the last LCD batch, while idle.
     let mut page_timing = None;
     let mut completed_page = None;
+    #[cfg(feature = "lcd-profile")]
+    let mut lcd_meter = uv98_boot_log::lcd_profile::Meter::default();
     loop {
         let loop_started = DWT::cycle_count();
         feed();
@@ -4134,6 +4150,11 @@ fn main() -> ! {
             && radio.state() == RfState::Receiving
             && app.view_ref().screen == Screen::Home
             && raw == Some((0, false));
+        #[cfg(feature = "lcd-profile")]
+        let batch_start = {
+            PIXEL_CYCLES.store(0, core::sync::atomic::Ordering::Relaxed);
+            DWT::cycle_count()
+        };
         let drawn = checked(
             &mut log,
             app.render_batch(row_budget, || {
@@ -4164,6 +4185,15 @@ fn main() -> ! {
             }),
             0xE032,
         );
+        #[cfg(feature = "lcd-profile")]
+        if app.view_ref().screen == Screen::Spectrum {
+            lcd_meter.add(
+                drawn.rows,
+                batch_start,
+                DWT::cycle_count(),
+                PIXEL_CYCLES.load(core::sync::atomic::Ordering::Relaxed),
+            );
+        }
         let now = sample_time(&mut time);
         // Drain at most one manual TX report per pass, after servicing RX.
         #[cfg(not(feature = "pa5-audio"))]
@@ -4202,6 +4232,22 @@ fn main() -> ! {
                     completed_page = first.map(|first| [*screen as u32, first, elapsed]);
                     page_timing = None;
                 }
+            }
+        }
+        #[cfg(feature = "lcd-profile")]
+        if drawn.rows == 0
+            && !drawn.pending
+            && app.view_ref().screen == Screen::Spectrum
+            && completed_page.is_none()
+            && raw == Some((0, false))
+            && ptt::side_idle(adc.raw)
+            && !radio.tx_active_or_starting()
+            && !relay_active
+            && !beacon.active()
+            && !aprs_open
+        {
+            if let Some(sample) = lcd_meter.take() {
+                event(&mut log, 0x179, sample);
             }
         }
         if completed_page.is_some()

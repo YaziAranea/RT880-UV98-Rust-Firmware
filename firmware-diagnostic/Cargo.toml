@@ -14,6 +14,8 @@ voice-keyer = ["dep:uv98-voice-clip", "uv98-radio-runtime/voice-keyer", "uv98-ha
 verbose-faults = []
 # Extra UART key/RX snapshots for diagnostic builds, not LCD data or faults.
 verbose-runtime = []
+# Standalone measurement build. No extra serial traffic in the release.
+lcd-profile = []
 pa5-audio = ["uv98-handheld-app/pa5-audio", "uv98-boot-log/pa5-audio"]
 locale-ru = ["uv98-handheld-ui/locale-ru"]
 locale-en = ["uv98-handheld-ui/locale-en"]

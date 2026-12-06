@@ -427,8 +427,28 @@ fn sparse_sweeps_match_full_frames_across_wrap_queue_and_overlays() {
             snapshot.plot.latest[80] = if i % 7 == 0 { 157 } else { 144 };
             snapshot.plot.elapsed_ms = i as _;
         }
+        if i == 49 {
+            snapshot.window_id += 1;
+            snapshot.start_10hz += 1250;
+            snapshot.center_10hz += 1250;
+        }
         let start = writes.get();
         assert!(app.set_spectrum(snapshot).unwrap());
+        if i == 37 {
+            let idle = RadioView {
+                state: render::RadioState::Receiving,
+                ..RadioView::OFF
+            };
+            let name = controller::RadioName::from_payload(*b"QRST UVWXYZ 0123").unwrap();
+            app.render_step(1).unwrap();
+            app.set_radio_view(RadioView {
+                radio_name: Some(render::NameReception::new(Slot::B, name)),
+                ..idle
+            })
+            .unwrap();
+            assert_matches_complete_frame(&mut app, &capture);
+            app.set_radio_view(idle).unwrap();
+        }
         if i == 28 || i == 62 {
             app.render_step(1).unwrap();
             event(&mut app, InputEvent::Short(Key::Menu));

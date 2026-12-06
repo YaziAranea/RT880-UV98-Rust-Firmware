@@ -47,6 +47,7 @@ STAGES = {
     0x176: "loop_work_and_redraw_backlog",
     0x177: "ui_page_paint",
     0x178: "ptt_id_trace",
+    0x179: "spectrum_batch_cycles",
     0xE001: "error_watchdog_feed", 0xE002: "error_zero_constant",
     0xE00F: "error_early_quiesce", 0xE010: "error_initialize",
     0xE011: "error_mcu_peripherals_taken", 0xE012: "error_core_peripherals_taken",
@@ -159,6 +160,9 @@ def parse_frame(raw):
             "max_redraw_backlog_ms": c}
     elif code == 0x177:
         result["decoded_details"] = {"screen": a, "first_render_batch_ms": b, "drained_ms": c}
+    elif code == 0x179:
+        result["decoded_details"] = {"rows": a, "batch_cycles": b, "pixel_transfer_cycles": c,
+                                     "other_cycles": b-c if b >= c else None}
     elif code == 0x178:
         details = {
             kind: {"expected": bool(word & 1), "staged": bool(word & 2),

@@ -80,6 +80,13 @@ class DecoderTests(unittest.TestCase):
         self.assertEqual(record["decoded_details"], {
             "screen": 4, "first_render_batch_ms": 8, "drained_ms": 123})
 
+    def test_spectrum_batch_cycles(self):
+        record = capture.parse_frame(frame(0x179, 130, 650, 429))
+        self.assertEqual(record["label"], "spectrum_batch_cycles")
+        self.assertEqual(record["decoded_details"], {
+            "rows": 130, "batch_cycles": 650, "pixel_transfer_cycles": 429, "other_cycles": 221})
+        self.assertIsNone(capture.parse_frame(frame(0x179, 0, 1, 2))["decoded_details"]["other_cycles"])
+
     def test_ptt_trace_separates_bot_and_both_tail_formats(self):
         record = capture.parse_frame(frame(0x178, (31 << 16) | 15, 1, (1420 << 16) | 6))
         self.assertEqual(record["label"], "ptt_id_trace")
