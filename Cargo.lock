@@ -3023,6 +3023,7 @@ dependencies = [
  "uv98-keys",
  "uv98-signaling",
  "uv98-spectrum",
+ "uv98-ui-render-thumb",
 ]
 
 [[package]]
@@ -3219,6 +3220,10 @@ dependencies = [
  "uv98-codeplug",
  "uv98-keys",
 ]
+
+[[package]]
+name = "uv98-ui-render-thumb"
+version = "0.1.0"
 
 [[package]]
 name = "uv98-voice-clip"
