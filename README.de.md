@@ -4,19 +4,19 @@
 
 Die quelloffene Rust-Firmware für Radtel RT-880 (RT880) und iRadio UV-98 Plus (UV98 Plus) bietet unabhängige A/B-Einstellungen, einen Kanalsuchlauf mit Prioritätskanal, eine farbige Spektrumanzeige und Werkzeuge für den Kurzwellenempfang. Mit der Windows-CPS lassen sich die Funkgerätdaten sichern und ein Firmware-Abbild mit der werkseitigen Kalibrierung erstellen.
 
-> Vor der Installation die Platinenrevision prüfen und das Gerät sichern. Ein Fehler beim Flashen kann das Gerät unbrauchbar machen. Nutzung auf eigenes Risiko und ohne Gewähr. Siehe [Lizenz](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/blob/r61/LICENSE).
+> Vor der Installation die Platinenrevision prüfen und das Gerät sichern. Ein Fehler beim Flashen kann das Gerät unbrauchbar machen. Nutzung auf eigenes Risiko und ohne Gewähr. Siehe [Lizenz](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/blob/r62/LICENSE).
 
 [English](README.md) · **Deutsch** · [Русский](README.ru.md)
 
-[**Version R61**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r61) · [**Hier beginnen — Sicherung und Installation**](docs/GETTING-STARTED.de.md)
+[**Version R62**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r62) · [**Hier beginnen — Sicherung und Installation**](docs/GETTING-STARTED.de.md)
 
-[**R61-Komplettpaket (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r61/R61-RT880-UV98.zip) · [**CPS 0.13.0 für Windows (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r61/UV98-CPS-0.13.0.zip)
+[**R62-Komplettpaket (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62/R62-RT880-UV98.zip) · [**CPS 0.13.0 für Windows (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62/UV98-CPS-0.13.0.zip)
 
-R61-BIN [Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r61/UV98-r61-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r61/UV98-r61-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r61/UV98-r61-de.bin) · [PA5-Empfangsdiagnose (ZIP, Russisch)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip)
+R62-BIN [Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62/UV98-r62-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62/UV98-r62-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62/UV98-r62-de.bin) · [PA5-Empfangsdiagnose (ZIP, Russisch)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip)
 
-> **Für Platinen mit AT32F423.** Zuerst die Platinenkompatibilität prüfen. Vor dem Flashen mit CPS ein persönliches R61-Image aus der geprüften NOR-Sicherung des eigenen Geräts erstellen. CPS bindet das Image an die eigenen Werkskalibrierungen. [Sicherungs- und Vorbereitungsanleitung](docs/GETTING-STARTED.de.md#4-kompatibilität-vor-dem-flashen-prüfen)
+> **Für Platinen mit AT32F423.** Zuerst die Platinenkompatibilität prüfen. Vor dem Flashen mit CPS ein persönliches R62-Image aus der geprüften NOR-Sicherung des eigenen Geräts erstellen. CPS bindet das Image an die eigenen Werkskalibrierungen. [Sicherungs- und Vorbereitungsanleitung](docs/GETTING-STARTED.de.md#4-kompatibilität-vor-dem-flashen-prüfen)
 
-R61 läuft weiterhin mit 150 MHz. Wasserfall und Diagramm aktualisieren geänderte Zeilen. Der Schriftcache des Menüs spart 198 Byte. Kurze Kopiervorgänge und überlappende Speicherzugriffe wurden optimiert. [Versionshinweise](RELEASE-NOTES-R61.md#deutsch)
+R62 Performance behält den Takt von 150 MHz bei. Der Wasserfall überspringt unveränderte Streifen. Für die Markierung wird nur ein schmaler Bereich aktualisiert. Beim wiederholten Testdurchlauf sank die Datenmenge zum Display von 38.074 auf 5.177 Byte. Bei gleichbleibendem Signal benötigte die Markierung 129 statt 7.713 Byte. [Versionshinweise](RELEASE-NOTES-R62.md#deutsch)
 
 ## Windows-CPS 0.13.0
 
@@ -94,7 +94,7 @@ Der originale Modus „800 MHz“ beginnt bei **840 MHz**. Die Vorgabe wählt 85
 1. Die Originalfirmware beibehalten und die ursprüngliche `.880dmf`-/`.98pdmf`-Datei des eigenen Geräts sichern.
 2. Mit unserer CPS **Kalibrierung**, **4 MiB NOR** sowie **Einstellungs-/Kanalsektionen** lesen. Jeder Vorgang liest zweimal und vergleicht die Daten.
 3. Die vollständigen Sicherungsordner und eine passende originale Wiederherstellungsdatei an zwei Orten aufbewahren. Das öffentliche Paket enthält keine Herstellerfirmware.
-4. Die Platinenkompatibilität prüfen und anschließend in CPS ein persönliches R61-Image aus der geprüften NOR-Sicherung erstellen. Dafür wird kein Rust-Compiler benötigt.
+4. Die Platinenkompatibilität prüfen und anschließend in CPS ein persönliches R62-Image aus der geprüften NOR-Sicherung erstellen. Dafür wird kein Rust-Compiler benötigt.
 
 Die [Schritt-für-Schritt-Anleitung](docs/GETTING-STARTED.de.md) nennt die CPS-Schaltflächen, erwarteten Dateien, Prüfkriterien und den Rückweg. **Der 4-MiB-NOR-Dump enthält weder MCU-Firmware noch Bootloader.**
 

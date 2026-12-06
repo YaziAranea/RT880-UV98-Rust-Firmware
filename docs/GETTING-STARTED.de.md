@@ -1,12 +1,12 @@
 # Zuerst sichern, dann installieren
 
-> Vor der Installation die Platinenrevision prüfen und das Gerät sichern. Ein Fehler beim Flashen kann das Gerät unbrauchbar machen. Nutzung auf eigenes Risiko und ohne Gewähr. Siehe [Lizenz](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/blob/r61/LICENSE).
+> Vor der Installation die Platinenrevision prüfen und das Gerät sichern. Ein Fehler beim Flashen kann das Gerät unbrauchbar machen. Nutzung auf eigenes Risiko und ohne Gewähr. Siehe [Lizenz](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/blob/r62/LICENSE).
 
 [Projektstartseite](../README.de.md) · [English](GETTING-STARTED.en.md) · [Русский](GETTING-STARTED.ru.md)
 
 Diese Anleitung beschreibt die erste Vorbereitung eines UV-98 Plus / der untersuchten RT-880-Plattform. **Die Originaldaten zunächst mit installierter Originalfirmware auslesen. Erst nach der Kompatibilitätsprüfung ein Firmware-Image wählen.** Die Sicherung ist auch ohne Installation der Rust-Firmware möglich.
 
-R61 bietet getrennte BINs für RU, EN und DE. Ohne Profilübernahme löscht ein vollständiges Firmware-Update das Einstellungsjournal samt gespeicherter A/B-Position. [Versionsseite](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r61) · [Versionshinweise R61](../RELEASE-NOTES-R61.md#deutsch) · [Sprachtaste einrichten](../RELEASE-NOTES-R57.md#deutsch)
+R62 bietet getrennte BINs für RU, EN und DE. Ohne Profilübernahme löscht ein vollständiges Firmware-Update das Einstellungsjournal samt gespeicherter A/B-Position. [Versionsseite](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r62) · [Versionshinweise R62](../RELEASE-NOTES-R62.md#deutsch) · [Sprachtaste einrichten](../RELEASE-NOTES-R57.md#deutsch)
 
 Beim Umstieg von R59.2 die gewünschten Einstellungen vor dem Flashen von Hand notieren. Ab R60 kann CPS das Bedienerprofil vor dem nächsten Update sichern und in ein neues persönliches Image für dasselbe Funkgerät übernehmen.
 
@@ -14,7 +14,7 @@ Beim Umstieg von R59.2 die gewünschten Einstellungen vor dem Flashen von Hand n
 
 In CPS 0.13.0 unter **Firmware → Spektrum und Langdruck…** die exportierte `.uv98profile`-Datei öffnen. Hier lassen sich das Spektrum, die Zifferntasten 0–9 mit CTCSS/DCS-Suche und CTCSS-Sendetonwahl im VFO sowie die Sprachtaste einstellen.
 
-**Kopie speichern…** erstellt eine separate Datei. Zum Anwenden die ursprüngliche R61-BIN wählen, das Profil im Editor öffnen und **BIN erstellen…** anklicken. Die `manifest.json` der vollständigen Sicherung desselben Geräts verwenden. Die erstellte BIN separat flashen. Vor dem Update das Originalprofil sichern.
+**Kopie speichern…** erstellt eine separate Datei. Zum Anwenden die ursprüngliche R62-BIN wählen, das Profil im Editor öffnen und **BIN erstellen…** anklicken. Die `manifest.json` der vollständigen Sicherung desselben Geräts verwenden. Die erstellte BIN separat flashen. Vor dem Update das Originalprofil sichern.
 
 
 ## 1. Funkgerät und Ordner vorbereiten
@@ -24,7 +24,7 @@ In CPS 0.13.0 unter **Firmware → Spektrum und Langdruck…** die exportierte `
 3. Mit der originalen CPS für das eigene Modell das Gerät auslesen und die ursprüngliche `.880dmf`- oder `.98pdmf`-Datei speichern. Eine vorhandene Originaldatei wie `999.880dmf` unverändert aufbewahren.
 4. Original-CPS, Radio Tuning Software und andere Programme schließen, die das Kabel verwenden. Vor dem ersten Auslesen mit unserer CPS das Gerät für 3 Sekunden ausschalten und wieder normal starten.
 5. Einen Ordner anlegen, etwa `Dokumente/UV98-backup-2026-11-16`. Sinnvolle Unterordner: `01-original`, `02-calibration`, `03-nor`, `04-settings`, `05-recovery`. Die ursprüngliche CPS-Datei in `01-original` ablegen.
-6. [CPS 0.13.0 für Windows](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r61/UV98-CPS-0.13.0.zip) oder das [R61-Komplettpaket](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r61/R61-RT880-UV98.zip) entpacken. `libunwind.dll` neben `UV98-CPS.exe` belassen. CPS starten, unter **Язык / Language / Sprache** die Option **Deutsch** wählen und **Sicherungen** öffnen. Den tatsächlichen COM-Port über **Liste aktualisieren → Verfügbare Ports** wählen. Portnummern in älteren Screenshots und Protokollen können abweichen.
+6. [CPS 0.13.0 für Windows](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62/UV98-CPS-0.13.0.zip) oder das [R62-Komplettpaket](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62/R62-RT880-UV98.zip) entpacken. `libunwind.dll` neben `UV98-CPS.exe` belassen. CPS starten, unter **Язык / Language / Sprache** die Option **Deutsch** wählen und **Sicherungen** öffnen. Den tatsächlichen COM-Port über **Liste aktualisieren → Verfügbare Ports** wählen. Portnummern in älteren Screenshots und Protokollen können abweichen.
 
 Die Sprachwahl ist stets in der Symbolleiste sichtbar. Alle acht Reiter und bereits angezeigte Statusmeldungen wechseln sofort die Sprache. Ungespeicherte Änderungen bleiben erhalten. CPS speichert die Sprachwahl im Windows-Benutzerprofil. Titel und Filter der Dateidialoge folgen der CPS-Sprache. Die Standardschaltflächen folgen der Windows-Sprache.
 
@@ -88,11 +88,11 @@ Die Datei mit dem Namen `RT-880_Upgrade_V1_16_250915.bin` im Ordner `recovery` n
 
 ## 4. Kompatibilität vor dem Flashen prüfen
 
-R61 ist für das untersuchte AT32F423-Platinenprofil vorgesehen. Vor dem Flashen die Platinenrevision prüfen. Die öffentlichen R61-BINs enthalten einen Nullwert für den Kalibrierungs-Hash. CPS setzt den Hash des eigenen Geräts ein, wenn es das persönliche Image aus der Sicherung vorbereitet.
+R62 ist für das untersuchte AT32F423-Platinenprofil vorgesehen. Vor dem Flashen die Platinenrevision prüfen. Die öffentlichen R62-BINs enthalten einen Nullwert für den Kalibrierungs-Hash. CPS setzt den Hash des eigenen Geräts ein, wenn es das persönliche Image aus der Sicherung vorbereitet.
 
 Für eine bestätigte kompatible Platine eine persönliche BIN vorbereiten. **Ein Rust-Compiler wird dafür nicht benötigt.**
 
-1. Die ursprüngliche R61-BIN für die gewünschte Sprache aus dem Ordner `firmware` des Komplettpakets wählen oder separat herunterladen. [RU](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r61/UV98-r61-ru.bin) · [EN](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r61/UV98-r61-en.bin) · [DE](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r61/UV98-r61-de.bin) Die Datei in CPS unter **Firmware → BIN auswählen…** öffnen. Für eine kompatible ursprüngliche Anwendungs-BIN mit Kalibrierprofil ist der Versionskatalog optional.
+1. Die ursprüngliche R62-BIN für die gewünschte Sprache aus dem Ordner `firmware` des Komplettpakets wählen oder separat herunterladen. [RU](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62/UV98-r62-ru.bin) · [EN](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62/UV98-r62-en.bin) · [DE](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62/UV98-r62-de.bin) Die Datei in CPS unter **Firmware → BIN auswählen…** öffnen. Für eine kompatible ursprüngliche Anwendungs-BIN mit Kalibrierprofil ist der Versionskatalog optional.
 2. **Image für mein Funkgerät vorbereiten…** anklicken.
 3. **`manifest.json` der vollständigen 4-MiB-NOR-Sicherung** auswählen, die mit „Einstellungsspeicher lesen (4 MiB)“ erstellt wurde. Das Manifest auswählen, nicht `storage-address-space.bin` selbst. Eine reine Kalibrierungssicherung reicht nicht aus.
 4. Einen übergeordneten Ordner für neue Images wählen, etwa `Dokumente/UV98-personal`. CPS erstellt darin ein neues Verzeichnis `UV98-personal-…`.
@@ -103,7 +103,7 @@ CPS prüft den Status der zwei Lesevorgänge, Größen und SHA256-Werte der Sich
 
 Der Katalog enthält den SHA256-Wert der persönlichen BIN sowie Personalisierungsdaten im Schema 2 mit den Hashes von Quelle und Sicherung. CPS prüft Aufbau und Integrität der Datei. Quelle der Version, Herausgeber und Platinenrevision separat bestätigen.
 
-Wird die Vorbereitung abgelehnt, die Auswahl prüfen. Erforderlich sind die vollständige NOR-Sicherung des eigenen Geräts mit zwei übereinstimmenden Lesevorgängen und die ursprüngliche R61-BIN. Das Originalmanifest bei den Dateien der Sicherung aufbewahren.
+Wird die Vorbereitung abgelehnt, die Auswahl prüfen. Erforderlich sind die vollständige NOR-Sicherung des eigenen Geräts mit zwei übereinstimmenden Lesevorgängen und die ursprüngliche R62-BIN. Das Originalmanifest bei den Dateien der Sicherung aufbewahren.
 
 Erst nach erfolgreicher Vorbereitung, bestätigter Platinenkompatibilität und Sicherung der geprüften Daten sowie der richtigen Werks-BIN an zwei Orten fortfahren.
 
@@ -116,13 +116,13 @@ Erst nach erfolgreicher Vorbereitung, bestätigter Platinenkompatibilität und S
 5. Auf die ausdrückliche Abschlussmeldung warten. Während des Schreibens weder ausschalten noch das Kabel abziehen oder CPS schließen.
 6. Nach Abschluss für 3 Sekunden ausschalten und **ohne PTT** starten. Anzeige, Tasten und Empfang prüfen. Das Vorgangsprotokoll aufbewahren.
 
-**Anzeigesprache.** Vor dem Flashen die BIN für die gewünschte Sprache wählen. Jede R61-BIN enthält eine Anzeigesprache. Die CPS-Sprache wird getrennt in der Symbolleiste gewählt.
+**Anzeigesprache.** Vor dem Flashen die BIN für die gewünschte Sprache wählen. Jede R62-BIN enthält eine Anzeigesprache. Die CPS-Sprache wird getrennt in der Symbolleiste gewählt.
 
 In der Standardbelegung fordert die obere PTT eine Sendung über A an, die untere über B. Der grüne Rahmen markiert den Empfang, der rote TX-Rahmen hat Vorrang. Ein großes rotes **L**, gelbes **M** oder grünes **H** zeigt die eingestellte Leistung des sendenden VFOs, auch wenn B sendet und A ausgewählt ist. Das Gerät speichert die Leistung getrennt für A und B. Bei leerem Journal steht sie auf beiden VFOs auf LOW. Das Akkusymbol zeigt den ungefähren Stand mit bis zu vier Balken und die Spannung in Schritten von 0,1 V (`--.-V`, wenn kein Messwert verfügbar ist). [Nachweise zur unteren PTT](../research/r37/ptt.md)
 
 Bootloader-Bestätigungen belegen die Dateiübertragung. Start, Empfang, beide PTT-Tasten bei kurzem Druck, Relaisantwort und Zonenscan am Funkgerät prüfen.
 
-Unter **SYSTEM / TX → ÜBER FIRMWARE** und in der Kopfzeile des Menüs steht **R61**.
+Unter **SYSTEM / TX → ÜBER FIRMWARE** und in der Kopfzeile des Menüs steht **R62**.
 
 ### Einstellungen speichern
 
