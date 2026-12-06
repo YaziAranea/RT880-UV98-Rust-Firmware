@@ -9,10 +9,12 @@
 .syntax unified
 .thumb
 .macro diag_load reg, value
-    /* MOVW zero-extends the immediate without changing flags. */
-    movw \reg, #(\value & 0xffff)
+    /* Repeated full-width addresses share a read-only literal per section.
+     * Both forms preserve flags and run before RAM initialization. */
     .if ((\value >> 16) & 0xffff) != 0
-        movt \reg, #((\value >> 16) & 0xffff)
+        ldr \reg, =(\value)
+    .else
+        movw \reg, #(\value & 0xffff)
     .endif
 .endm
 
@@ -207,6 +209,7 @@ __diag_uart_frame:
     ldr r3, [r0, #20]
     bx r3
 .size __diag_uart_frame, . - __diag_uart_frame
+.ltorg
 
 /* Result r3=rounded USART DIV. Accept direct HICK, or exact known HICK PLL
  * parameters (48 or 96 MHz); AHB/APB2 prescalers decoded per vendor CRM tables.
@@ -369,3 +372,4 @@ __diag_uart_byte:
 .Lbyte_return:
     bx r3
 .size __diag_uart_byte, . - __diag_uart_byte
+.ltorg

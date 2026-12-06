@@ -622,6 +622,7 @@ __diag_terminal_fail_stop:
     diag_frame 0xe1ff0000, 3, 0, 1, 0xe000ed28, 1, 0xe000ed2c
     b.w .Ldiag_pre_init_fail
 .size __diag_terminal_fail_stop, . - __diag_terminal_fail_stop
+.ltorg
 
 /* Both callers have passed their own identity, clock and GPIO-clock guards.
  * Keep LR intact. r12 bit 0 identifies the terminal path, bit 1 records a
@@ -649,6 +650,7 @@ __diag_rf_off_shared:
     bne.w .Ldiag_early_rf_failure
     b.w .Ldiag_early_rf_done
 .size __diag_rf_off_shared, . - __diag_rf_off_shared
+.ltorg
 
 /* r12[17:16] selects the path after UART initialization. Only the UART
  * ready bit is carried into the existing frame formatters. */
@@ -667,6 +669,7 @@ __diag_uart_init_shared:
     beq.w .Ldiag_terminal_report_uart
     b.w .Ldiag_early_rf_failure_uart
 .size __diag_uart_init_shared, . - __diag_uart_init_shared
+.ltorg
 
 /* The same bounded clock normalization runs before UART in both paths.
  * The original LR is still intact; r12=1 identifies the terminal path. */

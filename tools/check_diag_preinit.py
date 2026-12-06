@@ -803,7 +803,7 @@ def check(path):
                             "unprivileged CPSID behavior is not a physical CPU qualification; rejection path is modeled",
                             "GPIO latch updates are modeled; electrical RF state and PCB identity are not verified",
                             "RF-A24-bit frames and seeded PA/TX bits are a logical decoder, not measured chip readback",
-                            "delay loops are instruction-count bounded; <=50MHz assumption and physical pin timing are not measured",
+                            "delay loops are instruction-count bounded; <=100 MHz runtime assumption and physical pin timing are not measured",
                             "no RAM access holds for the enumerated paths; this is not a general formal proof"],
             "disassembly": [f"{item.address:08x}: {item.mnemonic} {item.op_str}" for item in instructions],
             "terminal_disassembly": [f"{item.address:08x}: {item.mnemonic} {item.op_str}" for item in terminal]}

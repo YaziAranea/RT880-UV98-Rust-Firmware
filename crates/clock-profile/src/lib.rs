@@ -150,7 +150,7 @@ pub mod hardware {
 
     /// Timer-free minimum delay. Does not own/reconfigure SysTick or enable IRQ.
     /// Upper bound must include oscillator tolerance; a nominal rate alone is
-    /// not a guarantee of a 48 MHz physical upper bound. Longer delays are OK
+    /// not a guaranteed physical upper bound. Longer delays are OK
     /// for this contract; it is not a precise clock or scheduling source.
     pub struct CycleDelay {
         upper_hz: NonZeroU32,
