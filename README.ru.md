@@ -8,15 +8,15 @@
 
 [English](README.md) · [Deutsch](README.de.md) · **Русский**
 
-[**Выпуск R60**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r60) · [**Начать здесь — бэкап и установка**](docs/GETTING-STARTED.ru.md)
+[**Выпуск R60-96**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r60-96) · [**Начать здесь — бэкап и установка**](docs/GETTING-STARTED.ru.md)
 
-[**Полный комплект R60 (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60/R60-RT880-UV98.zip) · [**CPS 0.12.0 для Windows (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60/UV98-CPS-0.12.0.zip)
+[**Полный комплект R60-96 (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-96/R60-96-RT880-UV98.zip) · [**CPS 0.12.0 для Windows (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-96/UV98-CPS-0.12.0.zip)
 
-BIN R60 [Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60/UV98-r60-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60/UV98-r60-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60/UV98-r60-de.bin) · [Диагностика PA5 RX-only (ZIP, русский)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip)
+BIN R60-96 [Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-96/UV98-r60-96-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-96/UV98-r60-96-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-96/UV98-r60-96-de.bin) · [Диагностика PA5 RX-only (ZIP, русский)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip)
 
-> **Экспериментальная прошивка для исследованного профиля платы AT32F423.** Сначала проверьте совместимость платы. Перед записью подготовьте в CPS персональный образ R60 по проверенному NOR-бэкапу своей станции. CPS привяжет образ к вашим заводским калибровкам. [Инструкция резервирования и подготовки](docs/GETTING-STARTED.ru.md#4-проверьте-совместимость-перед-прошивкой)
+> **Экспериментальная прошивка для исследованного профиля платы AT32F423.** Сначала проверьте совместимость платы. Перед записью подготовьте в CPS персональный образ R60-96 по проверенному NOR-бэкапу своей станции. CPS привяжет образ к вашим заводским калибровкам. [Инструкция резервирования и подготовки](docs/GETTING-STARTED.ru.md#4-проверьте-совместимость-перед-прошивкой)
 
-R60 сохраняет сетку VFO при автоскане и ждёт свободного приёмника для записи настроек. CPS 0.12.0 показывает доступные каналы зон и переносит профиль оператора между совместимыми прошивками. [Заметки R60](RELEASE-NOTES-R60.md#русский)
+В R60-96 ядро работает на 96 МГц. Пока дисплей занят, прошивка сохраняет последние 16 строк водопада. После смены частоты приёмнику по-прежнему даётся 5 мс. [Заметки R60-96](RELEASE-NOTES-R60-96.md#русский)
 
 ## CPS 0.12.0 для Windows
 
@@ -92,7 +92,7 @@ R60 сохраняет сетку VFO при автоскане и ждёт св
 1. Оставьте стоковую прошивку и сохраните исходный `.880dmf` / `.98pdmf` своей станции.
 2. Через нашу CPS считайте **калибровки**, **4 МиБ NOR** и **секции настроек/каналов**. Каждая операция читает данные дважды и сравнивает их.
 3. Сохраните целые папки снимков и подходящий заводской BIN в двух местах. Публичный комплект не содержит прошивку производителя.
-4. Проверьте совместимость платы, затем подготовьте в CPS персональный образ R60 по проверенному снимку NOR. Компилятор Rust для этого не нужен.
+4. Проверьте совместимость платы, затем подготовьте в CPS персональный образ R60-96 по проверенному снимку NOR. Компилятор Rust для этого не нужен.
 
 В [пошаговой инструкции](docs/GETTING-STARTED.ru.md) указаны кнопки CPS, ожидаемые файлы, проверка результата и откат. **Дамп NOR 4 МиБ не содержит прошивку MCU и загрузчик.**
 

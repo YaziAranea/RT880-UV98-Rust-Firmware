@@ -6,7 +6,7 @@
 
 Diese Anleitung beschreibt die erste Vorbereitung eines UV-98 Plus / der untersuchten RT-880-Plattform. **Die Originaldaten zunächst mit installierter Originalfirmware auslesen. Erst nach der Kompatibilitätsprüfung ein Firmware-Image wählen.** Die Sicherung ist auch ohne Installation der Rust-Firmware möglich.
 
-R60 bietet getrennte BINs für RU, EN und DE. Ein vollständiges Firmware-Update löscht das Einstellungsjournal samt gespeicherter A/B-Position. [Versionsseite](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r60) · [Versionshinweise R60](../RELEASE-NOTES-R60.md#deutsch) · [Sprachtaste einrichten](../RELEASE-NOTES-R57.md#deutsch)
+R60-96 bietet getrennte BINs für RU, EN und DE. Ein vollständiges Firmware-Update löscht das Einstellungsjournal samt gespeicherter A/B-Position. [Versionsseite](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r60-96) · [Versionshinweise R60-96](../RELEASE-NOTES-R60-96.md#deutsch) · [Sprachtaste einrichten](../RELEASE-NOTES-R57.md#deutsch)
 
 Beim Umstieg von R59.2 die gewünschten Einstellungen vor dem Flashen von Hand notieren. Ab R60 kann CPS das Bedienerprofil vor dem nächsten Update sichern und in ein neues persönliches Image für dasselbe Funkgerät übernehmen.
 
@@ -17,7 +17,7 @@ Beim Umstieg von R59.2 die gewünschten Einstellungen vor dem Flashen von Hand n
 3. Mit der originalen CPS für das eigene Modell das Gerät auslesen und die ursprüngliche `.880dmf`- oder `.98pdmf`-Datei speichern. Eine vorhandene Originaldatei wie `999.880dmf` unverändert aufbewahren.
 4. Original-CPS, Radio Tuning Software und andere Programme schließen, die das Kabel verwenden. Vor dem ersten Auslesen mit unserer CPS das Gerät für 3 Sekunden ausschalten und wieder normal starten.
 5. Einen Ordner anlegen, etwa `Dokumente/UV98-backup-2026-11-16`. Sinnvolle Unterordner: `01-original`, `02-calibration`, `03-nor`, `04-settings`, `05-recovery`. Die ursprüngliche CPS-Datei in `01-original` ablegen.
-6. [CPS 0.12.0 für Windows](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60/UV98-CPS-0.12.0.zip) oder das [R60-Komplettpaket](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60/R60-RT880-UV98.zip) entpacken. `libunwind.dll` neben `UV98-CPS.exe` belassen. CPS starten, unter **Язык / Language / Sprache** die Option **Deutsch** wählen und **Sicherungen** öffnen. Den tatsächlichen COM-Port über **Liste aktualisieren → Verfügbare Ports** wählen. Portnummern in älteren Screenshots und Protokollen können abweichen.
+6. [CPS 0.12.0 für Windows](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-96/UV98-CPS-0.12.0.zip) oder das [R60-96-Komplettpaket](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-96/R60-96-RT880-UV98.zip) entpacken. `libunwind.dll` neben `UV98-CPS.exe` belassen. CPS starten, unter **Язык / Language / Sprache** die Option **Deutsch** wählen und **Sicherungen** öffnen. Den tatsächlichen COM-Port über **Liste aktualisieren → Verfügbare Ports** wählen. Portnummern in älteren Screenshots und Protokollen können abweichen.
 
 Die Sprachwahl ist stets in der Symbolleiste sichtbar. Alle acht Reiter und bereits angezeigte Statusmeldungen wechseln sofort die Sprache. Ungespeicherte Änderungen bleiben erhalten. CPS speichert die Sprachwahl im Windows-Benutzerprofil. Titel und Filter der Dateidialoge folgen der CPS-Sprache. Die Standardschaltflächen folgen der Windows-Sprache.
 
@@ -81,11 +81,11 @@ Die Datei mit dem Namen `RT-880_Upgrade_V1_16_250915.bin` im Ordner `recovery` n
 
 ## 4. Kompatibilität vor dem Flashen prüfen
 
-R60 ist für das untersuchte AT32F423-Platinenprofil vorgesehen. Vor dem Flashen die Platinenrevision prüfen. Die öffentlichen R60-BINs enthalten einen Nullwert für den Kalibrierungs-Hash. CPS setzt den Hash des eigenen Geräts ein, wenn es das persönliche Image aus der Sicherung vorbereitet.
+R60-96 ist für das untersuchte AT32F423-Platinenprofil vorgesehen. Vor dem Flashen die Platinenrevision prüfen. Die öffentlichen R60-96-BINs enthalten einen Nullwert für den Kalibrierungs-Hash. CPS setzt den Hash des eigenen Geräts ein, wenn es das persönliche Image aus der Sicherung vorbereitet.
 
 Für eine bestätigte kompatible Platine eine persönliche BIN vorbereiten. **Ein Rust-Compiler wird dafür nicht benötigt.**
 
-1. Die ursprüngliche R60-BIN für die gewünschte Sprache aus dem Ordner `firmware` des Komplettpakets wählen oder separat herunterladen. [RU](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60/UV98-r60-ru.bin) · [EN](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60/UV98-r60-en.bin) · [DE](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60/UV98-r60-de.bin) Die Datei in CPS unter **Firmware → BIN auswählen…** öffnen. Für eine kompatible ursprüngliche Anwendungs-BIN mit Kalibrierprofil ist der Versionskatalog optional.
+1. Die ursprüngliche R60-96-BIN für die gewünschte Sprache aus dem Ordner `firmware` des Komplettpakets wählen oder separat herunterladen. [RU](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-96/UV98-r60-96-ru.bin) · [EN](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-96/UV98-r60-96-en.bin) · [DE](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r60-96/UV98-r60-96-de.bin) Die Datei in CPS unter **Firmware → BIN auswählen…** öffnen. Für eine kompatible ursprüngliche Anwendungs-BIN mit Kalibrierprofil ist der Versionskatalog optional.
 2. **Image für mein Funkgerät vorbereiten…** anklicken.
 3. **`manifest.json` der vollständigen 4-MiB-NOR-Sicherung** auswählen, die mit „Einstellungsspeicher lesen (4 MiB)“ erstellt wurde. Das Manifest auswählen, nicht `storage-address-space.bin` selbst. Eine reine Kalibrierungssicherung reicht nicht aus.
 4. Einen übergeordneten Ordner für neue Images wählen, etwa `Dokumente/UV98-personal`. CPS erstellt darin ein neues Verzeichnis `UV98-personal-…`.
@@ -96,7 +96,7 @@ CPS prüft den Status der zwei Lesevorgänge, Größen und SHA256-Werte der Sich
 
 Der Katalog enthält den SHA256-Wert der persönlichen BIN sowie Personalisierungsdaten im Schema 2 mit den Hashes von Quelle und Sicherung. CPS prüft Aufbau und Integrität der Datei. Quelle der Version, Herausgeber und Platinenrevision separat bestätigen.
 
-Wird die Vorbereitung abgelehnt, die Auswahl prüfen. Erforderlich sind die vollständige NOR-Sicherung des eigenen Geräts mit zwei übereinstimmenden Lesevorgängen und die ursprüngliche R60-BIN. Das Originalmanifest bei den Dateien der Sicherung aufbewahren.
+Wird die Vorbereitung abgelehnt, die Auswahl prüfen. Erforderlich sind die vollständige NOR-Sicherung des eigenen Geräts mit zwei übereinstimmenden Lesevorgängen und die ursprüngliche R60-96-BIN. Das Originalmanifest bei den Dateien der Sicherung aufbewahren.
 
 Erst nach erfolgreicher Vorbereitung, bestätigter Platinenkompatibilität und Sicherung der geprüften Daten sowie der richtigen Werks-BIN an zwei Orten fortfahren.
 
@@ -109,13 +109,13 @@ Erst nach erfolgreicher Vorbereitung, bestätigter Platinenkompatibilität und S
 5. Auf die ausdrückliche Abschlussmeldung warten. Während des Schreibens weder ausschalten noch das Kabel abziehen oder CPS schließen.
 6. Nach Abschluss für 3 Sekunden ausschalten und **ohne PTT** starten. Anzeige, Tasten und Empfang prüfen. Das Vorgangsprotokoll aufbewahren.
 
-**Anzeigesprache.** Vor dem Flashen die BIN für die gewünschte Sprache wählen. Jede R60-BIN enthält eine Anzeigesprache. Die CPS-Sprache wird getrennt in der Symbolleiste gewählt.
+**Anzeigesprache.** Vor dem Flashen die BIN für die gewünschte Sprache wählen. Jede R60-96-BIN enthält eine Anzeigesprache. Die CPS-Sprache wird getrennt in der Symbolleiste gewählt.
 
 In der Standardbelegung fordert die obere PTT eine Sendung über A an, die untere über B. Der grüne Rahmen markiert den Empfang, der rote TX-Rahmen hat Vorrang. Ein großes rotes **L**, gelbes **M** oder grünes **H** zeigt die eingestellte Leistung des sendenden VFOs, auch wenn B sendet und A ausgewählt ist. Das Gerät speichert die Leistung getrennt für A und B. Bei leerem Journal steht sie auf beiden VFOs auf LOW. Das Akkusymbol zeigt den ungefähren Stand mit bis zu vier Balken und die Spannung in Schritten von 0,1 V (`--.-V`, wenn kein Messwert verfügbar ist). [Nachweise zur unteren PTT](../research/r37/ptt.md)
 
 Bootloader-Bestätigungen belegen die Dateiübertragung. Start, Empfang, beide PTT-Tasten bei kurzem Druck, Relaisantwort und Zonenscan am Funkgerät prüfen.
 
-Unter **SYSTEM / TX → ÜBER FIRMWARE** und in der Kopfzeile des Menüs steht **R60**.
+Unter **SYSTEM / TX → ÜBER FIRMWARE** und in der Kopfzeile des Menüs steht **R60-96**.
 
 ### Einstellungen speichern
 
