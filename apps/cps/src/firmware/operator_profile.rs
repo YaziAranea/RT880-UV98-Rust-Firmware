@@ -41,7 +41,20 @@ fn binding_error() -> LocalizedText {
     )
 }
 
+mod editor;
+pub use editor::ProfileEdits;
+
 impl OperatorProfile {
+    pub fn save_new(&self, path: &Path) -> Result<(), LocalizedText> {
+        let mut file = new_file(path)?;
+        if let Err(error) = durable(&mut file, self.bytes()) {
+            drop(file);
+            let _ = fs::remove_file(path);
+            return Err(error);
+        }
+        Ok(())
+    }
+
     fn parse(bytes: [u8; BYTES]) -> Result<Self, LocalizedText> {
         let (calibration, settings) = format::decode(&bytes).ok_or_else(invalid)?;
         let name = settings.name;
@@ -83,6 +96,17 @@ impl OperatorProfile {
     ) -> Result<(), LocalizedText> {
         require_supported(bytes)?;
         require_blank_journal(bytes)?;
+        // R60-96 also exports V1 but rejects the entire menu on action IDs 18/19.
+        // Match the embedded banner of the three released builds, never the filename.
+        const OLD_BANNER: &[u8] = b"UV98 RUST\x1f04C R60-96";
+        if self.edits()?.has_tone_keys() && bytes.windows(OLD_BANNER.len()).any(|w| w == OLD_BANNER)
+        {
+            return Err(msg!(
+                "R60-96 не принимает меню с клавишами поиска и выбора тона. Измените назначения или выберите R61.",
+                "R60-96 rejects menus with tone shortcuts. Reassign those keys or select R61.",
+                "R60-96 verwirft Menüs mit Ton-Kurzbefehlen. Tasten neu zuweisen oder R61 wählen."
+            ));
+        }
         bytes[JOURNAL_START..].copy_from_slice(&self.journal(calibration)?);
         Ok(())
     }
@@ -336,12 +360,7 @@ pub fn capture(port: &str, path: &Path, cancel: &AtomicBool) -> Result<bool, Loc
         let Some(record) = record.filter(|_| !cancel.load(Ordering::Relaxed)) else {
             return Ok(false);
         };
-        let mut file = new_file(path)?;
-        if let Err(error) = durable(&mut file, record.bytes()) {
-            drop(file);
-            let _ = fs::remove_file(path);
-            return Err(error);
-        }
+        record.save_new(path)?;
         Ok(true)
     }
     #[cfg(not(windows))]
@@ -357,3 +376,8 @@ pub fn capture(port: &str, path: &Path, cancel: &AtomicBool) -> Result<bool, Loc
 
 #[cfg(test)]
 pub(super) mod tests;
+
+#[cfg(test)]
+pub(crate) fn sample_profile() -> OperatorProfile {
+    OperatorProfile::parse(tests::record([9; 32], None)).unwrap()
+}

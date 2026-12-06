@@ -1,0 +1,514 @@
+//! Offline profile editor. A draft never edits the selected BIN or opens COM.
+use super::*;
+use firmware::operator_profile::{OperatorProfile, ProfileEdits};
+use uv98_handheld_ui_state::controller::{
+    ShortcutAction, SpectrumCapture, SpectrumModulation, SHORTCUT_ACTIONS, SPECTRUM_INTERVALS,
+    STEP_10HZ,
+};
+
+pub(super) struct Editor {
+    source: OperatorProfile,
+    path: PathBuf,
+    draft: ProfileEdits,
+    keys: bool,
+    error: Option<LocalizedText>,
+}
+
+fn action_name(action: ShortcutAction, lang: Language) -> &'static str {
+    use ShortcutAction::*;
+    #[allow(unreachable_patterns)] // VoiceCall exists only when Cargo unifies voice-keyer features.
+    match action {
+        None => tr!(lang, "Нет", "None", "Keine"),
+        Power => tr!(lang, "Мощность", "Power", "Leistung"),
+        Monitor => "Monitor",
+        Scan => tr!(lang, "Сканирование", "Scan", "Suchlauf"),
+        Reverse => tr!(lang, "Реверс", "Reverse", "Umkehr"),
+        Mode => "VFO / MR",
+        Step => tr!(lang, "Шаг", "Step", "Schritt"),
+        Channels => tr!(lang, "Каналы", "Channels", "Kanäle"),
+        Keys => tr!(lang, "Клавиши", "Keys", "Tasten"),
+        Lock => tr!(lang, "Блокировка", "Key lock", "Tastensperre"),
+        Modulation => tr!(lang, "Модуляция", "Modulation", "Modulation"),
+        Zones => tr!(lang, "Зоны", "Zones", "Zonen"),
+        SwitchSlot => "A / B",
+        Spectrum => tr!(lang, "Спектр", "Spectrum", "Spektrum"),
+        Crossband => "Crossband",
+        DualWatch => "Dual Watch",
+        Cb => "CB",
+        RxToneSearch => tr!(
+            lang,
+            "Поиск RX · CTCSS/DCS",
+            "RX scan · CTCSS/DCS",
+            "RX-Suche · CTCSS/DCS"
+        ),
+        TxTone => tr!(
+            lang,
+            "Тон TX · CTCSS (VFO)",
+            "TX tone · CTCSS (VFO)",
+            "TX-Ton · CTCSS (VFO)"
+        ),
+        _ => tr!(lang, "Голосовая фраза", "Voice clip", "Sprachclip"),
+    }
+}
+
+impl Editor {
+    fn shortcuts(&mut self, ui: &mut egui::Ui, lang: Language, image_key: Option<u8>) {
+        let inherit = tr!(lang, "Из BIN", "From BIN", "Aus BIN");
+        let off = tr!(lang, "Выкл.", "Off", "Aus");
+        egui::ComboBox::from_label(tr!(lang, "Голосовая фраза", "Voice clip", "Sprachclip"))
+            .selected_text(match self.draft.voice {
+                None => inherit.to_owned(),
+                Some(None) => off.to_owned(),
+                Some(Some(digit)) => digit.to_string(),
+            })
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.draft.voice, None, inherit);
+                ui.selectable_value(&mut self.draft.voice, Some(None), off);
+                for digit in 0..=9 {
+                    ui.selectable_value(
+                        &mut self.draft.voice,
+                        Some(Some(digit)),
+                        digit.to_string(),
+                    );
+                }
+            });
+        let voice = self.draft.voice_key(image_key);
+        if let Some(digit) = voice {
+            ui.colored_label(
+                WARNING,
+                trf!(
+                    lang,
+                    "На клавише {} голосовая фраза имеет приоритет.",
+                    "The voice clip takes priority on key {}.",
+                    "Der Sprachclip hat auf Taste {} Vorrang.",
+                    digit
+                ),
+            );
+        }
+        egui::Grid::new("profile_keys")
+            .num_columns(4)
+            .spacing([10.0, 6.0])
+            .show(ui, |ui| {
+                for (i, binding) in self.draft.bindings.iter_mut().enumerate() {
+                    let digit = ((i + 1) % 10) as u8;
+                    ui.colored_label(
+                        if voice == Some(digit) {
+                            WARNING
+                        } else {
+                            ACCENT
+                        },
+                        digit.to_string(),
+                    );
+                    egui::ComboBox::from_id_salt(("profile_key", digit))
+                        .width(204.0)
+                        .selected_text(action_name(*binding, lang))
+                        .show_ui(ui, |ui| {
+                            for action in SHORTCUT_ACTIONS {
+                                if action as u8 != 17 {
+                                    ui.selectable_value(binding, action, action_name(action, lang));
+                                }
+                            }
+                        });
+                    if i % 2 == 1 {
+                        ui.end_row();
+                    }
+                }
+            });
+    }
+
+    fn spectrum(&mut self, ui: &mut egui::Ui, lang: Language) {
+        let d = &mut self.draft;
+        let unit = tr!(lang, "кГц", "kHz", "kHz");
+        ui.label(tr!(lang, "Режим приёма", "Capture mode", "Empfangsmodus"));
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut d.capture, SpectrumCapture::Audio, "RX");
+            ui.selectable_value(
+                &mut d.capture,
+                SpectrumCapture::Sweep,
+                tr!(lang, "Обзор", "Sweep", "Sweep"),
+            );
+            ui.selectable_value(
+                &mut d.capture,
+                SpectrumCapture::Interleaved,
+                tr!(lang, "RX + обзор", "RX + sweep", "RX + Sweep"),
+            );
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(tr!(lang, "Модуляция", "Modulation", "Modulation"));
+            ui.selectable_value(
+                &mut d.modulation,
+                SpectrumModulation::Auto,
+                tr!(lang, "Авто", "Auto", "Auto"),
+            );
+            ui.selectable_value(&mut d.modulation, SpectrumModulation::Am, "AM");
+            ui.selectable_value(&mut d.modulation, SpectrumModulation::Fm, "FM");
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(tr!(lang, "Точки", "Points", "Messpunkte"));
+            for (i, n) in SPECTRUM_INTERVALS.iter().enumerate() {
+                ui.selectable_value(&mut d.span, i as u8, (n + 1).to_string());
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(tr!(lang, "Шаг, кГц", "Step, kHz", "Schritt, kHz"));
+            for (i, n) in STEP_10HZ.iter().enumerate() {
+                ui.selectable_value(&mut d.step, i as u8, (f64::from(*n) / 100.0).to_string());
+            }
+        });
+        let width = u32::from(SPECTRUM_INTERVALS[d.span as usize]) * STEP_10HZ[d.step as usize];
+        ui.colored_label(
+            ACCENT,
+            trf!(
+                lang,
+                "Полоса обзора {} {}",
+                "Sweep span {} {}",
+                "Sweep-Breite {} {}",
+                f64::from(width) / 100.0,
+                unit
+            ),
+        );
+        ui.add(egui::Slider::new(&mut d.trigger, 4..=96).text(tr!(
+            lang,
+            "Порог",
+            "Trigger",
+            "Schwelle"
+        )));
+    }
+}
+
+impl FirmwarePane {
+    pub(super) fn open_editor(&mut self) {
+        self.armed = false;
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter(
+                tr!(
+                    self.language,
+                    "Профиль настроек",
+                    "Operator profile",
+                    "Bedienprofil"
+                ),
+                &["uv98profile"],
+            )
+            .pick_file()
+        else {
+            return;
+        };
+        match OperatorProfile::read(&path).and_then(|source| {
+            Ok(Editor {
+                draft: source.edits()?,
+                source,
+                path,
+                keys: false,
+                error: None,
+            })
+        }) {
+            Ok(editor) => self.editor = Some(editor),
+            Err(error) => {
+                self.error = true;
+                self.message = error;
+            }
+        }
+    }
+
+    pub(super) fn show_editor(&mut self, ctx: &egui::Context, other_busy: bool) {
+        let Some(mut editor) = self.editor.take() else {
+            return;
+        };
+        let lang = self.language;
+        let image_key = self
+            .image
+            .as_ref()
+            .and_then(|i| i.voice_config())
+            .and_then(|v| v.key);
+        let ready = !self.preview && !other_busy && !self.busy() && !self.has_voice_edits();
+        let can_prepare = ready
+            && self
+                .image
+                .as_ref()
+                .is_some_and(PreparedImage::can_restore_operator_profile);
+        let mut save = false;
+        let mut prepare = false;
+        let mut close = false;
+        egui::Modal::new(egui::Id::unique("profile_editor")).show(ctx, |ui| {
+            ui.set_width(516.0);
+            ui.heading(tr!(
+                lang,
+                "Профиль рации",
+                "Radio profile",
+                "Funkgeräteprofil"
+            ));
+            ui.small(
+                editor
+                    .path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy(),
+            );
+            ui.horizontal(|ui| {
+                ui.selectable_value(
+                    &mut editor.keys,
+                    false,
+                    tr!(lang, "Спектр", "Spectrum", "Spektrum"),
+                );
+                ui.selectable_value(
+                    &mut editor.keys,
+                    true,
+                    tr!(lang, "Долгие нажатия", "Long presses", "Langdruck"),
+                );
+            });
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .max_height(262.0)
+                .show(ui, |ui| {
+                    if editor.keys {
+                        editor.shortcuts(ui, lang, image_key);
+                    } else {
+                        editor.spectrum(ui, lang);
+                    }
+                });
+            ui.separator();
+            if editor.draft.has_tone_keys() {
+                ui.colored_label(
+                    WARNING,
+                    tr!(
+                        lang,
+                        "Для клавиш тона нужна R60-150A или R61. R60-96 отклонит всё меню.",
+                        "Tone keys need R60-150A or R61. R60-96 rejects the entire menu.",
+                        "Ton-Tasten erfordern R60-150A oder R61. R60-96 verwirft das ganze Menü."
+                    ),
+                );
+            }
+            ui.small(if can_prepare {
+                tr!(
+                    lang,
+                    "Для применения подготовьте BIN с manifest.json и прошейте его отдельно.",
+                    "To apply, prepare a BIN with manifest.json and flash it separately.",
+                    "Zum Anwenden BIN mit manifest.json erstellen und separat flashen."
+                )
+            } else {
+                tr!(
+                    lang,
+                    "Для подготовки образа сначала выберите исходный BIN с поддержкой профиля.",
+                    "To prepare an image, first select a profile-compatible source BIN.",
+                    "Zuerst eine Quell-BIN mit Profilunterstützung auswählen."
+                )
+            });
+            if let Some(error) = &editor.error {
+                ui.colored_label(ERROR, error.as_str(lang));
+            }
+            ui.horizontal_wrapped(|ui| {
+                save = ui
+                    .add_enabled(
+                        ready,
+                        egui::Button::new(tr!(
+                            lang,
+                            "Сохранить копию…",
+                            "Save a copy…",
+                            "Kopie speichern…"
+                        )),
+                    )
+                    .clicked();
+                prepare = ui
+                    .add_enabled(
+                        can_prepare,
+                        egui::Button::new(tr!(
+                            lang,
+                            "Подготовить BIN…",
+                            "Prepare BIN…",
+                            "BIN erstellen…"
+                        )),
+                    )
+                    .clicked();
+                close = ui
+                    .button(tr!(lang, "Отмена", "Cancel", "Abbrechen"))
+                    .clicked();
+            });
+        });
+        if close {
+            return;
+        }
+        if save || prepare {
+            editor.error = None;
+            match editor.source.edited(editor.draft) {
+                Err(error) => editor.error = Some(error),
+                Ok(profile) if save => {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter(
+                            tr!(lang, "Профиль настроек", "Operator profile", "Bedienprofil"),
+                            &["uv98profile"],
+                        )
+                        .set_file_name("edited.uv98profile")
+                        .save_file()
+                    {
+                        match profile.save_new(&path) {
+                            Err(error) => editor.error = Some(error),
+                            Ok(()) => {
+                                self.error = false;
+                                self.message = msgf!(
+                                    "Копия сохранена в {}. Рация и BIN не изменены.",
+                                    "Saved a copy to {}. Radio and BIN unchanged.",
+                                    "Kopie in {} gespeichert. Funkgerät und BIN unverändert.",
+                                    path.display()
+                                );
+                                return;
+                            }
+                        }
+                    }
+                }
+                Ok(profile) => {
+                    if let Some(source) = self.image.clone() {
+                        if self.prepare_operator_image(source, Some(profile)) {
+                            return;
+                        }
+                        if self.error {
+                            editor.error = Some(self.message.clone());
+                        }
+                    }
+                }
+            }
+        }
+        self.editor = Some(editor);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn editor_renders_both_tabs_in_every_language_without_arming() {
+    use crate::ui_language_tests::collect_text;
+    for lang in Language::ALL {
+        for keys in [false, true] {
+            let mut pane = super::tests::pane_without_file_or_port();
+            pane.set_language(lang);
+            let source = firmware::operator_profile::sample_profile();
+            let draft = source.edits().unwrap();
+            let mut draft_with_keys = draft;
+            draft_with_keys.bindings[0] = ShortcutAction::RxToneSearch;
+            draft_with_keys.bindings[9] = ShortcutAction::TxTone;
+            pane.editor = Some(Editor {
+                source,
+                path: "test.uv98profile".into(),
+                draft: draft_with_keys,
+                keys,
+                error: None,
+            });
+            let ctx = egui::Context::default();
+            crate::configure_style(&ctx);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(940.0, 640.0),
+                )),
+                ..Default::default()
+            };
+            let mut texts = Vec::new();
+            for _ in 0..3 {
+                let mut frame = ctx.run_ui(input.clone(), |ui| pane.show_editor(ui.ctx(), false));
+                frame.textures_delta.clear();
+                texts.clear();
+                for item in frame.shapes {
+                    collect_text(&item.shape, &mut texts);
+                }
+            }
+            let text = texts.join(" ");
+            assert!(text.contains("R60-96"), "{text}");
+            assert!(
+                text.contains(tr!(
+                    lang,
+                    "Сохранить копию",
+                    "Save a copy",
+                    "Kopie speichern"
+                )),
+                "{text}"
+            );
+            if keys {
+                assert!(
+                    text.contains("CTCSS/DCS") && text.contains("CTCSS (VFO)"),
+                    "{text}"
+                );
+            } else {
+                assert!(
+                    text.contains(tr!(lang, "Полоса обзора", "Sweep span", "Sweep-Breite")),
+                    "{text}"
+                );
+            }
+            assert_eq!(pane.editor.as_ref().unwrap().draft, draft_with_keys);
+            assert!(!pane.busy() && !pane.armed);
+            assert!(pane.start(&ctx, false).is_err());
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn clicks_change_sweep_and_digit_zero_without_touching_the_source() {
+    use egui::{Event, PointerButton, Pos2};
+    let mut pane = super::tests::pane_without_file_or_port();
+    pane.set_language(Language::English);
+    let source = firmware::operator_profile::sample_profile();
+    let mut draft = source.edits().unwrap();
+    let original = draft;
+    draft.capture = SpectrumCapture::Audio;
+    draft.bindings[9] = ShortcutAction::TxTone;
+    pane.editor = Some(Editor {
+        source,
+        path: "radio.uv98profile".into(),
+        draft,
+        keys: false,
+        error: None,
+    });
+    let ctx = egui::Context::default();
+    crate::configure_style(&ctx);
+    let mut frame = |events: Vec<Event>| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                Pos2::ZERO,
+                egui::vec2(940.0, 640.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut result = ctx.run_ui(input, |ui| pane.show_editor(ui.ctx(), false));
+        result.textures_delta.clear();
+        result
+            .shapes
+            .into_iter()
+            .filter_map(|item| match item.shape {
+                egui::epaint::Shape::Text(t) => Some((
+                    t.galley.text().to_owned(),
+                    t.visual_bounding_rect().center(),
+                )),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut click = |label: &str| {
+        frame(vec![]);
+        frame(vec![]);
+        let items = frame(vec![]);
+        let pos = items
+            .iter()
+            .rev()
+            .find(|(text, _)| text == label)
+            .unwrap_or_else(|| panic!("{label}: {items:?}"))
+            .1;
+        frame(vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame(vec![Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            }]);
+        }
+    };
+    click("RX + sweep");
+    click("Long presses");
+    click("TX tone · CTCSS (VFO)");
+    click("Monitor");
+    draft.capture = SpectrumCapture::Interleaved;
+    draft.bindings[9] = ShortcutAction::Monitor;
+    let editor = pane.editor.unwrap();
+    assert_eq!(editor.draft, draft);
+    assert_eq!(editor.source.edits().unwrap(), original);
+    assert!(!pane.armed);
+}

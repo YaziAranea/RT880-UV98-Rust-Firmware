@@ -179,6 +179,48 @@ fn operator_profile_personalization_requires_same_device_and_verifies_seed_on_re
     assert!(prepare_selected(&prepared.path, None).is_err());
     fs::write(&sidecar_profile, profile_bytes).unwrap();
 
+    // Exercise the same save, reload and preparation path used by the offline editor.
+    use uv98_handheld_ui_state::controller::{ShortcutAction, SpectrumCapture};
+    let mut draft = profile.edits().unwrap();
+    draft.bindings[0] = ShortcutAction::RxToneSearch;
+    draft.bindings[9] = ShortcutAction::TxTone;
+    draft.capture = SpectrumCapture::Interleaved;
+    draft.trigger = 57;
+    let edited = profile.edited(draft).unwrap();
+    assert!(edited.save_new(&record_path).is_err());
+    assert_eq!(fs::read(&record_path).unwrap(), profile_bytes);
+    let mut legacy = source.clone();
+    let banner = b"UV98 RUST\x1f04C R60-96";
+    legacy[1500..1500 + banner.len()].copy_from_slice(banner);
+    assert!(edited.restore(&mut legacy, &digest).is_err());
+    assert_eq!(&legacy[erased_tail..], &source[erased_tail..]);
+    profile.restore(&mut legacy, &digest).unwrap();
+    let copy = fixture.root.join("edited.uv98profile");
+    edited.save_new(&copy).unwrap();
+    let saved = operator_profile::OperatorProfile::read(&copy).unwrap();
+    assert_eq!(saved.edits().unwrap(), draft);
+    let installed = personalize_with_operator(
+        &fixture.source,
+        &fixture.manifest,
+        &fixture.root.join("edited"),
+        Some(&saved),
+    )
+    .unwrap();
+    let reopened = prepare_selected(&installed.path, None).unwrap();
+    assert!(reopened.operator_profile_installed && reopened.revalidate().is_ok());
+    assert_eq!(
+        fs::read(reopened.path.with_file_name(operator_profile::FILE_NAME)).unwrap(),
+        saved.bytes()
+    );
+    assert_ne!(
+        &reopened.bytes[erased_tail..],
+        &prepared.bytes[erased_tail..]
+    );
+    assert_eq!(
+        &reopened.bytes[..erased_tail],
+        &prepared.bytes[..erased_tail]
+    );
+
     let mut tampered = prepared.bytes;
     tampered[IMAGE_BYTES - 1] ^= 1;
     fs::write(&prepared.path, &tampered).unwrap();

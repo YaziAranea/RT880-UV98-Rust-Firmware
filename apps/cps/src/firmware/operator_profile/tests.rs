@@ -132,3 +132,98 @@ fn supported_image_requires_complete_reset_instruction_before_journal() {
         assert_eq!(require_supported(&image).is_ok(), allowed);
     }
 }
+
+#[test]
+fn all_long_keys_match_the_firmware_and_preserve_unrelated_bytes() {
+    use uv98_handheld_ui_state::controller::SHORTCUT_ACTIONS;
+    let input = record([7; 32], None);
+    let original = OperatorProfile::parse(input).unwrap();
+    assert_eq!(original.edits().unwrap().voice_key(Some(3)), None);
+    assert_eq!(
+        original.edited(original.edits().unwrap()).unwrap().bytes(),
+        &input
+    );
+    for digit in 0..=9 {
+        for action in SHORTCUT_ACTIONS {
+            if action as u8 == 17 {
+                continue;
+            }
+            let mut controller = Controller::new(&[0; 128], DEFAULT_FREQUENCY_10HZ);
+            assert!(controller.set_binding(digit, action));
+            let mut draft = original.edits().unwrap();
+            draft.bindings[((digit + 9) % 10) as usize] = action;
+            let updated = original.edited(draft).unwrap();
+            assert_eq!(
+                updated.bytes(),
+                &record([7; 32], Some(controller.menu_preferences([2, 6])))
+            );
+        }
+    }
+}
+
+#[test]
+fn spectrum_limits_crc_and_voice_precedence() {
+    use uv98_handheld_ui_state::controller::{SpectrumCapture, SpectrumModulation};
+    let mut original = OperatorProfile::parse(record([8; 32], None)).unwrap();
+    original.settings.voice_shortcut = Some(Some(0));
+    assert_eq!(original.edits().unwrap().voice_key(Some(1)), Some(0));
+    original.settings.voice_shortcut = None;
+    assert_eq!(original.edits().unwrap().voice_key(Some(1)), Some(1));
+    let mut d = original.edits().unwrap();
+    for span in 0..5 {
+        for step in 0..6 {
+            for trigger in [4, 37, 96] {
+                for capture in [
+                    SpectrumCapture::Audio,
+                    SpectrumCapture::Sweep,
+                    SpectrumCapture::Interleaved,
+                ] {
+                    for modulation in [
+                        SpectrumModulation::Auto,
+                        SpectrumModulation::Am,
+                        SpectrumModulation::Fm,
+                    ] {
+                        d = ProfileEdits {
+                            span,
+                            step,
+                            trigger,
+                            capture,
+                            modulation,
+                            ..d
+                        };
+                        let result = original.edited(d).unwrap();
+                        assert_eq!(result.edits().unwrap(), d);
+                        assert_eq!(result.edits().unwrap().voice_key(Some(2)), Some(2));
+                        assert_eq!(&result.bytes()[72..107], &original.bytes()[72..107]);
+                        assert_eq!(&result.bytes()[112..152], &original.bytes()[112..152]);
+                    }
+                }
+            }
+        }
+    }
+    for bad in [
+        ProfileEdits { span: 5, ..d },
+        ProfileEdits { step: 6, ..d },
+        ProfileEdits { trigger: 3, ..d },
+        ProfileEdits { trigger: 97, ..d },
+    ] {
+        assert!(original.edited(bad).is_err());
+    }
+    let mut corrupt = *original.edited(d).unwrap().bytes();
+    corrupt[107] ^= 1;
+    assert!(OperatorProfile::parse(corrupt).is_err());
+}
+
+#[test]
+fn voice_override_roundtrips_without_replacing_key_bindings() {
+    let source = OperatorProfile::parse(record([1; 32], None)).unwrap();
+    let mut d = source.edits().unwrap();
+    for key in [None, Some(None), Some(Some(0)), Some(Some(9))] {
+        d.voice = key;
+        let saved = source.edited(d).unwrap();
+        assert_eq!(saved.edits().unwrap(), d);
+        assert_eq!(&saved.bytes()[64..152], &source.bytes()[64..152]);
+    }
+    d.voice = Some(Some(10));
+    assert!(source.edited(d).is_err());
+}

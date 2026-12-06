@@ -15,6 +15,7 @@ const WARNING: Color32 = Color32::from_rgb(245, 190, 100);
 const ERROR: Color32 = Color32::from_rgb(255, 172, 133);
 
 mod operator_profile;
+mod profile_editor;
 mod voice;
 
 enum Event {
@@ -25,6 +26,7 @@ enum Event {
 pub struct FirmwarePane {
     image: Option<PreparedImage>,
     voice: voice::VoiceImport,
+    editor: Option<profile_editor::Editor>,
     operator_capture: Option<operator_profile::CaptureJob>,
     selected_path: Option<PathBuf>,
     port: String,
@@ -51,6 +53,7 @@ impl Default for FirmwarePane {
         let mut pane = Self {
             image: None,
             voice: Default::default(),
+            editor: None,
             operator_capture: None,
             selected_path: None,
             port: String::new(),
@@ -212,6 +215,16 @@ impl FirmwarePane {
         } else {
             None
         };
+        self.prepare_operator_image(source, operator);
+    }
+
+    fn prepare_operator_image(
+        &mut self,
+        source: PreparedImage,
+        operator: Option<firmware::operator_profile::OperatorProfile>,
+    ) -> bool {
+        let lang = self.language;
+        self.armed = false;
         let Some(manifest) = rfd::FileDialog::new()
             .set_title(tr!(
                 lang,
@@ -227,7 +240,7 @@ impl FirmwarePane {
             ), &["json"])
             .pick_file()
         else {
-            return;
+            return false;
         };
         let Some(parent) = rfd::FileDialog::new()
             .set_title(tr!(
@@ -238,7 +251,7 @@ impl FirmwarePane {
             ))
             .pick_folder()
         else {
-            return;
+            return false;
         };
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -277,6 +290,7 @@ impl FirmwarePane {
                         output.display(),
                     )
                 };
+                true
             }
             Err(error) => {
                 self.error = true;
@@ -289,6 +303,7 @@ impl FirmwarePane {
                         error = error.as_str(lang)
                     )
                 });
+                false
             }
         }
     }
@@ -393,7 +408,7 @@ impl FirmwarePane {
                 "Oberflächenvorschau: COM-Zugriff ist deaktiviert."
             ));
         }
-        if self.busy() || other_busy {
+        if self.busy() || other_busy || self.editor.is_some() {
             return Err(msg!(
                 "Другая операция с рацией ещё не завершена.",
                 "Another radio operation is still in progress.",
@@ -467,6 +482,7 @@ impl FirmwarePane {
 
     pub fn ui(&mut self, ui: &mut egui::Ui, other_busy: bool) {
         let lang = self.language;
+        self.show_editor(ui.ctx(), other_busy);
         ui.heading(tr!(
             lang,
             "Прошивка UV98 Plus",
@@ -491,7 +507,7 @@ impl FirmwarePane {
             );
         }
         ui.add_space(10.0);
-        let busy = self.busy();
+        let busy = self.busy() || self.editor.is_some();
         ui.add_enabled_ui(!busy && !other_busy, |ui| {
             ui.group(|ui| {
                 ui.label(
@@ -542,6 +558,12 @@ impl FirmwarePane {
                 if self.image.as_ref().is_some_and(|image| image.can_add_voice() || image.voice_config().is_some()) {
                     self.voice_controls(ui);
                 }
+                if ui.add_enabled(!self.preview && !self.has_voice_edits(), egui::Button::new(tr!(lang,
+                    "Спектр и долгие нажатия…", "Spectrum and long presses…", "Spektrum und Langdruck…"
+                ))).clicked() {
+                    self.open_editor();
+                }
+                ui.small(tr!(lang, "Откройте файл .uv98profile, считанный с рации.", "Open a .uv98profile exported from the radio.", "Eine vom Funkgerät exportierte .uv98profile-Datei öffnen."));
                 if ui.add_enabled(
                     !self.has_voice_edits() && self.image.as_ref().is_some_and(PreparedImage::is_personalization_source),
                     egui::Button::new(tr!(
@@ -868,10 +890,11 @@ impl FirmwarePane {
 mod tests {
     use super::*;
 
-    fn pane_without_file_or_port() -> FirmwarePane {
+    pub(super) fn pane_without_file_or_port() -> FirmwarePane {
         FirmwarePane {
             image: None,
             voice: Default::default(),
+            editor: None,
             operator_capture: None,
             selected_path: None,
             port: String::new(),
