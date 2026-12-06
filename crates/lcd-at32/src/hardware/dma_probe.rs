@@ -126,13 +126,13 @@ impl<T: BusTiming> Spi3Lcd<T> {
             for _ in 0..budget.get() {
                 let status = dma.0.sts().read().bits();
                 if status & DMA_ERROR != 0 {
-                    return Err(Error::DmaFault);
+                    return upload.complete(Err(Error::DmaFault));
                 }
                 if status & DMA_COMPLETE != 0 {
-                    return upload.finish();
+                    return upload.complete(Ok(()));
                 }
             }
-            Err(Error::DmaTimeout)
+            upload.complete(Err(Error::DmaTimeout))
         })
     }
 }
@@ -153,10 +153,10 @@ impl ActiveRow<'_> {
             .write(|w| unsafe { w.bits(CH3_REQUEST_FLAGS) });
     }
 
-    fn finish(mut self) -> Result<(), Error> {
+    fn complete(mut self, result: Result<(), Error>) -> Result<(), Error> {
         self.stop();
         if self.stopped {
-            Ok(())
+            result
         } else {
             Err(Error::ChannelStillEnabled)
         }
