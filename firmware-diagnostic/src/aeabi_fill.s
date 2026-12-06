@@ -3,14 +3,82 @@
 .section .text.uv98_eabi_fill, "ax", %progbits
 .p2align 1
 
-/* Keep the toolchain's optimized word-aligned copy for aligned data.
- * Every 8-byte aligned address also satisfies its 4-byte contract. */
-.global __wrap___aeabi_memcpy8
-.type __wrap___aeabi_memcpy8, %function
+/* Non-overlapping copies. The generic entry never reads before or past
+ * the source. Peel matching alignment, otherwise use byte accesses only.
+ * AEABI copy4 and copy8 guarantee aligned pointers, not a multiple length.
+ * Keep r0 unchanged. No floating-point registers or unaligned transfers. */
+.global __wrap___aeabi_memcpy
+.type __wrap___aeabi_memcpy, %function
 .thumb_func
-__wrap___aeabi_memcpy8:
-    b.w     __aeabi_memcpy4
-.size __wrap___aeabi_memcpy8, . - __wrap___aeabi_memcpy8
+__wrap___aeabi_memcpy:
+    mov     r3, r0
+    eor.w   ip, r0, r1
+    tst.w   ip, #3
+    bne     .Lcopy_mixed
+.Lcopy_align:
+    tst     r1, #3
+    beq     .Lcopy_words
+    cbz     r2, .Lcopy_done
+    ldrb    ip, [r1], #1
+    strb    ip, [r3], #1
+    subs    r2, #1
+    b       .Lcopy_align
+.size __wrap___aeabi_memcpy, . - __wrap___aeabi_memcpy
+
+.global __wrap___aeabi_memcpy4
+.type __wrap___aeabi_memcpy4, %function
+.thumb_func
+__wrap___aeabi_memcpy4:
+    mov     r3, r0
+.Lcopy_words:
+    cmp     r2, #32
+    blo     .Lcopy_small
+    push    {r4-r11}
+.Lcopy_block:
+    ldmia   r1!, {r4-r11}
+    stmia   r3!, {r4-r11}
+    subs    r2, #32
+    cmp     r2, #32
+    bhs     .Lcopy_block
+    pop     {r4-r11}
+.Lcopy_small:
+    cmp     r2, #4
+    blo     .Lcopy_bytes
+    ldr     ip, [r1], #4
+    str     ip, [r3], #4
+    subs    r2, #4
+    b       .Lcopy_small
+    /* Different alignment: avoid unaligned words and out-of-range reads.
+     * Eight byte pairs amortize loop overhead even on odd addresses. */
+.Lcopy_mixed:
+    cmp     r2, #8
+    blo     .Lcopy_bytes
+    push    {r4, r5}
+.Lmixed_block:
+    .irp    offset, 0, 2, 4, 6
+    ldrb    r4, [r1, #\offset]
+    ldrb    r5, [r1, #(\offset + 1)]
+    strb    r4, [r3, #\offset]
+    strb    r5, [r3, #(\offset + 1)]
+    .endr
+    adds    r1, #8
+    adds    r3, #8
+    subs    r2, #8
+    cmp     r2, #8
+    bhs     .Lmixed_block
+    pop     {r4, r5}
+.Lcopy_bytes:
+    cbz     r2, .Lcopy_done
+.Lcopy_byte:
+    ldrb    ip, [r1], #1
+    strb    ip, [r3], #1
+    subs    r2, #1
+    bne     .Lcopy_byte
+.Lcopy_done:
+    bx      lr
+.size __wrap___aeabi_memcpy4, . - __wrap___aeabi_memcpy4
+.global __wrap___aeabi_memcpy8
+.thumb_set __wrap___aeabi_memcpy8, __wrap___aeabi_memcpy4
 
 /* AEABI fill takes dst, length and byte. Align the cursor before word
  * stores and keep the final one to three bytes inside the request. */

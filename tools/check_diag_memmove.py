@@ -87,13 +87,14 @@ def shared_aeabi(probe):
     checked = 0
     for length in lengths:
         for entry, alignment in (("memclr", 1), ("memclr4", 4), ("memclr8", 8),
-                                 ("memset", 1), ("memset4", 4), ("memset8", 8), ("memcpy8", 8)):
+                                 ("memset", 1), ("memset4", 4), ("memset8", 8),
+                                 ("memcpy", 1), ("memcpy4", 4), ("memcpy8", 8)):
             for offset in range(0, 16, alignment):
                 dest = ARENA + 0x100 + offset
                 source = ARENA + 0x4000
                 for byte in ((0, 0xA5, 0xFF) if entry.startswith("memset") else (0,)):
                     expected = bytearray(INITIAL)
-                    is_copy = entry == "memcpy8"
+                    is_copy = entry.startswith("memcpy")
                     probe.destination, probe.source, probe.length = dest, source if is_copy else dest, length
                     if is_copy:
                         probe.call("__wrap___aeabi_" + entry, dest, source, length)
@@ -104,6 +105,11 @@ def shared_aeabi(probe):
                     expected[dest - ARENA:dest - ARENA + length] = payload
                     assert probe.cpu.mem_read(ARENA, ARENA_SIZE) == expected, (entry, length, offset, byte)
                     checked += 1
+    for shift in range(4):
+        for offset in range(4):
+            for length in lengths:
+                probe.run("__wrap___aeabi_memcpy", ARENA + 0x4000 + offset, ARENA + 0x100 + shift, length)
+                checked += 1
     return checked
 
 
@@ -172,8 +178,22 @@ if __name__ == "__main__":
         print(f"{shared_aeabi(new)} shared AEABI fill/clear/copy cases passed")
     if args.baseline:
         old = Probe(args.baseline, strict=False)
+        if "__wrap___aeabi_memmove" in old.symbols:
+            old.symbols["__aeabi_memmove"] = old.symbols["__wrap___aeabi_memmove"]
         for name in ("__aeabi_memcpy", "__aeabi_memcpy4"):
-            assert old.symbols[name]["size"] == new.symbols[name]["size"]
+            if "__wrap_" + name in new.symbols:
+                for length in (16, 32, 64, 240, 480, 1024):
+                    copy = (ARENA + 0x4000, ARENA + 0x100, length)
+                    was, _ = old.run(name, *copy, count=True)
+                    now, _ = new.run("__wrap_" + name, *copy, count=True)
+                    print(f"{name} {length} bytes: {was} -> {now} instructions")
+                    if name == "__aeabi_memcpy":
+                        mixed = (copy[0] + 1, copy[1], length)
+                        was, _ = old.run(name, *mixed, count=True)
+                        now, _ = new.run("__wrap_" + name, *mixed, count=True)
+                        print(f"{name} mixed {length} bytes: {was} -> {now} instructions")
+            else:
+                assert old.symbols[name]["size"] == new.symbols[name]["size"]
         if "__wrap___aeabi_memcpy8" not in new.symbols:
             assert old.symbols["__aeabi_memcpy8"]["size"] == new.symbols["__aeabi_memcpy8"]["size"]
         print(f"baseline {old.sha256}")

@@ -19,7 +19,7 @@ strip = "symbols"
 [profile.release.package.uv98-radio-sim]
 strip = "symbols"
 
-# Row rendering is CPU-bound on the 48 MHz MCU; the UI state and input crate
+# Row rendering is CPU-bound on the 96 MHz MCU; the UI state and input crate
 # uses the size-oriented default. The build pipeline verifies image/stack limits.
 [profile.release.package.uv98-handheld-ui]
 opt-level = 2

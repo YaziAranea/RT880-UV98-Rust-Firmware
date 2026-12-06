@@ -652,11 +652,24 @@ pub fn render_window_cached<B: DisplayBus, D: Delay>(
         )
         .map_err(RenderError::Display)?;
     let mut pixels = [0u16; WIDTH];
+    // Four physical lines share one measured band. A new window always
+    // paints its first row, even if it starts in the middle of a band.
+    let reuse_band = model.view.screen == Screen::Spectrum
+        && model.spectrum.is_some()
+        && !model.view.spectrum_menu
+        && model.view.notice == Notice::None
+        && model.radio.signaling_popup().is_none();
     for y in start_y..end_y {
         // The immutable model and complete row interval were checked before
         // begin_window. Do not walk cached lists or recheck numeric entry for
         // every row in an incremental batch.
-        render_validated_row(y, &mut pixels, model, menu_cache);
+        if !reuse_band
+            || y == start_y
+            || !(WATERFALL_TOP..WATERFALL_BOTTOM).contains(&y)
+            || (y - WATERFALL_TOP) % 4 == 0
+        {
+            render_validated_row(y, &mut pixels, model, menu_cache);
+        }
         display
             .write_pixels(&pixels[columns.clone()])
             .map_err(RenderError::Display)?;
@@ -1349,7 +1362,7 @@ pub const VERSION: &str = "0.1.8-r54";
 #[cfg(feature = "pa5-audio")]
 pub const VERSION: &str = "R55-CT";
 #[cfg(all(feature = "voice-keyer", not(feature = "pa5-audio")))]
-pub const VERSION: &str = "R60";
+pub const VERSION: &str = "R60-96";
 /// Header has a fixed 42 px slot; About shows the full string.
 #[cfg(not(any(feature = "pa5-audio", feature = "voice-keyer")))]
 pub const VERSION_SHORT: &str = "R54";
@@ -1438,9 +1451,29 @@ const WATERFALL_COLORS: [u16; 8] = [
     0x001f,
 ];
 
+// Eight palette entries. Two nibbles per byte keep every column independently
+// writable when a held signal advances without a complete sweep.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct WaterfallRow([u8; SPECTRUM_BINS.div_ceil(2)]);
+
+impl WaterfallRow {
+    const EMPTY: Self = Self([0; SPECTRUM_BINS.div_ceil(2)]);
+
+    fn level(&self, bin: usize) -> u8 {
+        (self.0[bin / 2] >> ((bin & 1) * 4)) & 7
+    }
+
+    fn replace(&mut self, bin: usize, level: u8) -> u8 {
+        debug_assert!(level < 8);
+        let old = self.level(bin);
+        self.0[bin / 2] ^= (level ^ old) << ((bin & 1) * 4);
+        old
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Waterfall {
-    rows: [[u8; SPECTRUM_BINS]; WATERFALL_ROWS],
+    rows: [WaterfallRow; WATERFALL_ROWS],
     newest: usize,
     last_held: u16,
     // Consecutive advances that left the newest band's pixels unchanged.
@@ -1457,7 +1490,7 @@ impl Default for Waterfall {
 impl Waterfall {
     pub const fn new() -> Self {
         Self {
-            rows: [[0; SPECTRUM_BINS]; WATERFALL_ROWS],
+            rows: [WaterfallRow::EMPTY; WATERFALL_ROWS],
             newest: 0,
             last_held: 0,
             repeats: 0,
@@ -1466,15 +1499,15 @@ impl Waterfall {
     }
 
     pub fn push(&mut self, plot: &Plot, len: u8) {
-        let Some((floor, _)) = spectrum_bounds(plot) else {
+        let Some(floor) = spectrum_floor(plot) else {
             return;
         };
         self.newest = (self.newest + 1) % WATERFALL_ROWS;
         let row = &mut self.rows[self.newest];
-        row.fill(0);
+        *row = WaterfallRow::EMPTY;
         for index in 0..usize::from(len).min(SPECTRUM_BINS) {
             if plot.valid(index) {
-                row[index] = waterfall_level(plot.latest[index], floor);
+                row.replace(index, waterfall_level(plot.latest[index], floor));
             }
         }
         self.last_held = 0;
@@ -1487,14 +1520,14 @@ impl Waterfall {
                 && sample.raw <= uv98_spectrum::compact::MAX_RAW
         }) {
             // A manual Listen can start before the first complete sweep.
-            let floor = spectrum_bounds(plot).map_or(128, |(floor, _)| floor);
+            let floor = spectrum_floor(plot).unwrap_or(128);
             let mut level = waterfall_level(sample.raw, floor);
             let held = (u16::from(sample.bin) << 3) | u16::from(level);
             // Carry one real sample down the held bin. The other columns keep
             // the same sweep history until the next full sweep.
             let mut row = self.newest;
             loop {
-                level = core::mem::replace(&mut self.rows[row][usize::from(sample.bin)], level);
+                level = self.rows[row].replace(usize::from(sample.bin), level);
                 row = row.wrapping_sub(1) % WATERFALL_ROWS;
                 if row == self.newest {
                     break;
@@ -1510,7 +1543,7 @@ impl Waterfall {
         }
     }
 
-    fn row(&self, age: usize) -> &[u8; SPECTRUM_BINS] {
+    fn row(&self, age: usize) -> &WaterfallRow {
         &self.rows[(self.newest + WATERFALL_ROWS - age) % WATERFALL_ROWS]
     }
 }
@@ -1532,18 +1565,16 @@ fn spectrum_bin_x(index: usize, len: usize) -> usize {
     GRAPH_X + (2 * index + 1) * GRAPH_WIDTH / (2 * len.max(1))
 }
 
-fn spectrum_bounds(plot: &Plot) -> Option<(u16, u16)> {
-    let low = plot.display_floor.or_else(|| {
+fn spectrum_floor(plot: &Plot) -> Option<u16> {
+    plot.display_floor.or_else(|| {
         plot.raw_range()
             .map(|(min, _)| min.saturating_sub(8).min(447))
-    })?;
-    Some((low, low + 64))
+    })
 }
 
-fn spectrum_level_y(raw: u16, low: u16, high: u16) -> u16 {
-    let level = raw.clamp(low, high) - low;
-    GRAPH_BOTTOM
-        - ((u32::from(level) * u32::from(GRAPH_BOTTOM - GRAPH_TOP)) / u32::from(high - low)) as u16
+fn spectrum_level_y(raw: u16, low: u16) -> u16 {
+    let level = raw.saturating_sub(low).min(64);
+    GRAPH_BOTTOM - ((u32::from(level) * u32::from(GRAPH_BOTTOM - GRAPH_TOP)) / 64) as u16
 }
 
 fn khz(value_10hz: u32) -> Text {
@@ -1755,14 +1786,15 @@ fn spectrum(row: u16, out: &mut Row<'_>, model: &Model<'_>) {
         for y in [GRAPH_TOP, 136, 155, GRAPH_BOTTOM] {
             rect(row, out, GRAPH_X, y, GRAPH_WIDTH, 1, color::LINE);
         }
-        let (low, high) = spectrum_bounds(view.plot).unwrap_or((0, 64));
+        let low = spectrum_floor(view.plot).unwrap_or(0);
         let bins = usize::from(view.len);
+        let mut next = GRAPH_X;
         for index in 0..bins {
-            let x = GRAPH_X + index * GRAPH_WIDTH / bins;
-            let next = GRAPH_X + (index + 1) * GRAPH_WIDTH / bins;
+            let x = next;
+            next = GRAPH_X + (index + 1) * GRAPH_WIDTH / bins;
             let end = next - usize::from(next - x >= 3);
             if view.plot.valid(index) {
-                let tip = spectrum_level_y(view.plot.latest[index], low, high);
+                let tip = spectrum_level_y(view.plot.latest[index], low);
                 if row >= tip {
                     let foreground = if row < tip + 2 && view.plot.fresh(index) {
                         color::ACCENT
@@ -1772,9 +1804,7 @@ fn spectrum(row: u16, out: &mut Row<'_>, model: &Model<'_>) {
                     out[x..end].fill(foreground);
                 }
             }
-            if view.plot.peak_valid(index)
-                && row == spectrum_level_y(view.plot.peaks[index], low, high)
-            {
+            if view.plot.peak_valid(index) && row == spectrum_level_y(view.plot.peaks[index], low) {
                 out[x..end].fill(color::WARNING);
             }
         }
@@ -1805,10 +1835,11 @@ fn spectrum(row: u16, out: &mut Row<'_>, model: &Model<'_>) {
             let age = usize::from((row - WATERFALL_TOP) / 4);
             let levels = history.row(age);
             let bins = usize::from(view.len);
-            for (index, &level) in levels[..bins].iter().enumerate() {
-                let start = GRAPH_X + index * GRAPH_WIDTH / bins;
+            let mut start = GRAPH_X;
+            for index in 0..bins {
                 let end = GRAPH_X + (index + 1) * GRAPH_WIDTH / bins;
-                out[start..end].fill(WATERFALL_COLORS[usize::from(level)]);
+                out[start..end].fill(WATERFALL_COLORS[usize::from(levels.level(index))]);
+                start = end;
             }
             // The marker advances once per published measurement, even when
             // a steady carrier produces identical rows throughout the history.
@@ -3505,6 +3536,48 @@ mod tests {
     use std::{cell::RefCell, rc::Rc, vec, vec::Vec};
 
     #[test]
+    fn waterfall_bands_match_independent_lines_across_split_windows() {
+        let mut plot = Plot::EMPTY;
+        plot.valid.fill(255);
+        plot.valid[10] = 1;
+        let mut history = Waterfall::new();
+        for sweep in 0..20 {
+            for bin in 0..SPECTRUM_BINS {
+                plot.latest[bin] = ((bin + 3 * sweep) % 8 * 8) as u16;
+            }
+            history.push(&plot, 81);
+            for bin in 0..SPECTRUM_BINS {
+                assert_eq!(
+                    history.row(0).level(bin),
+                    waterfall_level(plot.latest[bin], 0)
+                );
+            }
+        }
+        let mut m = model(Screen::Spectrum);
+        m.spectrum = Some(plot_view(&plot));
+        m.spectrum.as_mut().unwrap().waterfall = Some(&history);
+        let panel = Rc::new(RefCell::new(Panel::new()));
+        let mut display = Display::new_portrait(Bus(panel.clone()), NoDelay);
+        display.initialize().unwrap();
+        for menu in [false, true] {
+            m.view.spectrum_menu = menu;
+            for y in (188..256).step_by(7) {
+                render_rows(&mut display, &m, y, (y + 7).min(256)).unwrap();
+            }
+            for row in 188..256 {
+                let mut expected = [0; WIDTH];
+                render_row(row, &mut expected, &m).unwrap();
+                let start = usize::from(row) * WIDTH;
+                assert_eq!(
+                    &panel.borrow().frame[start..start + WIDTH],
+                    &expected,
+                    "row {row}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn listen_before_first_sweep_only_records_valid_samples_of_the_held_bin() {
         use uv98_spectrum::compact::{HeldSample, MAX_RAW};
 
@@ -3516,10 +3589,10 @@ mod tests {
             raw: 160,
         });
         history.push_held(&plot, 5);
-        assert_eq!(history.row(0)[0], waterfall_level(160, 128));
-        assert!(history.row(0)[1..].iter().all(|&level| level == 0));
+        assert_eq!(history.row(0).level(0), waterfall_level(160, 128));
+        assert!((1..SPECTRUM_BINS).all(|bin| history.row(0).level(bin) == 0));
         for age in 1..WATERFALL_ROWS {
-            assert_eq!(history.row(age), &[0; SPECTRUM_BINS]);
+            assert_eq!(history.row(age), &WaterfallRow::EMPTY);
         }
 
         let original = history.clone();
