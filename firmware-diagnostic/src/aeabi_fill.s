@@ -18,7 +18,8 @@ __wrap___aeabi_memcpy:
 .Lcopy_align:
     tst     r1, #3
     beq     .Lcopy_words
-    cbz     r2, .Lcopy_done
+    cmp     r2, #0
+    beq     .Lcopy_done
     ldrb    ip, [r1], #1
     strb    ip, [r3], #1
     subs    r2, #1
