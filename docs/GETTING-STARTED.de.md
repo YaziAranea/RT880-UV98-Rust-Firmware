@@ -22,7 +22,7 @@ Die Kompatibilität der Werksversion 1.16 mit der eigenen Revision prüfen. [Wer
 
 ## 2. Speicher lesen und prüfen
 
-Das Funkgerät muss die normale Frequenz- oder Kanalanzeige zeigen. Nach der Werks-CPS das Gerät für 3 Sekunden ausschalten und ohne PTT wieder einschalten. Bestätigen, dass das Funkgerät ohne PTT gestartet und die Werks-CPS geschlossen ist. Im Assistenten **Ports suchen** anklicken, den COM-Port des Kabels auswählen und über **Sicherungsordner…** einen Ordner angeben. **Lesen und prüfen** anklicken und zwei übereinstimmende Lesedurchläufe von jeweils 4 MiB abwarten. Währenddessen das Kabel angeschlossen lassen und das Gerät nicht bedienen.
+Das Funkgerät muss die normale Frequenz- oder Kanalanzeige zeigen. Nach der Werks-CPS das Gerät für 3 Sekunden ausschalten und ohne PTT wieder einschalten. Im Assistenten **Ports suchen** anklicken, den COM-Port des Kabels auswählen und über **Sicherungsordner…** einen Ordner angeben. Bestätigen, dass das Funkgerät ohne PTT gestartet und die Werks-CPS geschlossen ist. **Lesen und prüfen** anklicken und zwei übereinstimmende Lesedurchläufe von jeweils 4 MiB abwarten. Währenddessen das Kabel angeschlossen lassen und das Gerät nicht bedienen.
 
 Bei Erfolg erstellt CPS einen Ordner `UV98-read-…` mit der Datei `manifest.json` und übernimmt dieses Manifest automatisch in den nächsten Schritt. Den gesamten Ordner aufbewahren. Für manuelle Vorbereitung oder Updates die `manifest.json` aus dem vollständigen Abbild desselben Funkgeräts auswählen. Bei Lesefehlern oder Abweichungen zuerst die Ursache beheben und in einem separaten Ordner neu lesen.
 
@@ -41,6 +41,8 @@ Den kompletten Sicherungsordner, die Datei aus der Werks-CPS und die geprüfte W
 *Beispielansicht des Assistenten mit Demonstrationsdaten. Sprache wählen und ein persönliches Image aus dem eigenen Abbild erstellen.*
 
 ## 4. Image schreiben und Start prüfen
+
+**Dasselbe Funkgerät am selben Kabel lassen. Der Bootloader kann das Gerät vor dem Löschen nicht identifizieren.**
 
 1. Das Funkgerät am Drehknopf ausschalten. Die **obere PTT** gedrückt halten, das Gerät einschalten und die Taste nach 2–3 Sekunden loslassen. Beim geprüften Funkgerät zeigt der Bootloader einen schwarzen Bildschirm und eine grüne LED.
 2. Denselben COM-Port beibehalten. Den Bootloader-Modus bestätigen und **Firmware schreiben** einmal anklicken.

@@ -1,10 +1,12 @@
 ![UV98 Rust-Firmware — Deutsch, English, Русский](docs/images/project-banner.svg)
 
+[English](README.md) · **Deutsch** · [Русский](README.ru.md)
+
 <table>
 <tr>
 <td width="33%" valign="top"><a href="docs/GETTING-STARTED.de.md"><strong>🟩 Erstinstallation</strong></a><br>Werksfirmware → R62. Ein ZIP mit CPS und Firmware, dazu eine bebilderte Anleitung.</td>
 <td width="33%" valign="top"><a href="docs/UPDATING.de.md"><strong>🟦 Update mit Einstellungen</strong></a><br>Rust-Firmware schon installiert? Bedienprofil sichern und in das neue Image übernehmen.</td>
-<td width="33%" valign="top"><a href="docs/RECOVERY.de.md"><strong>🟧 Zurück zur Werksfirmware</strong></a><br>Passende Werks-BIN auswählen und die Originalanwendung wiederherstellen.</td>
+<td width="33%" valign="top"><a href="docs/RECOVERY.de.md"><strong>🟥 Zurück zur Werksfirmware</strong></a><br>Passende Werks-BIN auswählen und die Originalanwendung wiederherstellen.</td>
 </tr>
 </table>
 
@@ -14,7 +16,6 @@ Die quelloffene Rust-Firmware für Radtel RT-880 (RT880) und iRadio UV-98 Plus (
 
 > Vor dem Schreiben die Kompatibilität der AT32F423-Platine bestätigen. Ein Fehler beim Flashen kann das Gerät unbrauchbar machen. Nutzung auf eigenes Risiko und ohne Gewähr. Siehe [Lizenz](LICENSE).
 
-[English](README.md) · **Deutsch** · [Русский](README.ru.md)
 
 [R62 mit Windows-CPS 0.14.0](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r62-cps014) · [Versionshinweise](RELEASE-NOTES-R62-CPS014.md#deutsch)
 

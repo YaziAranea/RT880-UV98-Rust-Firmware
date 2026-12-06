@@ -696,6 +696,23 @@ fn run<T: Transport>(
         let byte = serial
             .read_byte(TIMEOUT)
             .map_err(|e| TransferError::transport(None, e))?;
+        // Report a real terminal ACK before any fallible local log operation.
+        // A disk failure after this point must never invite another erase.
+        if byte == Some(6) {
+            ack_count += 1;
+            final_ack = true;
+            progress(Progress {
+                phase: msg!(
+                    "Закрытие порта и сохранение журнала",
+                    "Closing port and saving log",
+                    "Port schließen und Protokoll speichern"
+                ),
+                completed_blocks: acknowledged,
+                total_blocks: BLOCKS,
+                destructive_started: true,
+                final_ack_received: true,
+            });
+        }
         if let Some(b) = byte {
             durable(&mut rx, &[b])?;
         }
@@ -706,19 +723,6 @@ fn run<T: Transport>(
                 "Abschließendes ACK 06 fehlt. Die Dateiübertragung ist nicht bestätigt. Betrachten Sie den Schreibvorgang als fehlgeschlagen.",
             ).into());
         }
-        ack_count += 1;
-        final_ack = true;
-        progress(Progress {
-            phase: msg!(
-                "Закрытие порта и сохранение журнала",
-                "Closing port and saving log",
-                "Port schließen und Protokoll speichern"
-            ),
-            completed_blocks: acknowledged,
-            total_blocks: BLOCKS,
-            destructive_started: true,
-            final_ack_received: true,
-        });
         Ok(())
     })();
     let close = opened.as_mut().map(|serial| serial.close()).transpose();

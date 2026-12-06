@@ -1,10 +1,12 @@
 ![UV98 — прошивка на Rust, русский, английский и немецкий](docs/images/project-banner.svg)
 
+[English](README.md) · [Deutsch](README.de.md) · **Русский**
+
 <table>
 <tr>
 <td width="33%" valign="top"><a href="docs/GETTING-STARTED.ru.md"><strong>🟩 Первая установка</strong></a><br>Сток → R62. Один ZIP с CPS и прошивкой, мастер с картинками.</td>
 <td width="33%" valign="top"><a href="docs/UPDATING.ru.md"><strong>🟦 Обновление с настройками</strong></a><br>Уже на Rust-прошивке? Сохраните профиль и перенесите его в новый образ.</td>
-<td width="33%" valign="top"><a href="docs/RECOVERY.ru.md"><strong>🟧 Возврат на сток</strong></a><br>Подберите заводской BIN и восстановите штатное приложение.</td>
+<td width="33%" valign="top"><a href="docs/RECOVERY.ru.md"><strong>🟥 Возврат на сток</strong></a><br>Подберите заводской BIN и восстановите штатное приложение.</td>
 </tr>
 </table>
 
@@ -14,7 +16,6 @@
 
 > Перед записью подтвердите совместимость платы AT32F423. Ошибка прошивки может вывести станцию из строя. Установка на ваш риск, без гарантий. См. [лицензию](LICENSE).
 
-[English](README.md) · [Deutsch](README.de.md) · **Русский**
 
 [R62 с CPS 0.14.0 для Windows](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r62-cps014) · [Заметки выпуска](RELEASE-NOTES-R62-CPS014.md#русский)
 

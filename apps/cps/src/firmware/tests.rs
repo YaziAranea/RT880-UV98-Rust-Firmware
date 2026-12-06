@@ -624,3 +624,29 @@ pub(crate) fn write_setup_to_fake(
     );
     report
 }
+
+#[test]
+fn final_ack_survives_local_manifest_failure_without_retry() {
+    let f = Fixture::new();
+    let state = Rc::new(RefCell::new(FakeState::default()));
+    let copy = state.clone();
+    let dir = f.dir.join("journal-failure");
+    let mut confirmed = 0;
+    let result = run(
+        f.image.clone(),
+        "FAKE",
+        &dir,
+        move |_| Ok(Fake(copy)),
+        |p| {
+            if p.final_ack_received {
+                confirmed += 1;
+                assert_eq!(p.completed_blocks, BLOCKS);
+                fs::create_dir(dir.join("manifest.json")).unwrap();
+            }
+        },
+    );
+    assert!(result.is_err());
+    assert_eq!(confirmed, 1);
+    assert_eq!(state.borrow().sent.len(), 249);
+    assert!(state.borrow().closed);
+}

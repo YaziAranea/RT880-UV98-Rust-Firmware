@@ -919,51 +919,6 @@ fn merge_sections(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn radio_merge_preserves_time_and_is_undoable() {
-        let bytes: Vec<u8> = (0..uv98_codeplug::FILE_LEN)
-            .map(|i| (i % 251) as u8)
-            .collect();
-        let mut doc = Document::from_bytes(&bytes).unwrap();
-        let cfg = vec![0x92; Section::Cfg.byte_len()];
-        let channels = vec![0x37; Section::Channels.byte_len()];
-        merge_sections(
-            &mut doc,
-            &[(Section::Cfg, &cfg), (Section::Channels, &channels)],
-        )
-        .unwrap();
-        assert_eq!(doc.view().cfg().as_slice(), cfg);
-        assert_eq!(doc.view().channels().as_slice(), channels);
-        for section in [Section::Time, Section::Fm, Section::Zones] {
-            assert_eq!(
-                doc.view().section(section),
-                &bytes[section.offset()..section.offset() + section.byte_len()]
-            );
-        }
-        assert!(doc.undo());
-        assert_eq!(doc.bytes(), bytes);
-    }
-    #[test]
-    fn partial_or_time_merge_is_atomic_failure() {
-        let bytes = vec![0xA5; uv98_codeplug::FILE_LEN];
-        let mut doc = Document::from_bytes(&bytes).unwrap();
-        let cfg = vec![0; Section::Cfg.byte_len()];
-        assert!(
-            merge_sections(&mut doc, &[(Section::Cfg, &cfg), (Section::Channels, &[0])]).is_err()
-        );
-        assert_eq!(doc.bytes(), bytes);
-        assert!(merge_sections(
-            &mut doc,
-            &[(Section::Time, &vec![0; Section::Time.byte_len()])]
-        )
-        .is_err());
-        assert_eq!(doc.bytes(), bytes);
-    }
-}
-
-#[cfg(test)]
 pub(crate) fn simulate_setup_read(pane: &mut RadioPane, folder: &Path, port: &str) {
     use std::io::{self, Cursor, Read};
     use uv98_radio_read::{ReadPacket, Transport, BLOCK_SIZE, CONNECT, END};
@@ -1011,4 +966,49 @@ pub(crate) fn simulate_setup_read(pane: &mut RadioPane, folder: &Path, port: &st
     pane.bundle = Some(folder.to_owned());
     pane.job = Some(Job { rx, cancel });
     tx.send(Event::Finished(Ok(snapshot))).unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn radio_merge_preserves_time_and_is_undoable() {
+        let bytes: Vec<u8> = (0..uv98_codeplug::FILE_LEN)
+            .map(|i| (i % 251) as u8)
+            .collect();
+        let mut doc = Document::from_bytes(&bytes).unwrap();
+        let cfg = vec![0x92; Section::Cfg.byte_len()];
+        let channels = vec![0x37; Section::Channels.byte_len()];
+        merge_sections(
+            &mut doc,
+            &[(Section::Cfg, &cfg), (Section::Channels, &channels)],
+        )
+        .unwrap();
+        assert_eq!(doc.view().cfg().as_slice(), cfg);
+        assert_eq!(doc.view().channels().as_slice(), channels);
+        for section in [Section::Time, Section::Fm, Section::Zones] {
+            assert_eq!(
+                doc.view().section(section),
+                &bytes[section.offset()..section.offset() + section.byte_len()]
+            );
+        }
+        assert!(doc.undo());
+        assert_eq!(doc.bytes(), bytes);
+    }
+    #[test]
+    fn partial_or_time_merge_is_atomic_failure() {
+        let bytes = vec![0xA5; uv98_codeplug::FILE_LEN];
+        let mut doc = Document::from_bytes(&bytes).unwrap();
+        let cfg = vec![0; Section::Cfg.byte_len()];
+        assert!(
+            merge_sections(&mut doc, &[(Section::Cfg, &cfg), (Section::Channels, &[0])]).is_err()
+        );
+        assert_eq!(doc.bytes(), bytes);
+        assert!(merge_sections(
+            &mut doc,
+            &[(Section::Time, &vec![0; Section::Time.byte_len()])]
+        )
+        .is_err());
+        assert_eq!(doc.bytes(), bytes);
+    }
 }

@@ -22,7 +22,7 @@ Confirm stock 1.16 is compatible with your revision. [Download and check the sto
 
 ## 2. Read and verify the memory
 
-The radio should show its normal frequency or channel screen. After using the stock CPS, switch off for 3 seconds and restart with PTT released. Confirm the radio is on with PTT released and the stock CPS is closed. In the wizard, click **Find ports**, select your cable’s COM port and choose a location with **Backup folder…**. Click **Read and verify** and wait for two matching 4 MiB reads. Keep the cable plugged in and leave the radio controls untouched during reading.
+The radio should show its normal frequency or channel screen. After using the stock CPS, switch off for 3 seconds and restart with PTT released. In the wizard, click **Find ports**, select your cable’s COM port and choose a location with **Backup folder…**. Confirm the radio is on with PTT released and the stock CPS is closed. Click **Read and verify** and wait for two matching 4 MiB reads. Keep the cable plugged in and leave the radio controls untouched during reading.
 
 On success, CPS creates a `UV98-read-…` folder, saves `manifest.json` inside it and selects that manifest for the next step. Keep the entire folder. For manual preparation or an update, select that `manifest.json` from the same radio’s full snapshot. If a read fails or the results differ, resolve the problem and repeat in a separate folder.
 
@@ -41,6 +41,8 @@ Copy the entire snapshot folder, stock CPS file and verified stock BIN to anothe
 *Wizard example with demonstration data. Firmware language selection and personalization from your snapshot.*
 
 ## 4. Write the image and check startup
+
+**Keep the same radio on the same cable. The bootloader cannot identify the radio before erasure.**
 
 1. Turn the radio off with the power knob. Hold the **upper PTT**, switch on and release PTT after 2–3 seconds. The tested radio shows a black screen and green LED in bootloader mode.
 2. Keep the same COM port. Confirm the loader is ready and click **Write firmware** once.

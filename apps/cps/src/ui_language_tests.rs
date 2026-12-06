@@ -62,7 +62,12 @@ pub(crate) fn collect_text(shape: &Shape, result: &mut Vec<String>) {
 
 /// Optional public preview input: actual tessellated egui meshes + font atlas.
 /// Only synthetic state is passed here, never an opened user file or radio dump.
-pub(crate) fn export_preview(ctx: &egui::Context, mut output: egui::FullOutput, name: &str, size: [f32; 2]) {
+pub(crate) fn export_preview(
+    ctx: &egui::Context,
+    mut output: egui::FullOutput,
+    name: &str,
+    size: [f32; 2],
+) {
     let Some(folder) = std::env::var_os("UV98_CPS_PREVIEW_DIR") else {
         output.textures_delta.clear();
         return;

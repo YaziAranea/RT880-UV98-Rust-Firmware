@@ -1,10 +1,12 @@
 ![UV98 Rust firmware — English, Deutsch, Русский](docs/images/project-banner.svg)
 
+**English** · [Deutsch](README.de.md) · [Прошивка и установка на русском](README.ru.md)
+
 <table>
 <tr>
 <td width="33%" valign="top"><a href="docs/GETTING-STARTED.en.md"><strong>🟩 First installation</strong></a><br>Stock → R62. One ZIP with CPS and firmware, plus an illustrated walkthrough.</td>
 <td width="33%" valign="top"><a href="docs/UPDATING.en.md"><strong>🟦 Update and keep settings</strong></a><br>Already running Rust firmware? Export your settings and add them to the new image.</td>
-<td width="33%" valign="top"><a href="docs/RECOVERY.en.md"><strong>🟧 Return to stock</strong></a><br>Find the correct factory BIN and restore the stock application.</td>
+<td width="33%" valign="top"><a href="docs/RECOVERY.en.md"><strong>🟥 Return to stock</strong></a><br>Find the correct factory BIN and restore the stock application.</td>
 </tr>
 </table>
 
@@ -14,7 +16,6 @@ This open-source Rust firmware gives the Radtel RT-880 (RT880) and iRadio UV-98 
 
 > Confirm AT32F423 board compatibility before writing. Flashing can leave the radio unusable. Use at your own risk, without warranty. See the [license](LICENSE).
 
-**English** · [Deutsch](README.de.md) · [Прошивка и установка на русском](README.ru.md)
 
 [R62 with Windows CPS 0.14.0](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r62-cps014) · [Release notes](RELEASE-NOTES-R62-CPS014.md#english)
 

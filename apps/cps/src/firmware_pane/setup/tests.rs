@@ -312,3 +312,60 @@ fn wizard_two_real_protocol_passes_to_saved_backup_without_hardware() {
     firmware::profile::check_setup_backup(&b.manifest, &b.hash, None).unwrap();
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn wizard_final_ack_with_cleanup_error_offers_no_repeat_write() {
+    for l in Language::ALL {
+        let mut app = App::default();
+        app.set_language(l);
+        let mut w = Wizard::new(l);
+        w.step = Step::Write;
+        let (tx, rx) = std::sync::mpsc::channel();
+        w.writer.receiver = Some(rx);
+        tx.send(super::super::Event::Progress(firmware::Progress {
+            phase: LocalizedText::default(),
+            completed_blocks: 246,
+            total_blocks: 246,
+            destructive_started: true,
+            final_ack_received: true,
+        }))
+        .unwrap();
+        tx.send(super::super::Event::Finished(Err(msg!(
+            "Ошибка журнала",
+            "Log error",
+            "Protokollfehler"
+        ))))
+        .unwrap();
+        app.setup = Some(Box::new(w));
+        let ctx = egui::Context::default();
+        configure_style(&ctx);
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            eframe::App::ui(&mut app, ui, &mut frame)
+        });
+        output.textures_delta.clear();
+        let mut text = vec![];
+        for item in &output.shapes {
+            collect_text(&item.shape, &mut text);
+        }
+        assert!(text.iter().any(|t| t
+            == tr!(
+                l,
+                "Проверьте запуск рации",
+                "Check radio startup",
+                "Gerätestart prüfen"
+            )));
+        assert!(!text.iter().any(|t| t
+            == tr!(
+                l,
+                "Записать прошивку",
+                "Write firmware",
+                "Firmware schreiben"
+            )
+            || t.contains("PTT")));
+        let w = app.setup.as_mut().unwrap();
+        w.back();
+        assert_eq!(w.step, Step::Write);
+        assert!(!w.writer.finished && w.writer.error && !w.writer.armed);
+    }
+}

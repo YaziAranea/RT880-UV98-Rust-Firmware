@@ -143,9 +143,11 @@ fn incomplete() -> LocalizedText {
 
 impl Wizard {
     pub(crate) fn new(lang: Language) -> Self {
-        let mut writer = FirmwarePane::default();
-        writer.image = None;
-        writer.selected_path = None;
+        let writer = FirmwarePane {
+            image: None,
+            selected_path: None,
+            ..FirmwarePane::default()
+        };
         Self {
             step: Step::Check,
             board: false,
@@ -188,7 +190,14 @@ impl Wizard {
         check_stock(self.stock.as_deref().ok_or_else(incomplete)?)
     }
     fn back(&mut self) {
-        if self.busy() || self.writer.finished {
+        if self.busy()
+            || self.writer.finished
+            || self
+                .writer
+                .progress
+                .as_ref()
+                .is_some_and(|p| p.final_ack_received)
+        {
             return;
         }
         self.error = None;
@@ -442,7 +451,15 @@ impl Wizard {
                                 ui.colored_label(ERROR, e.as_str(l));
                             }
                         });
-                    if self.step != Step::Check && !self.busy() && !self.writer.finished {
+                    if self.step != Step::Check
+                        && !self.busy()
+                        && !self.writer.finished
+                        && !self
+                            .writer
+                            .progress
+                            .as_ref()
+                            .is_some_and(|p| p.final_ack_received)
+                    {
                         ui.add_space(4.);
                         if ui.button(tr!(l, "Назад", "Back", "Zurück")).clicked() {
                             self.back();
@@ -724,6 +741,18 @@ impl Wizard {
             } else {
                 ui.spinner();
             }
+        } else if w.progress.as_ref().is_some_and(|p| p.final_ack_received) {
+            ui.heading(tr!(
+                l,
+                "Проверьте запуск рации",
+                "Check radio startup",
+                "Gerätestart prüfen"
+            ));
+            ui.colored_label(WARNING, w.message.as_str(l));
+            ui.label(tr!(l,
+                        "Загрузчик подтвердил всю передачу. Ошибка при закрытии порта или сохранении журнала. Проверьте запуск, не повторяйте запись вслепую.",
+                        "The bootloader confirmed the transfer. Closing the port or saving the log failed. Check startup before any retry.",
+                        "Der Bootloader hat die Übertragung bestätigt. Fehler beim Schließen des Ports oder Speichern des Protokolls. Vor erneutem Schreiben den Start prüfen."));
         } else {
             ui.heading(tr!(
                 l,
@@ -742,10 +771,6 @@ impl Wizard {
             if w.error {
                 ui.colored_label(ERROR, w.message.as_str(l));
                 let detail=match w.progress.as_ref(){
-                    Some(p) if p.final_ack_received => tr!(l,
-                        "Загрузчик подтвердил всю передачу. Ошибка при закрытии порта или сохранении журнала. Проверьте запуск, не повторяйте запись вслепую.",
-                        "The bootloader confirmed the transfer. Closing the port or saving the log failed. Check startup before any retry.",
-                        "Der Bootloader hat die Übertragung bestätigt. Fehler beim Schließen des Ports oder Speichern des Protokolls. Vor erneutem Schreiben den Start prüfen."),
                     Some(p) if p.destructive_started =>tr!(l,
                         "Стирание могло начаться. Передача не подтверждена. Проверьте журнал и соединение. Автоповтора нет.",
                         "Erasure may have started. Transfer unconfirmed. Check the log and cable. No automatic retry.",
@@ -772,12 +797,6 @@ impl Wizard {
             ui.colored_label(WARNING,tr!(l,"Первой командой загрузчик стирает приложение и журнал настроек. CPS не может определить, заменили ли рацию на том же кабеле. Дождитесь подтверждения всех 246 блоков и конца передачи.",
                 "The first command erases the application and settings journal. CPS cannot detect a different radio on the same cable. Wait for all 246 blocks and final confirmation.",
                 "Der erste Befehl löscht Anwendung und Einstellungsjournal. CPS erkennt einen Gerätewechsel am selben Kabel nicht. Alle 246 Blöcke und die Abschlussbestätigung abwarten."));
-            if w.progress.as_ref().is_some_and(|p| p.final_ack_received) {
-                if let Some(dir) = &w.session_dir {
-                    path_label(ui, dir);
-                }
-                return;
-            }
             ui.checkbox(&mut w.armed,tr!(l,"Та же рация в загрузчике. Я готов стереть старую прошивку","The same radio is in bootloader mode. I am ready to erase the old firmware","Dasselbe Gerät ist im Bootloader. Ich bin bereit, die alte Firmware zu löschen"));
             let r = action(
                 ui,
