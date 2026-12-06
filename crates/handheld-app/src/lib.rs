@@ -305,6 +305,7 @@ pub struct App<N, L, D> {
     shortwave_scope: render::ShortwaveScope,
     shortwave_scope_selection: Option<(controller::ShortwaveMode, u16, i16, u8, bool, bool, u8)>,
     last_spectrum: Option<SpectrumSnapshot>,
+    spectrum_clip: render::SpectrumClip,
     /// Physical lower side-key input identification, independent of its
     /// editable assignment. False until the board traces a real source.
     lower_side_mapped: bool,
@@ -385,6 +386,7 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
             shortwave_scope: render::ShortwaveScope::new(),
             shortwave_scope_selection: None,
             last_spectrum: None,
+            spectrum_clip: render::SpectrumClip::default(),
             lower_side_mapped: false,
             spectrum_error: SpectrumError::None,
         }
@@ -876,6 +878,12 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
         }
         self.spectrum_error = SpectrumError::None;
         self.redraw_ready()?;
+        // For a queued group of sweeps the mask only describes the final
+        // transition. Never subtract it from an older or mixed redraw.
+        if new_row && !new_window && queued.is_none() && !self.status.view.spectrum_listening {
+            self.spectrum_clip
+                .unchanged_rows(&self.waterfall, |a, b| self.pending_rows.clear(a, b));
+        }
         Ok(true)
     }
     /// Refuse a start/restart and keep the spectrum page usable: overlay,
@@ -1682,7 +1690,7 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
         let columns = if paint_home {
             [14..226, 14..206, 56..80, 16..220][menu.unwrap().0].clone()
         } else {
-            0..render::WIDTH
+            self.spectrum_clip.columns(start, end)
         };
         self.paint_rows(start, end, staged, columns)?;
         let painted_current = self
@@ -2249,6 +2257,14 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
                 (0, 0),
             ];
         }
+        self.spectrum_clip = if !self.pending_rows.any()
+            && damage.radio.ranges().is_empty()
+            && !self.deferred_radio_rows.any()
+        {
+            damage.spectrum.spectrum_clip()
+        } else {
+            render::SpectrumClip::default()
+        };
         for &(start, end) in damage.spectrum.ranges() {
             self.pending_rows.mark(start, end);
         }

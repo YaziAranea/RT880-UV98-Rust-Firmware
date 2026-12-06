@@ -31,7 +31,7 @@ pub const NAME_POPUP_PRIORITY_ROWS: (u16, u16) = signaling_popup::NAME_PRIORITY_
 mod damage;
 pub use damage::{
     dirty_ranges, plan_damage, plan_damage_with_staged_home, radio_dirty_ranges,
-    spectrum_dirty_ranges, DamagePlan, DirtyRanges,
+    spectrum_dirty_ranges, DamagePlan, DirtyRanges, SpectrumClip,
 };
 #[path = "navigation.rs"]
 mod navigation;
@@ -1362,7 +1362,7 @@ pub const VERSION: &str = "0.1.8-r54";
 #[cfg(feature = "pa5-audio")]
 pub const VERSION: &str = "R55-CT";
 #[cfg(all(feature = "voice-keyer", not(feature = "pa5-audio")))]
-pub const VERSION: &str = "R61";
+pub const VERSION: &str = "R62";
 /// Header has a fixed 42 px slot; About shows the full string.
 #[cfg(not(any(feature = "pa5-audio", feature = "voice-keyer")))]
 pub const VERSION_SHORT: &str = "R54";
@@ -1484,6 +1484,9 @@ impl WaterfallRow {
 pub struct Waterfall {
     rows: [WaterfallRow; WATERFALL_ROWS],
     newest: usize,
+    // Bit n: band n differs from band n+1. Bit 15 describes the band
+    // just evicted. A shift propagates the other 15 comparisons for free.
+    changes: u16,
     last_held: u16,
     // Consecutive advances that left the newest band's pixels unchanged.
     repeats: u8,
@@ -1501,7 +1504,8 @@ impl Waterfall {
         Self {
             rows: [WaterfallRow::EMPTY; WATERFALL_ROWS],
             newest: 0,
-            last_held: 0,
+            changes: 0,
+            last_held: u16::MAX,
             repeats: 0,
             held_tick: 0,
         }
@@ -1519,7 +1523,15 @@ impl Waterfall {
                 row.replace(index, waterfall_level(plot.latest[index], floor));
             }
         }
-        self.last_held = 0;
+        self.changes = (self.changes << 1) | u16::from(self.row(0) != self.row(1));
+        // A new sweep can change every bin, including zero at the floor.
+        self.last_held = u16::MAX;
+        self.repeats = 0;
+    }
+
+    /// The caller must have displayed exactly the preceding sweep on this grid.
+    pub fn unchanged_bands(&self) -> u16 {
+        !self.changes
     }
 
     #[inline(never)]
@@ -1544,6 +1556,9 @@ impl Waterfall {
             if usize::from(self.repeats) >= WATERFALL_ROWS {
                 return;
             }
+            // A single-column shift breaks the adjacency history. Rebuild
+            // the mask conservatively over the next sixteen complete passes.
+            self.changes = u16::MAX;
             // Carry one real sample down the held bin. The other columns keep
             // the same sweep history until the next full sweep.
             let mut row = self.newest;

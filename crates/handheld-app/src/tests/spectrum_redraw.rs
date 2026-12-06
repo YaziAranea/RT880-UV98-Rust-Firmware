@@ -23,6 +23,7 @@ fn spectrum_listen_moves_measured_history_and_returns_to_the_same_grid() {
         capture: Some(capture.clone()),
         ..Panel::default()
     };
+    let writes = panel.observed_writes.clone();
     let mut app = App::new(
         Memory::new(),
         panel,
@@ -142,11 +143,15 @@ fn spectrum_listen_moves_measured_history_and_returns_to_the_same_grid() {
     for sequence in 3..=20 {
         next.plot.held_sample.as_mut().unwrap().sequence = NonZeroU32::new(sequence).unwrap();
         let before = marker();
+        let start = writes.get();
         assert!(app.set_spectrum(next).unwrap());
         let rows = drain_spectrum_rows(&mut app);
         assert_neighbors_unchanged();
         if sequence >= 18 {
             assert_eq!(rows, 16, "steady carrier updates only the marker band");
+            let bytes = writes.get() - start;
+            std::println!("steady {rows} rows {bytes} bytes");
+            assert_eq!(bytes, 16 * 3 * 2 + 3 * 11);
             assert_ne!(before, marker(), "marker advances at steady RSSI");
             assert!(marker().is_some());
         }
@@ -325,12 +330,20 @@ fn spectrum_spi_budget_and_full_frame_equivalence() {
         std::println!("{name} {rows} rows {bytes} bytes");
         assert_eq!(rows, expected, "{name}");
         assert!(bytes <= usize::from(rows) * (2 * render::WIDTH + 11));
+        let cap = match name {
+            "trigger" => 51,
+            "repeat" => 5177,
+            "peak" | "floor" => 26_030,
+            "changed" => 37_000,
+            _ => 3382,
+        };
+        assert!(bytes <= cap, "{name}: {bytes} bytes");
         assert_matches_complete_frame(&mut app, &capture);
     };
     snapshot.plot.elapsed_ms = 123;
     check(snapshot, 7, "elapsed");
     snapshot.plot.sweep += 1;
-    check(snapshot, 79, "repeat");
+    check(snapshot, 11, "repeat");
     snapshot.plot.trigger_bin = Some(80);
     check(snapshot, 4, "trigger");
     snapshot.plot.peaks[80] = 171;
@@ -340,7 +353,7 @@ fn spectrum_spi_budget_and_full_frame_equivalence() {
     check(snapshot, 60, "floor");
     snapshot.plot.sweep += 1;
     snapshot.plot.latest[0] = 187;
-    check(snapshot, 139, "changed");
+    check(snapshot, 82, "changed");
 
     // A new window can retain both geometry and sweep number. Queue two
     // complete passes behind one pending row, then publish the newest.
@@ -369,4 +382,69 @@ fn spectrum_spi_budget_and_full_frame_equivalence() {
     event(&mut app, InputEvent::Short(Key::Exit));
     assert!(!app.status.view.spectrum_menu);
     assert_matches_complete_frame(&mut app, &capture);
+}
+
+#[test]
+fn sparse_sweeps_match_full_frames_across_wrap_queue_and_overlays() {
+    let capture = Rc::new(RefCell::new(CapturedFrame::new()));
+    let panel = Panel {
+        capture: Some(capture.clone()),
+        ..Panel::default()
+    };
+    let writes = panel.observed_writes.clone();
+    let mut app = App::new(
+        Memory::new(),
+        panel,
+        NoDelay,
+        Timing::new(30, 600).unwrap(),
+        PRESERVED_CALIBRATION_SHA256,
+    );
+    app.start(0).unwrap();
+    menu(&mut app, controller::MenuItem::Spectrum);
+    let mut snapshot = SpectrumSnapshot {
+        state: SpectrumState::Sweeping,
+        window_id: 1,
+        start_10hz: 43_200_000,
+        center_10hz: 43_250_000,
+        step_10hz: 1250,
+        len: 81,
+        plot: Plot::EMPTY,
+    };
+    snapshot.plot.valid.fill(255);
+    snapshot.plot.valid[10] = 1;
+    snapshot.plot.display_floor = Some(128);
+    snapshot.plot.latest.fill(144);
+    for i in 1..=85u32 {
+        snapshot.plot.sweep = i;
+        if i > 20 {
+            snapshot.plot.trigger_bin = match i % 4 {
+                0 => Some(0),
+                1 => Some(80),
+                2 => Some(40),
+                _ => None,
+            };
+            snapshot.plot.latest[0] = if i % 5 == 0 { 178 } else { 144 };
+            snapshot.plot.latest[80] = if i % 7 == 0 { 157 } else { 144 };
+            snapshot.plot.elapsed_ms = i as _;
+        }
+        let start = writes.get();
+        assert!(app.set_spectrum(snapshot).unwrap());
+        if i == 28 || i == 62 {
+            app.render_step(1).unwrap();
+            event(&mut app, InputEvent::Short(Key::Menu));
+            assert_matches_complete_frame(&mut app, &capture);
+            event(&mut app, InputEvent::Short(Key::Exit));
+        }
+        while app.render_pending() {
+            app.render_step((i % 6 + 1) as u16).unwrap();
+        }
+        if i == 20 {
+            assert_eq!(
+                writes.get() - start,
+                7 * 480 + 3 * 11,
+                "steady sweep only changes its counter"
+            );
+        }
+        assert_matches_complete_frame(&mut app, &capture);
+    }
 }

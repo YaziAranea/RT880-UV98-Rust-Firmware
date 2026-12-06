@@ -48,9 +48,54 @@ pub struct DirtyRanges {
     ranges: [(u16, u16); 4],
     len: usize,
     home_outline_edges: u8,
+    spectrum_clip: SpectrumClip,
+}
+
+/// Horizontal limits apply only to a clean transition between two snapshots.
+/// Another source of damage always cancels them before the next LCD window.
+#[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
+pub struct SpectrumClip {
+    active: bool,
+    marker_only: bool,
+    trigger: [u8; 2],
+}
+
+impl SpectrumClip {
+    pub fn columns(self, start: u16, end: u16) -> core::ops::Range<usize> {
+        if self.active {
+            if start >= WATERFALL_TOP && end <= WATERFALL_BOTTOM {
+                if self.marker_only && end <= WATERFALL_TICK_BOTTOM {
+                    return 5..8;
+                }
+                return 5..GRAPH_X + GRAPH_WIDTH;
+            }
+            if start >= GRAPH_TOP && end <= GRAPH_BOTTOM + 1 {
+                return GRAPH_X..GRAPH_X + GRAPH_WIDTH;
+            }
+            if start >= 112 && end <= 116 && self.trigger[0] < self.trigger[1] {
+                return usize::from(self.trigger[0])..usize::from(self.trigger[1]);
+            }
+        }
+        0..WIDTH
+    }
+
+    pub fn unchanged_rows(self, history: &Waterfall, mut skip: impl FnMut(u16, u16)) {
+        if self.active {
+            let mut bands = history.unchanged_bands();
+            while bands != 0 {
+                let y = WATERFALL_TOP + 4 * bands.trailing_zeros() as u16;
+                skip(y, y + 4);
+                bands &= bands - 1;
+            }
+        }
+    }
 }
 
 impl DirtyRanges {
+    pub fn spectrum_clip(&self) -> SpectrumClip {
+        self.spectrum_clip
+    }
+
     pub fn ranges(&self) -> &[(u16, u16)] {
         &self.ranges[..self.len]
     }
@@ -64,6 +109,7 @@ impl DirtyRanges {
             ranges: [(0, 0); 4],
             len: 0,
             home_outline_edges: 0,
+            spectrum_clip: SpectrumClip::default(),
         }
     }
 
@@ -794,6 +840,7 @@ fn spectrum_damage(model: &Model<'_>, previous: Option<SpectrumView<'_>>) -> Dir
             let before = old.plot;
             let after = new.plot;
             let menu = model.view.spectrum_menu;
+            dirty.spectrum_clip.active = !menu;
             let new_window = old.window_id != new.window_id;
             // A sweep advances history even with identical measurements.
             // Changes to elapsed time, trigger or peak alone do not scroll it.
@@ -805,6 +852,19 @@ fn spectrum_damage(model: &Model<'_>, previous: Option<SpectrumView<'_>>) -> Dir
             if !menu {
                 if before.trigger_bin != after.trigger_bin {
                     dirty.push(112, 116);
+                    let mut left = WIDTH;
+                    let mut right = 0;
+                    for bin in [before.trigger_bin, after.trigger_bin]
+                        .into_iter()
+                        .flatten()
+                    {
+                        if bin < new.len {
+                            let x = spectrum_bin_x(usize::from(bin), usize::from(new.len));
+                            left = left.min(x - 2);
+                            right = right.max(x + 3);
+                        }
+                    }
+                    dirty.spectrum_clip.trigger = [left as u8, right as u8];
                 }
                 if samples
                     || before.peaks != after.peaks
@@ -819,7 +879,10 @@ fn spectrum_damage(model: &Model<'_>, previous: Option<SpectrumView<'_>>) -> Dir
                 }
             }
             if !menu && sweep {
-                dirty.push(WATERFALL_TOP, 262);
+                dirty.push(WATERFALL_TOP, WATERFALL_BOTTOM);
+                if model.view.spectrum_listening {
+                    dirty.push(255, 262);
+                }
             } else if !menu
                 && model.view.spectrum_listening
                 && (before.held_sample != after.held_sample
@@ -834,6 +897,7 @@ fn spectrum_damage(model: &Model<'_>, previous: Option<SpectrumView<'_>>) -> Dir
                 } else {
                     WATERFALL_TICK_BOTTOM
                 };
+                dirty.spectrum_clip.marker_only = bottom == WATERFALL_TICK_BOTTOM;
                 dirty.push(WATERFALL_TOP, bottom);
                 if before.held_sample.map(|sample| sample.raw)
                     != after.held_sample.map(|sample| sample.raw)
