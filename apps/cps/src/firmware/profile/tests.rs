@@ -667,3 +667,12 @@ fn independent_source_changed_after_selection_cannot_be_personalized() {
     assert!(personalize(&source, &fixture.manifest, &output).is_err());
     assert!(!output.exists());
 }
+
+pub(crate) fn with_setup_fixture(test: impl FnOnce(&Path, &Path, String)) {
+    let f = Fixture::new();
+    test(
+        &f.root,
+        &f.manifest,
+        f.data["sections"][0]["sha256"].as_str().unwrap().to_owned(),
+    );
+}

@@ -296,6 +296,7 @@ struct App {
     notice_error: bool,
     pending_action: Option<Action>,
     close_allowed: bool,
+    setup: Option<Box<firmware_pane::setup::Wizard>>,
     radio: radio::RadioPane,
     firmware: firmware_pane::FirmwarePane,
     calibrations: calibration_pane::CalibrationPane,
@@ -326,6 +327,7 @@ impl Default for App {
             notice_error: false,
             pending_action: None,
             close_allowed: false,
+            setup: None,
             radio: radio::RadioPane::default(),
             firmware: firmware_pane::FirmwarePane::default(),
             calibrations: calibration_pane::CalibrationPane::default(),
@@ -851,6 +853,27 @@ impl App {
                     self.language_error = preferences::save(chosen).err();
                     ctx.request_repaint();
                 }
+                if self.setup.is_none() {
+                    let label = tr!(
+                        self.language,
+                        "Первая установка",
+                        "First installation",
+                        "Erstinstallation"
+                    );
+                    if ui
+                        .add_enabled(
+                            !busy
+                                && self.firmware.can_open_setup()
+                                && self.pending_action.is_none(),
+                            egui::Button::new(RichText::new(label).strong().color(Color32::WHITE))
+                                .fill(Color32::from_rgb(21, 105, 105)),
+                        )
+                        .clicked()
+                    {
+                        self.setup =
+                            Some(Box::new(firmware_pane::setup::Wizard::new(self.language)));
+                    }
+                }
                 ui.small("PRE-ALPHA");
             });
             if let Some(error) = &self.language_error {
@@ -858,6 +881,9 @@ impl App {
                     Color32::from_rgb(255, 172, 133),
                     error.as_str(self.language),
                 );
+            }
+            if self.setup.is_some() {
+                return;
             }
             let language = self.language;
             ui.horizontal_wrapped(|ui| {
@@ -1422,7 +1448,10 @@ impl eframe::App for App {
         self.radio.poll(&ctx);
         self.firmware.poll(&ctx);
         if !self.close_allowed && ctx.input(|input| input.viewport().close_requested()) {
-            if self.firmware.busy() {
+            if let Some(wizard) = self.setup.as_mut().filter(|w| w.busy()) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                wizard.close_blocked();
+            } else if self.firmware.busy() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.pending_action = None;
                 self.firmware.close_blocked();
@@ -1443,6 +1472,14 @@ impl eframe::App for App {
             self.tab = Tab::Radio;
         }
         self.toolbar(ui);
+        if let Some(wizard) = &mut self.setup {
+            if wizard.show(ui, self.language) {
+                self.setup = None;
+                ctx.request_repaint();
+            }
+            self.confirmation(&ctx);
+            return;
+        }
         let language = self.language;
         if self.tab == Tab::Radio {
             self.radio_ui(ui);

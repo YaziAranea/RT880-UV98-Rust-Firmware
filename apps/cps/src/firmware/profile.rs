@@ -365,6 +365,41 @@ fn verify_snapshot(manifest: &Path) -> Result<VerifiedSnapshot, LocalizedText> {
 
 /// Output must not exist. A failed save removes only paths this call created;
 /// no recursive removal is used, so unrelated files can never be swept away.
+/// Re-open the two-pass backup and match it to the bytes captured in this
+/// wizard session, even if a different, valid backup was substituted on disk.
+pub(crate) fn check_setup_backup(
+    manifest: &Path,
+    live_nor_hash: &str,
+    image: Option<&PreparedImage>,
+) -> Result<(), LocalizedText> {
+    let snapshot = verify_snapshot(manifest)?;
+    let mismatch = || {
+        msg!(
+            "Снимок или образ изменён. Повторите чтение с этой рации.",
+            "The backup or image changed. Read this radio again.",
+            "Sicherung oder Image geändert. Dieses Gerät erneut auslesen."
+        )
+    };
+    if snapshot.nor_sha256 != live_nor_hash {
+        return Err(mismatch());
+    }
+    if let Some(image) = image {
+        image.revalidate()?;
+        if !matches!(image.provenance, super::Provenance::Personal { .. }) {
+            return Err(mismatch());
+        }
+        let data = super::parse_catalog(&read_sidecar(&image.path)?)?;
+        let offset = digest_offset(&image.bytes)?;
+        if data["personalization"]["snapshot_manifest_sha256"] != snapshot.manifest_sha256
+            || data["personalization"]["nor_sha256"] != live_nor_hash
+            || image.bytes[offset..offset + 32] != snapshot.calibration
+        {
+            return Err(mismatch());
+        }
+    }
+    Ok(())
+}
+
 pub fn personalize(
     source: &PreparedImage,
     manifest: &Path,
@@ -606,4 +641,4 @@ fn source_mismatch() -> LocalizedText {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -102,9 +102,9 @@ impl OperatorProfile {
         if self.edits()?.has_tone_keys() && bytes.windows(OLD_BANNER.len()).any(|w| w == OLD_BANNER)
         {
             return Err(msg!(
-                "R60-96 не принимает меню с клавишами поиска и выбора тона. Измените назначения или выберите R61.",
-                "R60-96 rejects menus with tone shortcuts. Reassign those keys or select R61.",
-                "R60-96 verwirft Menüs mit Ton-Kurzbefehlen. Tasten neu zuweisen oder R61 wählen."
+                "R60-96 не принимает меню с клавишами поиска и выбора тона. Измените назначения или выберите R62.",
+                "R60-96 rejects menus with tone shortcuts. Reassign those keys or select R62.",
+                "R60-96 verwirft Menüs mit Ton-Kurzbefehlen. Tasten neu zuweisen oder R62 wählen."
             ));
         }
         bytes[JOURNAL_START..].copy_from_slice(&self.journal(calibration)?);

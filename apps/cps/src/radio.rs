@@ -387,6 +387,35 @@ impl RadioPane {
         self.language = language;
     }
 
+    pub(crate) fn start_full(
+        &mut self,
+        ctx: &egui::Context,
+        port: &str,
+        folder: &Path,
+    ) -> Result<(), LocalizedText> {
+        if self.busy() || port.is_empty() {
+            return Err(msg!("Проверьте порт.", "Check the port.", "Port prüfen."));
+        }
+        self.port = port.to_owned();
+        self.directory = Some(folder.to_path_buf());
+        self.start(ctx, ReadPlan::FullStorage)
+    }
+
+    pub(crate) fn setup_result(&self) -> Result<(PathBuf, String), LocalizedText> {
+        if let (Some(snapshot), Some(folder)) = (&self.snapshot, &self.bundle) {
+            if !self.busy() && !self.error && snapshot.plan() == ReadPlan::FullStorage {
+                if let Some(bytes) = snapshot.section(Region::Storage) {
+                    return Ok((folder.join("manifest.json"), sha256(bytes)));
+                }
+            }
+        }
+        Err(self.message.clone())
+    }
+
+    pub(crate) fn setup_progress(&self) -> Option<&Progress> {
+        self.progress.as_ref()
+    }
+
     pub fn calibration_snapshot(&self) -> Option<(Vec<u8>, LocalizedText)> {
         if self.busy() {
             return None;

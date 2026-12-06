@@ -595,3 +595,21 @@ fn release_catalog_real_images_match_wire_oracle_when_supplied() {
         assert_eq!(report.confirmed_blocks, 246);
     }
 }
+
+pub(crate) fn write_setup_to_fake(image: PreparedImage, dir: &Path) {
+    let state = Rc::new(RefCell::new(FakeState::default()));
+    let copy = state.clone();
+    let expected = image.bytes.clone();
+    let report = run(image, "FAKE", dir, move |_| Ok(Fake(copy)), |_| {}).unwrap();
+    assert_eq!(report.confirmed_blocks, 246);
+    let s = state.borrow();
+    assert!(s.closed);
+    assert_eq!(s.sent.len(), 249);
+    assert_eq!(
+        s.sent[3..]
+            .iter()
+            .flat_map(|p| p[3..1027].iter().copied())
+            .collect::<Vec<u8>>(),
+        expected
+    );
+}

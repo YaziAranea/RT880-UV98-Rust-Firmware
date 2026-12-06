@@ -16,6 +16,7 @@ const ERROR: Color32 = Color32::from_rgb(255, 172, 133);
 
 mod operator_profile;
 mod profile_editor;
+pub(crate) mod setup;
 mod voice;
 
 enum Event {
@@ -104,6 +105,10 @@ impl FirmwarePane {
             "Save the voice settings and recording in a BIN or discard the changes.",
             "Spracheinstellungen und Aufnahme in einer BIN speichern oder Änderungen verwerfen."
         )
+    }
+
+    pub(crate) fn can_open_setup(&self) -> bool {
+        !self.preview && !self.busy() && self.editor.is_none() && !self.armed
     }
 
     pub fn set_preview(&mut self, preview: bool) {

@@ -21,7 +21,8 @@ const APPLICATION_END: u32 = 0x0804_0000;
 const TIMEOUT: Duration = Duration::from_secs(5);
 const PROFILE: &str = "iradio-uv98-app-v1";
 const STOCK_FILENAME: &str = "RT-880_Upgrade_V1_16_250915.bin";
-const STOCK_SHA256: &str = "eaef215cc7084dcd94281bbffb7ab6e2dd1e79ce135f01c90e3dbc691dd16bfc";
+pub(crate) const STOCK_SHA256: &str =
+    "eaef215cc7084dcd94281bbffb7ab6e2dd1e79ce135f01c90e3dbc691dd16bfc";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Provenance {
@@ -150,7 +151,7 @@ impl PreparedImage {
 
     // Read the selected file again. Validation uses these exact bytes and the
     // writer keeps the immutable bytes confirmed at selection.
-    fn revalidate(&self) -> Result<(), LocalizedText> {
+    pub(crate) fn revalidate(&self) -> Result<(), LocalizedText> {
         let bytes = bounded_read(&self.path, IMAGE_BYTES)?;
         if bytes != self.bytes || hash(&bytes) != self.sha256 || wire_hash(&bytes) != self.tx_sha256
         {
@@ -765,4 +766,4 @@ pub fn flash_windows(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
