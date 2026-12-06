@@ -8,6 +8,7 @@ description = "Experimental opt-in AT32F423 SPI3 LCD transport, derived from rel
 [features]
 default = []
 hardware = ["dep:at32f4xx-pac", "uv98-board-pins/hardware"]
+dma-probe = ["hardware"]
 
 [dependencies]
 uv98-display = { path = "../display" }

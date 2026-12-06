@@ -89,12 +89,12 @@ impl<R: Registers, T: BusTiming> Engine<R, T> {
         self.registers.transmit(byte);
         Ok(())
     }
-    fn transfer_with(
+    pub(crate) fn transfer_with<E: From<Error>>(
         &mut self,
         data: bool,
         empty: bool,
-        write: impl FnOnce(&mut Self) -> Result<(), Error>,
-    ) -> Result<(), Error> {
+        write: impl FnOnce(&mut Self) -> Result<(), E>,
+    ) -> Result<(), E> {
         self.healthy()?;
         if empty {
             return Ok(());

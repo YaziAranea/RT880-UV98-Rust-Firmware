@@ -7,6 +7,9 @@ use at32f4xx_pac::at32f423::{CRM, GPIOA, GPIOB, GPIOC, SPI3};
 use uv98_board_pins::LcdPins;
 use uv98_display::DisplayBus;
 
+#[cfg(all(feature = "dma-probe", target_arch = "arm"))]
+pub mod dma_probe;
+
 struct Mmio {
     spi: SPI3,
     _pins: LcdPins,

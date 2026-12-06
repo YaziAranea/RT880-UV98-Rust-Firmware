@@ -579,3 +579,70 @@ fn row_timeouts_stay_bounded_and_never_skip_final_busy_wait() {
     );
     assert!(!events.contains(&Event::Timing(TimingPhase::Hold)));
 }
+
+#[test]
+fn dma_completion_still_drains_spi_before_releasing_cs() {
+    let mut bus = engine();
+    bus.registers.statuses = [2, 0x80, 0x82, 0x82, 2].into();
+    bus.transfer_with::<Error>(true, false, |bus| {
+        // The last byte has reached SPI_DT, the shifter can still be busy.
+        assert_eq!(
+            bus.registers.events.borrow().last(),
+            Some(&Event::Timing(TimingPhase::Setup))
+        );
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        bus.registers.events.borrow().as_slice(),
+        [
+            Event::Status(2),
+            Event::Dc(true),
+            Event::Cs(true),
+            Event::Timing(TimingPhase::Setup),
+            Event::Status(0x80),
+            Event::Status(0x82),
+            Event::Status(0x82),
+            Event::Status(2),
+            Event::Timing(TimingPhase::Hold),
+            Event::Cs(false),
+            Event::Dc(true),
+            Event::Timing(TimingPhase::Inactive),
+        ]
+    );
+}
+
+#[test]
+fn dma_error_releases_cs_and_blocks_retry_on_partial_row() {
+    #[derive(Debug, PartialEq, Eq)]
+    enum TestError {
+        DmaFault,
+        Display(Error),
+    }
+
+    impl From<Error> for TestError {
+        fn from(error: Error) -> Self {
+            Self::Display(error)
+        }
+    }
+
+    let mut bus = engine();
+    assert_eq!(
+        bus.transfer_with(true, false, |_| Err(TestError::DmaFault)),
+        Err(TestError::DmaFault),
+    );
+    assert_eq!(
+        bus.registers.events.borrow().as_slice(),
+        [
+            Event::Status(2),
+            Event::Dc(true),
+            Event::Cs(true),
+            Event::Timing(TimingPhase::Setup),
+            Event::Cs(false),
+            Event::Disable,
+            Event::Dc(true),
+            Event::Timing(TimingPhase::Inactive),
+        ]
+    );
+    assert_eq!(bus.data(&[0xff]), Err(Error::Poisoned));
+}
