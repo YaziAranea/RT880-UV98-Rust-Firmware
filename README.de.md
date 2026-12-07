@@ -116,6 +116,8 @@ Die Prüfungen am Rechner und im Cortex-M4-Modell decken LCD-Ausgabe, Suchlaufst
 
 ## Quellcode und Entwicklung
 
+[Thumb-2-Assembler im Überblick](docs/ASSEMBLY.md) · Register, Stack, Statusflags und Prüfungen (Englisch).
+
 | Verzeichnis | Inhalt |
 |---|---|
 | [`firmware-diagnostic/`](firmware-diagnostic/) | Ausführbare Firmware und Hauptschleife. |

@@ -629,6 +629,13 @@ pub mod hardware {
             unsafe { core::ptr::write_volatile(address as *mut u32, value) }
         }
         fn barrier(&mut self) {
+            // Entry: Boot logger MMIO barrier, DSB then ISB.
+            // Registers: No GPR operands or clobbers.
+            // Exit: Continue after prior explicit memory accesses complete.
+            // Stack: no stack access
+            // Flags: APSR and PRIMASK unchanged
+            // Why: DSB completes writes. ISB refetches subsequent instructions with the
+            //    updated context. Neither checks the UART transmit-complete bit.
             unsafe { core::arch::asm!("dsb", "isb", options(nostack, preserves_flags)) }
         }
     }
@@ -652,6 +659,13 @@ pub mod hardware {
             pclk2_hz: u32,
             radio: bool,
         ) -> Result<Self, Error> {
+            // Entry: Logger setup, read IPSR, CONTROL and PRIMASK with MRS.
+            // Registers: Three distinct compiler-selected GPR outputs, no fixed GPR inputs.
+            // Exit: Rust accepts Thread mode (IPSR = 0), privileged MSP (CONTROL bits 1:0 = 0)
+            //    and masked configurable interrupts (PRIMASK bit 0 = 1).
+            // Stack: no stack access
+            // Flags: APSR and PRIMASK unchanged
+            // Why: Reject an unexpected execution context before taking ownership of the UART.
             let (ipsr, control, primask): (u32, u32, u32);
             unsafe {
                 core::arch::asm!(

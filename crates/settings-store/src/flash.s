@@ -7,9 +7,25 @@
 .type __uv98_flash_op, %function
 .thumb_func
 
-/* r0 address, r1 word, r2 mode (FPRGM or SECERS), r3 cycle deadline.
- * No literal pool, call or Flash load during OBF. PRIMASK is restored after
- * lock. Access valid FLASH->ADDR and main-array addresses only. */
+/* Entry: __uv98_flash_op (AAPCS, runs in SRAM). r0 = journal address, r1 =
+ *    program word, r2 = program (1) or sector erase (2), r3 = positive timeout
+ *    in cycles. The caller supplies an active watchdog, DWT and exclusive
+ *    controller access.
+ * Registers: r0 becomes status. r1 becomes control/status scratch, r2 elapsed
+ *    cycles. r3 stays the limit. r4 holds entry PRIMASK, r5 the FLASH base, r6
+ *    constants then the cycle counter address, r7 range/status scratch then the
+ *    fallback counter. r12 records the starting cycle.
+ * Exit: r0 = 0 success, 1 controller or argument failure, 2 operation failure, 3
+ *    protected. r1-r3 and r12 are volatile. Busy on entry, poll timeout or
+ *    unconfirmed relock leads to a non-returning SRAM loop.
+ * Stack: 20 B for r4-r7 and LR. No calls while SP is only word aligned. Normal
+ *    exits restore r4-r7 and pop the return address into PC. The watchdog path
+ *    never unwinds.
+ * Flags: NZCV are scratch. CPSID i masks configurable interrupts. MSR restores
+ *    the saved PRIMASK on every return. The watchdog loop keeps them masked.
+ * Why: Same-bank Flash reads may stall during an operation. Keep code, operands
+ *    and return decisions in SRAM, registers or MMIO until it is safe to leave.
+ */
 __uv98_flash_op:
     push    {{r4-r7, lr}}
     mrs     r4, primask
@@ -17,6 +33,8 @@ __uv98_flash_op:
 
     movw    r6, #0xf000
     movt    r6, #0x0803
+    /* Unsigned subtraction rejects addresses below 0x0803f000 as well as
+     * offsets >= 4096. Require a word boundary, and for erase a 2 KiB base. */
     subs    r7, r0, r6
     cmp.w   r7, #0x1000
     bhs     .Lcontroller
@@ -53,6 +71,8 @@ __uv98_flash_op:
     tst     r6, #0x35
     bne     .Lcontroller
 
+    /* Only unlock after verifying idle control and clearing old W1C bits.
+     * Read back both the unlock and the selected mode before triggering. */
     movw    r6, #0x0123
     movt    r6, #0x4567
     str     r6, [r5, #4]
@@ -86,6 +106,8 @@ __uv98_flash_op:
     tst     r1, #1
     beq     .Lcomplete
     ldr     r2, [r6]
+    /* Modular subtraction tolerates a CYCCNT wrap within this short budget.
+     * The separate r7 countdown still expires if the cycle counter stops. */
     subs    r2, r2, r12
     cmp     r2, r3
     bhs     .Lawait_watchdog
@@ -112,6 +134,8 @@ __uv98_flash_op:
     b       .Llock
 .Lbad_mode:
     movs    r0, #1
+/* Preserve the tentative result in r0 while checking the lock and clearing
+ * latched status. A failed final status check overrides it with code 1. */
 .Llock:
     movs    r6, #0x80
     str     r6, [r5, #0x10]         /* clear mode bits and set OPLK */

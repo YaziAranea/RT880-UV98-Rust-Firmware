@@ -116,6 +116,8 @@ Computer and linked Cortex-M4 checks cover the LCD output, scan controls and spe
 
 ## Source and development
 
+[Thumb-2 assembly guide](docs/ASSEMBLY.md) · Register usage, stack frames, flags and verification.
+
 | Path | Purpose |
 |---|---|
 | [`firmware-diagnostic/`](firmware-diagnostic/) | Executable firmware and the main radio loop. |

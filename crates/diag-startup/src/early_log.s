@@ -8,6 +8,13 @@
  */
 .syntax unified
 .thumb
+/* Entry: Assembler macro taking a destination register and an absolute constant.
+ * Registers: The named register receives the full value. Every other register is preserved.
+ * Exit: Falls through after MOVW or a PC-relative load from a read-only literal pool.
+ * Stack: No stack or writable RAM access.
+ * Flags: APSR and PRIMASK unchanged.
+ * Why: Use the short immediate when it fits and share full-width literals.
+ */
 .macro diag_load reg, value
     /* Repeated full-width addresses share a read-only literal per section.
      * Both forms preserve flags and run before RAM initialization. */
@@ -18,6 +25,16 @@
     .endif
 .endm
 
+/* Entry: Inline call with the ASCII byte in r0 and the frame state in r12.
+ * Registers: r3 becomes the continuation address with bit 0 set for Thumb. The helper uses
+ *   r1 for the poll count and r2 for the USART address/status, and may update r12. r0 and
+ *   LR are preserved.
+ * Exit: Tail-branches to __diag_uart_byte, which resumes at this expansion's local label
+ *   even if UART is unavailable.
+ * Stack: No push, pop, or stack access.
+ * Flags: APSR clobbered by the helper. PRIMASK unchanged.
+ * Why: B and BX replace BL and a saved LR, so the outer Reset return address stays intact.
+ */
 .macro diag_send_r0
     /* The nearby continuation already includes the Thumb bit for BX r3. */
     adr.w r3, .Ltx_return\@+1
@@ -25,6 +42,14 @@
 .Ltx_return\@:
 .endm
 
+/* Entry: Assembler macro taking an immediate byte. r12 carries the current frame state.
+ * Registers: r0 becomes the byte, r3 the continuation, r1/r2 helper scratch. r12 may
+ *   change. LR and r4-r11 are preserved.
+ * Exit: Resumes at the next instruction after the helper has sent or skipped the byte.
+ * Stack: No stack access.
+ * Flags: MOVS and the helper clobber APSR condition flags. PRIMASK unchanged.
+ * Why: Use the same sending and checksum path for literal punctuation and computed digits.
+ */
 .macro diag_byte value
     movs r0, #\value
     diag_send_r0
@@ -43,6 +68,19 @@ __diag_uart_frame_descriptors:
 /* Kinds: 0=constant, 1=MMIO word, 2=MMIO halfword, 3=IPSR,
  * 4=CONTROL, 5=MSP, 6=failure code, 7=GPIO port, 8=GPIO lock,
  * 9=GPIO pin mask. Kinds 6..9 use the separate fault tag in r12. */
+/* Entry: Assembler arguments select a code, field kinds and operands, plus optional
+ *   tagging. At run time r12 bit 31 is UART-ready; tagged expansions also read the low
+ *   nibble of r0.
+ * Registers: r12 is rebuilt from ready, the optional fault nibble and the descriptor index.
+ *   r0-r3 and r12 are scratch across a frame. LR and r4-r11 are preserved.
+ * Exit: Falls through immediately if UART is unavailable. Otherwise branches to the
+ *   formatter, which returns to this expansion through the Thumb address in the 32-byte
+ *   descriptor.
+ * Stack: No stack access. Descriptor and its continuation reside in read-only Flash.
+ * Flags: TST updates APSR and the formatter may clobber it further. PRIMASK unchanged.
+ * Why: Keep one formatter body and describe each call site with packed kinds, four operands
+ *   and an explicit continuation.
+ */
 .macro diag_frame code, ak=1, av=0xe0042000, bk=1, bv=0xe0042020, ck=2, cv=0x1ffff7e0, code_kind=0, tagged=0
     .if .Ldiag_frame_index > 31
         .error "UART frame descriptor index exceeds five bits"
@@ -67,6 +105,14 @@ __diag_uart_frame_descriptors:
 .Lframe_done\@:
 .endm
 
+/* Entry: Private inline helper. r12 bits 24:20 contain a valid descriptor index.
+ * Registers: r0 receives the descriptor address. r1 holds the extracted index. r2, r3, r12
+ *   and LR are preserved.
+ * Exit: Falls through with r0 pointing at base plus index times 32.
+ * Stack: No stack or writable RAM access.
+ * Flags: APSR and PRIMASK unchanged.
+ * Why: Recover the current record without keeping a live pointer across a UART byte send.
+ */
 .macro diag_lookup_frame
     movw r0, #:lower16:__diag_uart_frame_descriptors
     movt r0, #:upper16:__diag_uart_frame_descriptors
@@ -84,7 +130,32 @@ __diag_uart_frame_descriptors:
 .global __diag_uart_frame
 .type __diag_uart_frame, %function
 .thumb_func
+/* Entry: Private B entry from diag_frame. r12 has ready, descriptor index, and optional
+ *   tag. The prefix, field, digit, checksum and sum state starts clear.
+ * Registers: r0 carries descriptor addresses, loaded data and byte arguments. r1 carries
+ *   indices and poll count. r2 carries field index or USART status. r3 carries field kind
+ *   or Thumb continuation. r12 packs all live formatter state. LR and r4-r11 are preserved.
+ * Exit: Attempts prefix, four hexadecimal words, checksum and CR/LF. BX resumes at the
+ *   descriptor continuation. A TXE timeout clears ready. Remaining bytes skip UART
+ *   access, but the current frame still reads its field sources. Drain only if ready.
+ * Stack: No stack access. MSP is read only when requested as a field. Descriptor and prefix
+ *   are in Flash.
+ * Flags: APSR condition flags are scratch. PRIMASK unchanged.
+ * Why: Diagnostic bytes can flow before .data or .bss is ready while the original return
+ *   address stays live in LR.
+ */
 __diag_uart_frame:
+/* Entry: First entry has r12 digit/prefix index zero. Subsequent entries carry the next
+ *   prefix index.
+ * Registers: r0 loads the prefix base then the selected byte. r1 extracts the index. r3
+ *   supplies the byte continuation, r2 is helper scratch, r12 holds index and sum. LR and
+ *   r4-r11 preserved.
+ * Exit: Attempts the seven bytes of the UV98D1 prefix, including its trailing space, then
+ *   advances to the first field.
+ * Stack: No stack access.
+ * Flags: APSR condition flags are scratch. PRIMASK unchanged.
+ * Why: Read the shared prefix byte-by-byte so no RAM buffer is required.
+ */
 .Lframe_prefix:
     movw r0, #:lower16:.Ldiag_uart_prefix
     movt r0, #:upper16:.Ldiag_uart_prefix
@@ -95,6 +166,17 @@ __diag_uart_frame:
     ubfx r1, r12, #25, #3
     cmp r1, #7
     bne .Lframe_prefix
+/* Entry: r12 bits 29:28 select one of four fields. Set bits 27:25 to start at nibble seven.
+ * Registers: r0 holds the descriptor and then field operand or value. r1 holds decode shift
+ *   and optional tag; r2 holds the field index; r3 holds the kind. r12, LR and r4-r11 keep
+ *   their outer roles.
+ * Exit: Selects the value source and joins .Lframe_ascii. Kinds cover direct constants,
+ *   MMIO, CPU registers and fault-derived fields.
+ * Stack: No stack access. The MSP source reads a register only.
+ * Flags: APSR condition flags are scratch. PRIMASK unchanged.
+ * Why: Resolve a 32-bit value per nibble using only scratch registers. Repeated reads can
+ *   reflect changing MMIO.
+ */
 .Lframe_field:
     orr r12, r12, #0x0e000000
 .Lframe_digit:
@@ -154,6 +236,17 @@ __diag_uart_frame:
     b .Lframe_ascii
 .Lframe_word:
     ldr r0, [r0]
+/* Entry: r0 contains the selected field value. r12 selects the digit, field and running
+ *   sum.
+ * Registers: r1 becomes the nibble shift or field number, r0 the ASCII digit or separator,
+ *   r3 the byte continuation, r2 helper scratch. r12 retains and advances the counters. LR
+ *   and r4-r11 preserved.
+ * Exit: Attempts one uppercase hex digit per pass. After eight digits, attempt a
+ *   separator before the next field or advance to the checksum after field three.
+ * Stack: No stack access.
+ * Flags: APSR condition flags are scratch. PRIMASK unchanged.
+ * Why: Converting one nibble at a time keeps all live state in registers.
+ */
 .Lframe_ascii:
     ubfx r1, r12, #25, #3
     lsls r1, r1, #2
@@ -175,6 +268,18 @@ __diag_uart_frame:
     diag_byte 32
     add r12, r12, #0x10000000
     b .Lframe_field
+/* Entry: r12 contains the running ASCII sum over prefix and fields, including spaces.
+ * Registers: r0 becomes a suffix byte then the USART status address. r1 is polling budget,
+ *   r2 status, r3 continuation or return target. r12 freezes the sum and may lose ready. LR
+ *   and r4-r11 preserved.
+ * Exit: Attempts an asterisk, the low sum byte in uppercase hex and CR/LF. Waits for TC if
+ *   ready survives, or skips the drain if ready already cleared. Timeout clears ready.
+ *   Returns via the descriptor.
+ * Stack: No stack access.
+ * Flags: APSR condition flags are scratch. PRIMASK unchanged.
+ * Why: Exclude the suffix from the sum and give the final byte time to leave the peripheral
+ *   before its clock can change.
+ */
 .Lframe_checksum:
     orr r12, r12, #0x40000000
     diag_byte 42
@@ -214,6 +319,18 @@ __diag_uart_frame:
 /* Result r3=rounded USART DIV. Accept direct HICK, or exact known HICK PLL
  * parameters (48, 96 or 150 MHz); AHB/APB2 prescalers decoded per vendor CRM tables.
  * Caller repeats decode and compares divisor to reject visible clock changes.
+ */
+/* Entry: Assembler supplies a rejection label; runtime reads the current CRM clock
+ *   configuration.
+ * Registers: r0 is the CRM base, r1 the clock configuration and bus prescalers, r2 a
+ *   sampled value, mask, exponent or divisor, and r3 a comparison constant then the
+ *   frequency and USART divisor. r12, LR and r4-r11 preserved.
+ * Exit: Falls through with r3 equal to rounded APB2 Hz / 115200 in the inclusive range 16
+ *   through 65535. Branches to bad if source, PLL, prescaler or divisor rules fail.
+ * Stack: No stack access.
+ * Flags: APSR condition flags are scratch. PRIMASK unchanged.
+ * Why: Decode only the known HICK and HICK PLL profiles. A UART divisor calculated from
+ *   guessed clocks could corrupt the report.
  */
 .macro diag_baud bad
     diag_load r0, 0x40023800
@@ -301,6 +418,20 @@ __diag_uart_frame:
  * GPIOA PA11 alone is owned; identity guards still precede every RF request.
  * Unknown clock/locked TX does not stop original startup: logging is absent.
  * Init has no frame output; terminal caller attempts RF low requests first. */
+/* Entry: Private inline setup. r12 bits 17:16 hold the path selector, with bit 31 and the
+ *   low half clear. The caller has already stopped inherited DMA/USB activity and prepared
+ *   the clock.
+ * Registers: r0 is an MMIO address; r1 is status, register data or first divisor; r2 is a
+ *   mask or the divisor written to USART; r3 holds clock decode results. r12 retains the
+ *   first divisor temporarily and returns ready plus selector. LR and r4-r11 preserved.
+ * Exit: Sets ready after both divisor reads agree and clocks, PA11 and USART are
+ *   configured. Unusable clock, lock or clock readback skips output; earlier writes are not
+ *   rolled back. Low half of r12 is cleared in both cases.
+ * Stack: No stack access.
+ * Flags: APSR condition flags are scratch. PRIMASK unchanged.
+ * Why: Keep diagnostics best-effort. Configure only PA11 for TX, with the USART programmed
+ *   before exposing alternate-function mode.
+ */
 .macro diag_uart_init
     /* r12[17:16] selects the caller; the low half starts clear. */
 .Lbaud_sample\@:
@@ -312,6 +443,18 @@ __diag_uart_frame:
 .Lbaud_compare\@:
     cmp r3, r1
     bne.w .Luart_absent\@
+    /* Entry: UART setup after two equal nonzero baud samples. r12 low half holds DIV; bits
+     *   17:16 retain the caller selector.
+     * Registers: r0-r2 hold CRM/GPIO/USART addresses, readback, masks and setup values. r3
+     *   no longer needed after baud comparison. LR and r4-r11 preserved.
+     * Exit: Enables clocks and checks their readback. Checks PA11 lock state, resets
+     *   USART, then configures TX and PA11 without verifying every written field.
+     *   On rejection jumps to cleanup without setting ready.
+     * Stack: No stack access.
+     * Flags: APSR condition flags are scratch. PRIMASK unchanged.
+     * Why: Only declare TX ready after configuring the USART and exposing its TX alternate
+     *   function.
+     */
     /* Retain DIV in r12 while r0-r3 perform independent GPIO/CRM setup. */
     diag_modify 0x40023830, 0, 1
     ldr r1, [r0]
@@ -356,6 +499,16 @@ __diag_uart_frame:
 .global __diag_uart_byte
 .type __diag_uart_byte, %function
 .thumb_func
+/* Entry: Private B entry, r0 = ASCII byte, r3 = Thumb continuation, r12 = ready/frozen/sum
+ *   and formatter indices.
+ * Registers: r1 counts polls, r2 loads the USART address/status, and r12 changes only for
+ *   accepted-byte summing or disabling TX. r0, r3, LR and r4-r11 are preserved.
+ * Exit: BX r3 on all paths. If ready is clear, skips MMIO. Otherwise waits for TXE, writes
+ *   the byte and adds it unless frozen, or clears ready on timeout.
+ * Stack: No stack access.
+ * Flags: APSR condition flags are scratch. PRIMASK unchanged.
+ * Why: A failed UART must not stall startup or block later guarded failure handling.
+ */
 __diag_uart_byte:
     tst r12, #0x80000000
     beq .Lbyte_return

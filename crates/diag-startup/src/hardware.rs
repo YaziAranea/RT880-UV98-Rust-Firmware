@@ -14,6 +14,13 @@ struct Mmio;
 
 impl crate::TerminalRfTiming for Mmio {
     fn terminal_rf_phase_delay(&mut self) {
+        // Entry: Terminal delay. MOVW loads the positive constant CORE_UPPER_HZ / 100000.
+        // Registers: One output-only GPR named remaining, allocated by Rust.
+        // Exit: Fall through at zero. The compiler discards the counter.
+        // Stack: no stack access
+        // Flags: SUBS updates NZCV. BNE repeats while Z = 0. PRIMASK unchanged.
+        // Why: BNE 2b revisits the nearest preceding label 2. Keep the pin writes on opposite
+        //    sides of this delay.
         // Minimum 1540 core cycles, deliberately conservative. This is a
         // bounded instruction loop, not a calibrated physical-time claim.
         // SAFETY: no stack/data memory access; flags and temporary register
@@ -38,6 +45,12 @@ impl RegisterIo for Mmio {
     fn entry_context_supported(&mut self) -> bool {
         let ipsr: u32;
         let control: u32;
+        // Entry: Startup context check, read IPSR and CONTROL with MRS.
+        // Registers: Two compiler-selected GPR outputs, no fixed GPR inputs.
+        // Exit: Rust tests IPSR = 0 (Thread mode), nPRIV = 0 and SPSEL = 0 (privileged MSP).
+        // Stack: no stack access
+        // Flags: APSR and PRIMASK unchanged
+        // Why: Check the CPU context before relying on privileged MMIO access.
         // SAFETY: CPU special-register reads do not access uninitialized RAM.
         unsafe {
             core::arch::asm!("mrs {ipsr}, IPSR", "mrs {control}, CONTROL",

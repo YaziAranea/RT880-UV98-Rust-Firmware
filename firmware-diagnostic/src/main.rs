@@ -4414,6 +4414,15 @@ fn panic(_: &PanicInfo) -> ! {
     stop(0xE0FF)
 }
 
+// Entry: HardFault and DefaultHandler, including the NMI alias. Exception entry supplies
+//    EXC_RETURN in LR.
+// Registers: Both veneers branch without link, passing GPRs and LR unchanged. The terminal
+//    path owns its scratch registers.
+// Exit: No exception return. Both entries tail-branch to __diag_terminal_fail_stop.
+// Stack: No software push or pop. Hardware exception stacking is separate.
+// Flags: B leaves APSR and PRIMASK unchanged. The target masks configurable interrupts.
+// Why: An early fault may precede Rust RAM initialization. Avoid any prologue or dependence on
+//    .bss.
 // Faults/NMI can arrive before .bss initialization as well as at runtime.
 // Both entry points stay entirely in assembly. The runtime linker aliases
 // unimplemented exceptions (including NonMaskableInt) to DefaultHandler.

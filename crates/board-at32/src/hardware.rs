@@ -114,6 +114,12 @@ impl Spi2Nor {
         spi.ctrl1().write(|w| unsafe { w.bits(control) });
         let _ = spi.ctrl1().read().bits();
         #[cfg(target_arch = "arm")]
+        // Entry: SPI2 setup, DSB after CTRL1 readback.
+        // Registers: No GPR operands or clobbers.
+        // Exit: Continue after prior explicit memory accesses complete.
+        // Stack: no stack access
+        // Flags: APSR and PRIMASK unchanged
+        // Why: Finish the pin mux and SPI writes before the first chip select.
         // SAFETY: the supported ARM target provides DSB; no registers or stack
         // are changed, and this completes configuration before the first CS.
         unsafe {

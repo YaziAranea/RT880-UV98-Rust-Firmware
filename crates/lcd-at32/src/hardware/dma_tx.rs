@@ -31,6 +31,12 @@ impl Tx {
         if crm.ahbrst1().read().dma1().bit_is_set() {
             return None;
         }
+        // Entry: DMA1 reset release, DSB SY.
+        // Registers: No GPR operands or clobbers.
+        // Exit: Continue after prior explicit memory accesses complete.
+        // Stack: no stack access
+        // Flags: APSR and PRIMASK unchanged
+        // Why: Finish the reset write before inspecting the channel enable bits.
         unsafe { core::arch::asm!("dsb sy", options(nostack, preserves_flags)) };
         if dma
             .channel_iter()
@@ -101,6 +107,13 @@ impl Tx {
 
 #[inline(always)]
 fn barrier() {
+    // Entry: DMA1 handoff, DMB SY before channel enable and after stop.
+    // Registers: No GPR operands or clobbers.
+    // Exit: Following data accesses are ordered after prior ones.
+    // Stack: no stack access
+    // Flags: APSR and PRIMASK unchanged
+    // Why: Publish source bytes before DMA can read them and order shutdown before reuse. Only
+    //    channel readback confirms disable. This barrier does not wait for SPI to drain.
     // Cortex-M4 AT32F423 has no data cache to maintain.
     unsafe { core::arch::asm!("dmb sy", options(nostack, preserves_flags)) };
 }
