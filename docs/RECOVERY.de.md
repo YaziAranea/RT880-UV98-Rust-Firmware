@@ -2,9 +2,9 @@
 
 [Projektstartseite](../README.de.md) · [English](RECOVERY.en.md) · [Русский](RECOVERY.ru.md)
 
-[Erstinstallation von R62 ab Werksfirmware](GETTING-STARTED.de.md) · [Update mit Einstellungen](UPDATING.de.md)
+[Erstinstallation von R63 ab Werksfirmware](GETTING-STARTED.de.md) · [Update mit Einstellungen](UPDATING.de.md)
 
-Die Werksanwendung des Mikrocontrollers wird über den Bootloader wiederhergestellt. Startet das Funkgerät nach dem Schreiben von R62 nicht, das geprüfte Image für die eigene Platine verwenden. Das vorherige Schreibprotokoll aufbewahren.
+Die Werksanwendung des Mikrocontrollers wird über den Bootloader wiederhergestellt. Startet das Funkgerät nach dem Schreiben von R63 nicht, das geprüfte Image für die eigene Platine verwenden. Das vorherige Schreibprotokoll aufbewahren.
 
 ## Werks-BIN 1.16
 

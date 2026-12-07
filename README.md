@@ -4,7 +4,7 @@
 
 <table>
 <tr>
-<td width="33%" valign="top"><a href="docs/GETTING-STARTED.en.md"><strong>🟩 First installation</strong></a><br>Stock → R62. One ZIP with CPS and firmware, plus an illustrated walkthrough.</td>
+<td width="33%" valign="top"><a href="docs/GETTING-STARTED.en.md"><strong>🟩 First installation</strong></a><br>Stock → R63. One ZIP with CPS and firmware, plus an illustrated walkthrough.</td>
 <td width="33%" valign="top"><a href="docs/UPDATING.en.md"><strong>🟦 Update and keep settings</strong></a><br>Already running Rust firmware? Export your settings and add them to the new image.</td>
 <td width="33%" valign="top"><a href="docs/RECOVERY.en.md"><strong>🟥 Return to stock</strong></a><br>Find the correct factory BIN and restore the stock application.</td>
 </tr>
@@ -17,13 +17,15 @@ This open-source Rust firmware gives the Radtel RT-880 (RT880) and iRadio UV-98 
 > Confirm AT32F423 board compatibility before writing. Flashing can leave the radio unusable. Use at your own risk, without warranty. See the [license](LICENSE).
 
 
-[R62 with Windows CPS 0.14.0](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r62-cps014) · [Release notes](RELEASE-NOTES-R62-CPS014.md#english)
+[R63 with Windows CPS 0.14.1](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r63) · [Release notes](RELEASE-NOTES-R63.md#english)
+
+On one RT-880, the median time to draw the same 81-bin spectrum graph fell from 28.91 ms in R62 to 25.17 ms in R63 (−12.95%). The benchmark measured display rendering with fixed samples.
 
 R62 Performance keeps the 150 MHz clock. The waterfall skips identical bands and redraws the marker in a narrow strip. In a repeated sweep test, display traffic fell from 38,074 to 5,177 bytes. A steady-signal marker update took 129 bytes instead of 7,713. [Release notes](RELEASE-NOTES-R62.md#english)
 
-## Windows CPS 0.14.0
+## Windows CPS 0.14.1
 
-In CPS 0.14.0, open **Firmware → Spectrum and long presses…** and select your exported `.uv98profile`. Edit spectrum settings, assign actions to digits 0–9 including CTCSS/DCS search and VFO TX CTCSS selection, and change the voice key.
+In CPS 0.14.1, open **Firmware → Spectrum and long presses…** and select your exported `.uv98profile`. Edit spectrum settings, assign actions to digits 0–9 including CTCSS/DCS search and VFO TX CTCSS selection, and change the voice key.
 
 Use **Язык / Language / Sprache** in the toolbar to select **Русский**, **English** or **Deutsch**. All eight tabs and existing status messages switch immediately. Unsaved edits stay in place, and CPS remembers the selection in your Windows user profile. File dialog titles and filters follow CPS. Standard dialog buttons follow Windows.
 
@@ -94,11 +96,11 @@ The stock “800 MHz” mode starts at **840 MHz**. The preset uses 850.000 MHz.
 
 ## Downloads for manual preparation
 
-The original R62 BINs are templates for personalization from your own radio’s snapshot. For a first installation, download the complete ZIP from the walkthrough.
+The original R63 BINs are templates for personalization from your own radio’s snapshot. For a first installation, download the complete ZIP from the walkthrough.
 
-[Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62-cps014/UV98-r62-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62-cps014/UV98-r62-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62-cps014/UV98-r62-de.bin)
+[Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r63/UV98-r63-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r63/UV98-r63-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r63/UV98-r63-de.bin)
 
-[Windows CPS 0.14.0 only (ZIP)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62-cps014/UV98-CPS-0.14.0.zip) · [PA5 RX-only diagnostics (ZIP, Russian)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip) · [Previous R62 release](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r62)
+[Complete R63 package for Windows (ZIP)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r63/R63-RT880-UV98.zip) · [Windows CPS 0.14.1 only (ZIP)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r63/UV98-CPS-0.14.1.zip) · [PA5 RX-only diagnostics (ZIP, Russian)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip) · [Previous R62 release](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r62)
 
 The [first installation guide](docs/GETTING-STARTED.en.md) covers board verification, two NOR reads and preparation of a personal image. To carry the internal journal forward, follow [Update and keep settings](docs/UPDATING.en.md).
 

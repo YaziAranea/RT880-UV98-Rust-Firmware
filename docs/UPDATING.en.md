@@ -1,19 +1,19 @@
-# Update to R62 and keep your settings
+# Update to R63 and keep your settings
 
 [Project home](../README.md) · [Deutsch](UPDATING.de.md) · [Русский](UPDATING.ru.md)
 
-[First installation of R62 from stock firmware](GETTING-STARTED.en.md) · [Return to stock](RECOVERY.en.md)
+[First installation of R63 from stock firmware](GETTING-STARTED.en.md) · [Return to stock](RECOVERY.en.md)
 
-Already running R62? To move to CPS 0.14.0, update the Windows application. The R62 firmware images are unchanged. Flash the radio when upgrading from an earlier version, changing the firmware language or applying an edited profile.
+To upgrade from R62 to R63, export your settings and write a personalized R63 BIN. Use CPS 0.14.1 from the R63 package.
 
-Download and extract the [complete R62 package for Windows (ZIP)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r62-cps014/R62-RT880-UV98.zip). Open `UV98-CPS.exe` with `libunwind.dll` beside it. Have your own radio’s verified full 4 MiB NOR snapshot with `manifest.json` and compatible stock recovery BIN ready.
+Download and extract the [complete R63 package for Windows (ZIP)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r63/R63-RT880-UV98.zip). Open `UV98-CPS.exe` with `libunwind.dll` beside it. Have your own radio’s verified full 4 MiB NOR snapshot with `manifest.json` and compatible stock recovery BIN ready.
 
 ## Export the profile and write the new image
 
 1. Finish any menu edits. To save the A/B positions, leave the radio on the home screen for at least one second with no scanning, incoming signal or key presses.
 2. On the **Firmware** tab, select the cable’s COM port, click **Save operator settings from radio…** and choose a new `.uv98profile` file. When CPS starts waiting, turn the radio off. Hold **EXIT** and power up with PTT and side keys released. Release **EXIT** when CPS reports that the profile was saved. Capture can take up to 45 seconds.
-3. Click **Select BIN…** and open `firmware/UV98-r62-en.bin` or the template for your chosen language. Click **Prepare an image with operator settings…**, then select your `.uv98profile`, the full backup’s `manifest.json` and a destination folder. Confirm CPS shows **Operator settings are included in the BIN.** Keep the entire kit with `UV98-personal.bin`, the source BIN, catalog and profile copy.
-4. Write the selected personal BIN [through the bootloader](GETTING-STARTED.en.md#5-install-a-compatible-image). After **246/246 blocks and the completion message**, restart the radio normally. Check **R62**, A/B, channels, reception and a few of your transferred settings. Keep the write log.
+3. Click **Select BIN…** and open `firmware/UV98-r63-en.bin` or the template for your chosen language. Click **Prepare an image with operator settings…**, then select your `.uv98profile`, the full backup’s `manifest.json` and a destination folder. Confirm CPS shows **Operator settings are included in the BIN.** Keep the entire kit with `UV98-personal.bin`, the source BIN, catalog and profile copy.
+4. Write the selected personal BIN [through the bootloader](GETTING-STARTED.en.md#5-install-a-compatible-image). After **246/246 blocks and the completion message**, restart the radio normally. Check **R63**, A/B, channels, reception and a few of your transferred settings. Keep the write log.
 
 ## Where to find `manifest.json`
 
@@ -23,4 +23,4 @@ CPS creates it in a `UV98-read-…` folder after two matching reads. Open the fu
 
 The profile saves committed settings from the internal journal. Channels and factory calibration are stored separately in external NOR. The voice recording is outside the profile. A full BIN write clears the journal, so use a personal BIN with the profile included to restore it. R59.2 and earlier cannot export a profile. Record your settings manually before updating and enter them again after installation.
 
-For spectrum, digit long presses and the voice key, open **Firmware → Spectrum and long presses…** and select the exported `.uv98profile`. Use **Save a copy…** to keep a separate profile or **Prepare BIN…** with the original R62 BIN and verified snapshot to apply your edits. When returning to R60-96, use the original compatible profile or remove the CTCSS/DCS receive-tone search and VFO TX CTCSS actions first.
+For spectrum, digit long presses and the voice key, open **Firmware → Spectrum and long presses…** and select the exported `.uv98profile`. Use **Save a copy…** to keep a separate profile or **Prepare BIN…** with the original R63 BIN and verified snapshot to apply your edits. When returning to R60-96, use the original compatible profile or remove the CTCSS/DCS receive-tone search and VFO TX CTCSS actions first.

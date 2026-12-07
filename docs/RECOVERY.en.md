@@ -2,9 +2,9 @@
 
 [Project home](../README.md) · [Deutsch](RECOVERY.de.md) · [Русский](RECOVERY.ru.md)
 
-[First installation of R62 from stock firmware](GETTING-STARTED.en.md) · [Update and keep settings](UPDATING.en.md)
+[First installation of R63 from stock firmware](GETTING-STARTED.en.md) · [Update and keep settings](UPDATING.en.md)
 
-This procedure reinstalls the stock MCU application through the bootloader. If the radio fails to start after writing R62, use the verified image for your board. Keep the previous write log.
+This procedure reinstalls the stock MCU application through the bootloader. If the radio fails to start after writing R63, use the verified image for your board. Keep the previous write log.
 
 ## Stock 1.16 BIN
 

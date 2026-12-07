@@ -8,7 +8,7 @@ use crate::{
 fn template(lang: Language) -> Option<PathBuf> {
     Some(
         PathBuf::from(std::env::var_os("UV98_FLASH_BUNDLE")?)
-            .join(format!("firmware/UV98-r62-{}.bin", lang.code())),
+            .join(format!("firmware/UV98-r63-{}.bin", lang.code())),
     )
 }
 
@@ -76,7 +76,7 @@ fn wizard_full_kit_to_mock_bootloader() {
             w.writer.armed = true;
             w.preflight().unwrap();
             let image = w.writer.image.clone().unwrap();
-            assert_ne!(image.sha256, R62[l.index()]);
+            assert_ne!(image.sha256, R63[l.index()]);
             let ctx = egui::Context::default();
             let attempt = |w: &mut Wizard, missing_final: bool| {
                 let (tx, rx) = std::sync::mpsc::channel();
