@@ -31,7 +31,7 @@ impl<R: Registers, T: BusTiming> Engine<R, T> {
             poisoned: false,
         }
     }
-    fn healthy(&self) -> Result<(), Error> {
+    pub(crate) fn healthy(&self) -> Result<(), Error> {
         if self.poisoned {
             Err(Error::Poisoned)
         } else {
@@ -54,7 +54,7 @@ impl<R: Registers, T: BusTiming> Engine<R, T> {
         }
         Err(Error::Timeout(phase))
     }
-    fn abort(&mut self) {
+    pub(crate) fn abort(&mut self) {
         // A failed byte may be truncated. Abort does not claim a completed
         // command; CS high prevents further clocks from entering the panel.
         self.registers.chip_select(false);
@@ -89,6 +89,31 @@ impl<R: Registers, T: BusTiming> Engine<R, T> {
         self.registers.transmit(byte);
         Ok(())
     }
+    #[cfg(all(feature = "dma-pipeline", target_arch = "arm"))]
+    pub(crate) fn poll_budget(&self) -> NonZeroU32 {
+        self.budget
+    }
+    #[cfg_attr(feature = "dma-pipeline", inline(never))]
+    #[cfg_attr(not(feature = "dma-pipeline"), inline(always))]
+    pub(crate) fn begin_transaction(&mut self, data: bool) -> Result<(), Error> {
+        self.wait(Wait::NotBusy)?;
+        self.registers.data_mode(data);
+        self.registers.chip_select(true);
+        self.timing.wait(TimingPhase::Setup);
+        Ok(())
+    }
+    #[cfg_attr(feature = "dma-pipeline", inline(never))]
+    #[cfg_attr(not(feature = "dma-pipeline"), inline(always))]
+    pub(crate) fn finish_transaction(&mut self) -> Result<(), Error> {
+        // TDBE alone does not mean the final serial bit was shifted out.
+        self.wait(Wait::TransmitEmpty)?;
+        self.wait(Wait::NotBusy)?;
+        self.timing.wait(TimingPhase::Hold);
+        self.registers.chip_select(false);
+        self.registers.data_mode(true);
+        self.timing.wait(TimingPhase::Inactive);
+        Ok(())
+    }
     pub(crate) fn transfer_with<E: From<Error>>(
         &mut self,
         data: bool,
@@ -100,18 +125,9 @@ impl<R: Registers, T: BusTiming> Engine<R, T> {
             return Ok(());
         }
         let result = (|| {
-            self.wait(Wait::NotBusy)?;
-            self.registers.data_mode(data);
-            self.registers.chip_select(true);
-            self.timing.wait(TimingPhase::Setup);
+            self.begin_transaction(data)?;
             write(self)?;
-            // TDBE alone does not mean the final serial bit was shifted out.
-            self.wait(Wait::TransmitEmpty)?;
-            self.wait(Wait::NotBusy)?;
-            self.timing.wait(TimingPhase::Hold);
-            self.registers.chip_select(false);
-            self.registers.data_mode(true);
-            self.timing.wait(TimingPhase::Inactive);
+            self.finish_transaction()?;
             Ok(())
         })();
         if result.is_err() {

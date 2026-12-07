@@ -1,18 +1,14 @@
 //! Manual test of one RGB565 row over DMA1 channel 3, opt-in on ARM.
-//! The production pixel path still uses polling. See tools/lcd_dma_budget.py.
-use super::{Spi3Lcd, CRM, SPI3};
+//! Available independently of the DMA pipeline. See tools/lcd_dma_budget.py.
+use super::{
+    dma_tx::{Fault, Tx, ROW_PIXELS, SRAM},
+    Spi3Lcd, CRM, SPI3,
+};
 use crate::BusTiming;
 use at32f4xx_pac::at32f423::DMA1;
-use core::{num::NonZeroU32, ops::Range};
+use core::num::NonZeroU32;
 
-const SPI3_TX_REQUEST: u32 = 15;
-const CH3_REQUEST_FLAGS: u32 = 0x0f << 8;
-const DMA_COMPLETE: u32 = 1 << 9;
-const DMA_ERROR: u32 = 1 << 11;
-// DTD=1 (memory to peripheral), MINCM=1. Byte widths, normal mode, no IRQs.
-const DMA_CONFIG: u32 = (1 << 4) | (1 << 7);
-const SRAM: Range<usize> = 0x2000_0000..0x2000_c000;
-const ROW_BYTES: usize = 240 * 2;
+const ROW_BYTES: usize = ROW_PIXELS * 2;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
@@ -31,7 +27,7 @@ impl From<crate::Error> for Error {
 }
 
 /// Owns DMA1 for the test. DMA2 and the current SPI3 clock are untouched.
-pub struct Spi3TxProbe(DMA1);
+pub struct Spi3TxProbe(Tx);
 
 impl Spi3TxProbe {
     /// Route the SPI3 transmit request to DMA1 channel 3.
@@ -42,18 +38,7 @@ impl Spi3TxProbe {
     /// MMIO or other execution context may access DMA1 or issue SPI3 DMA
     /// requests. CRM writes must be serialized against other CRM users.
     pub unsafe fn from_quiescent(dma: DMA1, crm: &mut CRM) -> Result<Self, Error> {
-        crm.ahben1().modify(|_, w| w.dma1().set_bit());
-        let _ = crm.ahben1().read().bits();
-        if dma
-            .channel_iter()
-            .any(|ch| ch.ctrl().read().chen().is_enabled())
-        {
-            return Err(Error::DmaBusy);
-        }
-        dma.dma_muxsel().modify(|_, w| w.tbl_sel().set_bit());
-        dma.muxc3ctrl()
-            .write(|w| unsafe { w.bits(SPI3_TX_REQUEST) });
-        Ok(Self(dma))
+        Tx::from_quiescent(dma, crm).map(Self).ok_or(Error::DmaBusy)
     }
 }
 
@@ -86,17 +71,7 @@ impl<T: BusTiming> Spi3Lcd<T> {
         {
             return Err(Error::InvalidSource);
         }
-        let channel = dma.0.channel3();
-        if channel.ctrl().read().chen().is_enabled()
-            || self
-                .engine
-                .registers
-                .spi
-                .ctrl2()
-                .read()
-                .dmaten()
-                .is_enabled()
-        {
+        if dma.0.busy(&self.engine.registers.spi) {
             return Err(Error::DmaBusy);
         }
 
@@ -109,48 +84,24 @@ impl<T: BusTiming> Spi3Lcd<T> {
                 spi,
                 stopped: false,
             };
-            dma.0.clr().write(|w| unsafe { w.bits(CH3_REQUEST_FLAGS) });
-            channel
-                .paddr()
-                .write(|w| unsafe { w.bits(SPI3::ptr() as u32 + 0x0c) });
-            channel.maddr().write(|w| unsafe { w.bits(start as u32) });
-            channel
-                .dtcnt()
-                .write(|w| unsafe { w.bits(bytes.len() as u16) });
-            // Order CPU writes to the source before enabling peripheral access.
-            // No cache maintenance is needed on the Cortex-M4 AT32F423.
-            unsafe { core::arch::asm!("dmb sy", options(nostack, preserves_flags)) };
-            channel.ctrl().write(|w| unsafe { w.bits(DMA_CONFIG | 1) });
-            spi.ctrl2().modify(|_, w| w.dmaten().enable());
-
-            for _ in 0..budget.get() {
-                let status = dma.0.sts().read().bits();
-                if status & DMA_ERROR != 0 {
-                    return upload.complete(Err(Error::DmaFault));
-                }
-                if status & DMA_COMPLETE != 0 {
-                    return upload.complete(Ok(()));
-                }
-            }
-            upload.complete(Err(Error::DmaTimeout))
+            unsafe { dma.0.start(spi, bytes.as_ptr(), bytes.len() as u16) };
+            upload.complete(dma.0.wait(budget).map_err(|fault| match fault {
+                Fault::Transfer => Error::DmaFault,
+                Fault::Timeout => Error::DmaTimeout,
+            }))
         })
     }
 }
 
 struct ActiveRow<'a> {
-    dma: &'a DMA1,
+    dma: &'a Tx,
     spi: &'a SPI3,
     stopped: bool,
 }
 
 impl ActiveRow<'_> {
     fn stop(&mut self) {
-        self.spi.ctrl2().modify(|_, w| w.dmaten().disable());
-        self.dma.channel3().ctrl().modify(|_, w| w.chen().disable());
-        self.stopped = self.dma.channel3().ctrl().read().chen().is_disabled();
-        self.dma
-            .clr()
-            .write(|w| unsafe { w.bits(CH3_REQUEST_FLAGS) });
+        self.stopped = self.dma.stop(self.spi, NonZeroU32::MIN);
     }
 
     fn complete(mut self, result: Result<(), Error>) -> Result<(), Error> {

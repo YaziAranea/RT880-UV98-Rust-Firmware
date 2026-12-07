@@ -89,9 +89,10 @@ def check_counter_address(image, literal, counter, destination):
             "foreground does not read DWT CYCCNT")
 
 
-def register_argument(md, code, address, offset, iterator_offset):
-    """Check that the foreground formed SL from SP before entering this block."""
-    constructors = []
+def register_argument(md, code, address, offset, iterator_offset, register="sl"):
+    """Find a split SP-relative constructor that preserves its low part."""
+    constructors = set()
+    protected = {cs_arm.ARM_REG_R1, cs_arm.ARM_REG_SP, cs_arm.ARM_REG_PC}
     for at in range(32, offset - 46, 2):
         codeword = struct.unpack_from("<H", code, at)[0]
         if codeword >> 11 != 30:
@@ -99,20 +100,21 @@ def register_argument(md, code, address, offset, iterator_offset):
         add = next(md.disasm(code[at:at+4], address + at), None)
         if not add or add.mnemonic != "add.w":
             continue
-        high = re.fullmatch(rf"sl, r1, #{IMMEDIATE}", add.op_str)
+        high = re.fullmatch(rf"{register}, r1, #{IMMEDIATE}", add.op_str)
         if not high:
             continue
-        before = list(md.disasm(code[at-32:at], address + at - 32))
-        if ([i.mnemonic for i in before] !=
-                ["add", "str.w", "movs", "strb.w", "movw", "str.w",
-                 "mov", "str.w", "add", "str.w"]):
-            continue
-        low = re.fullmatch(rf"r1, sp, #{IMMEDIATE}", before[0].op_str)
-        if (low and sum(i.size for i in before) == 32
-                and not any(cs_arm.ARM_REG_R1 in i.regs_access()[1] for i in before[1:])
-                and int(low[1], 0) + int(high[1], 0) == iterator_offset):
-            constructors.append(add.address)
-    require(len(constructors) == 1, "unsupported ABI: no unique spill pointer formation in SL")
+        for distance in range(2, 33, 2):
+            before = list(md.disasm(code[at-distance:at], address + at - distance))
+            if not before or before[0].mnemonic != "add" or sum(i.size for i in before) != distance:
+                continue
+            low = re.fullmatch(rf"r1, sp, #{IMMEDIATE}", before[0].op_str)
+            if not low or int(low[1], 0) + int(high[1], 0) != iterator_offset:
+                continue
+            if all(i.mnemonic in ("str.w", "strb.w", "movs", "movw", "mov", "add")
+                   and not protected.intersection(i.regs_access()[1]) for i in before[1:]):
+                constructors.add(add.address)
+    require(len(constructors) == 1,
+            f"unsupported ABI: no unique spill pointer formation in {register.upper()}")
 
 
 def register_spill_start(image, md, code, address, offset, pre):
@@ -154,18 +156,120 @@ def register_spill_start(image, md, code, address, offset, pre):
     check_counter_address(image, pre[6], pre[-2], "fp")
 
     # On success, the five words left by next() are loaded from SL + 4.
-    early = list(md.disasm(code[offset+4:offset+26], address + offset + 4))
-    require([i.mnemonic for i in early] == ["lsls", "beq.w", "add.w", "ldr.w", "mov", "mov", "ldm.w"]
-            and early[0].op_str == "r0, r0, #0x1f"
-            and early[2].op_str == "r0, sl, #4"
-            and early[3].op_str == f"sb, [r5, #{first:#x}]"
-            and early[4].op_str == "r8, r6" and early[5].op_str == "ip, r1"
-            and early[6].op_str == "r0, {r2, r3, r4, r5, r6}",
-            "unsupported ABI: iterator interior register pointer")
+    copy_prefix = check_interior_load(md, code, address, offset, "sl")
+    instructions = {(i.mnemonic, i.op_str) for i in copy_prefix}
+    require({("ldr.w", f"sb, [r5, #{first:#x}]"), ("mov", "r8, r6"), ("mov", "ip, r1")}
+            <= instructions, "unsupported ABI: iterator interior register pointer")
     registers = (arm.UC_ARM_REG_R4, arm.UC_ARM_REG_R8, None,
                  arm.UC_ARM_REG_R11, arm.UC_ARM_REG_R9, None)
     return ForegroundLayout(pre[0].address, iterator, None, registers,
                             tuple(stack_words), arm.UC_ARM_REG_R10)
+
+
+def scheduled_spill(image, pre):
+    """Resolve a straight-line spill with interleaved stack and DWT loads."""
+    if (not pre or pre[0].mnemonic not in ("add", "add.w")
+            or not re.fullmatch(rf"r[0-7], sp, #{IMMEDIATE}", pre[0].op_str)):
+        return None
+    registers = {reg: ("register", reg) for reg in CALLEE_SAVED}
+    registers[cs_arm.ARM_REG_SP] = ("stack", 0)
+    stores = {}
+    counter_reads = 0
+    for ins in pre:
+        if ins.writeback or ins.cc != cs_arm.ARM_CC_AL or not ins.operands:
+            return None
+        dest, *args = ins.operands
+        if dest.type != cs_arm.ARM_OP_REG or dest.reg in (cs_arm.ARM_REG_SP, cs_arm.ARM_REG_PC):
+            return None
+        if (ins.mnemonic in ("add", "add.w") and len(args) == 2
+                and args[0].type == cs_arm.ARM_OP_REG and args[1].type == cs_arm.ARM_OP_IMM):
+            kind, base = registers.get(args[0].reg, (None, None))
+            if kind != "stack":
+                return None
+            registers[dest.reg] = ("stack", base + args[1].imm)
+        elif ins.mnemonic == "mov" and len(args) == 1 and args[0].type == cs_arm.ARM_OP_REG:
+            registers[dest.reg] = registers.get(args[0].reg, (None, None))
+        elif (ins.mnemonic in ("ldr", "ldr.w", "str.w") and len(args) == 1
+              and args[0].type == cs_arm.ARM_OP_MEM and not args[0].mem.index):
+            mem = args[0].mem
+            kind, base = registers.get(mem.base, (None, None))
+            if ins.mnemonic == "str.w":
+                if kind != "stack" or base + mem.disp in stores:
+                    return None
+                stores[base + mem.disp] = registers.get(dest.reg, (None, None))
+            elif mem.base == cs_arm.ARM_REG_PC:
+                at = ((ins.address + 4) & ~3) + mem.disp - FLASH_BASE
+                if not 0 <= at <= len(image) - 4:
+                    return None
+                registers[dest.reg] = ("literal", struct.unpack_from("<I", image, at)[0])
+            elif kind == "stack":
+                registers[dest.reg] = ("slot", base + mem.disp)
+            elif kind == "literal" and base + mem.disp == COUNTER and dest.reg in CALLEE_SAVED:
+                registers[dest.reg] = ("counter", None)
+                counter_reads += 1
+            else:
+                return None
+        else:
+            return None
+
+    argument = registers.get(cs_arm.ARM_REG_R0)
+    if len(stores) != 6 or counter_reads != 1 or argument is None or argument[0] != "register":
+        return None
+    first = min(stores)
+    require(sorted(stores) == list(range(first, first + 24, 4))
+            and first % 4 == 0 and STACK <= STACK + first <= RAM_BASE + RAM_SIZE - 24,
+            "unsupported ABI: scheduled iterator spill location")
+    iterator_registers = []
+    stack_words = []
+    for word, offset in enumerate(sorted(stores)):
+        kind, source = stores[offset]
+        if kind == "register":
+            require(source != argument[1], "unsupported ABI: iterator argument aliases a spill register")
+            iterator_registers.append(CALLEE_SAVED[source])
+        else:
+            require(kind == "slot" and source % 4 == 0 and 0 <= source < first,
+                    "unsupported ABI: scheduled iterator spill source")
+            iterator_registers.append(None)
+            stack_words.append((STACK + source, word))
+    seeds = [reg for reg in iterator_registers if reg is not None]
+    stack_slots = {slot for slot, _ in stack_words}
+    require(len(set(seeds)) == len(seeds) and len(stack_words) in (2, 3)
+            and len(stack_slots) == len(stack_words), "unsupported ABI: scheduled iterator seed layout")
+    return first, argument[1], tuple(iterator_registers), tuple(stack_words)
+
+
+def check_interior_load(md, code, address, offset, name):
+    early = list(md.disasm(code[offset+4:offset+44], address + offset + 4))
+    require(early and early[0].mnemonic == "lsls" and early[0].op_str == "r0, r0, #0x1f",
+            "unsupported ABI: iterator result tag test")
+    interior = [index for index, ins in enumerate(early) if ins.mnemonic == "add.w"
+                and ins.op_str in (f"r0, {name}, #4", f"r1, {name}, #4")]
+    require(len(interior) == 1, "unsupported ABI: iterator interior pointer")
+    start = interior[0]
+    base = early[start].operands[0].reg
+    tail = early[start+1:]
+    load = [index for index, ins in enumerate(tail) if ins.mnemonic == "ldm.w"
+            and ins.op_str == f"{md.reg_name(base)}, {{r2, r3, r4, r5, r6}}"]
+    require(len(load) == 1 and not any(base in ins.regs_access()[1] for ins in tail[:load[0]]),
+            "unsupported ABI: iterator interior load")
+    return early[:start+1+load[0]]
+
+
+def scheduled_spill_start(image, md, code, address, offset):
+    for size in (44, 46, 48, 50):
+        pre = list(md.disasm(code[offset-size:offset], address + offset - size))
+        if sum(i.size for i in pre) != size:
+            continue
+        spill = scheduled_spill(image, pre)
+        if spill is None:
+            continue
+        iterator_offset, argument, registers, stack_words = spill
+        name = md.reg_name(argument)
+        register_argument(md, code, address, offset, iterator_offset, name)
+        check_interior_load(md, code, address, offset, name)
+        return ForegroundLayout(pre[0].address, STACK + iterator_offset, None, registers,
+                                stack_words, CALLEE_SAVED[argument])
+    return None
 
 
 def foreground_start(image, symbols, decoder):
@@ -193,6 +297,9 @@ def foreground_start(image, symbols, decoder):
         return list(md.disasm(code[offset-size:offset], address + offset - size))
 
     register_layout = register_spill_start(image, md, code, address, offset, preceding(46))
+    if register_layout is not None:
+        return register_layout
+    register_layout = scheduled_spill_start(image, md, code, address, offset)
     if register_layout is not None:
         return register_layout
 

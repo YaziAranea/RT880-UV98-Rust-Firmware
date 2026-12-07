@@ -290,6 +290,7 @@ pub struct App<N, L, D> {
     home_channel_digits: u8,
     home_channel_column: u16,
     menu_cache: render::MenuCache,
+    spectrum_graph: render::SpectrumGraph,
     row_cursor: u16,
     render_page: Option<Screen>,
     radio: RadioView,
@@ -372,6 +373,7 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
             home_channel_digits: 0,
             home_channel_column: 0,
             menu_cache: render::MenuCache::new(),
+            spectrum_graph: render::SpectrumGraph::new(),
             row_cursor: 0,
             render_page: None,
             radio: RadioView::OFF,
@@ -872,6 +874,8 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
             self.controller
                 .place_spectrum_cursor(cursor.min(snapshot.len.saturating_sub(1)));
         }
+        // Only publish the graph after any older queued windows have drained.
+        self.spectrum_graph.prepare(snapshot.len, &snapshot.plot);
         self.spectrum = Some(snapshot);
         if self.spectrum_error.is_failure() {
             self.last_rendered = None;
@@ -2329,6 +2333,55 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
         self.priority_rows.mark(start, end);
     }
 
+    /// Startup-only deterministic LCD workload. Call with RF quiescent, before
+    /// accepting input. Buffers belong to this app and no settings are changed.
+    #[cfg(feature = "lcd-bench")]
+    #[inline(never)]
+    pub fn benchmark_graph(
+        &mut self,
+        mut begin: impl FnMut(),
+        mut finish: impl FnMut(),
+    ) -> Result<(), Error<N::Error, L::Error>> {
+        if self.status.state != State::Ready || self.spectrum.is_some() || self.render_pending() {
+            return Err(Error::State);
+        }
+        let screen = self.status.view.screen;
+        self.status.view.screen = Screen::Spectrum;
+        self.spectrum = Some(SpectrumSnapshot {
+            state: SpectrumState::Sweeping,
+            window_id: 1,
+            start_10hz: 43_000_000,
+            center_10hz: 43_050_000,
+            step_10hz: 1250,
+            len: 81,
+            plot: uv98_spectrum::compact::Plot::EMPTY,
+        });
+        for pass in 0..6 {
+            let plot = &mut self.spectrum.as_mut().unwrap().plot;
+            plot.valid.fill(255);
+            plot.valid[10] = 1;
+            plot.fresh = plot.valid;
+            plot.peak_valid = plot.valid;
+            plot.display_floor = Some(100);
+            for i in 0..81 {
+                plot.latest[i] = 100 + ((i * 7 + pass) % 64) as u16;
+                plot.peaks[i] = plot.latest[i] + 3;
+            }
+            begin();
+            self.spectrum_graph.prepare(81, plot);
+            for y in (116..176).step_by(4) {
+                self.paint_rows(y, y + 4, false, 12..228)?;
+            }
+            finish();
+        }
+        self.spectrum = None;
+        self.status.view.screen = screen;
+        for y in (116..176).step_by(4) {
+            self.paint_rows(y, y + 4, false, 0..render::WIDTH)?;
+        }
+        Ok(())
+    }
+
     fn paint_rows(
         &mut self,
         start: u16,
@@ -2407,13 +2460,14 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
             spectrum_error: self.spectrum_error,
             shortwave_scope: Some(&self.shortwave_scope),
         };
-        render::render_window_cached(
+        render::render_window_with_spectrum_graph(
             &mut self.display,
             &model,
             columns,
             start,
             end,
             &mut self.menu_cache,
+            &self.spectrum_graph,
         )
         .map_err(Error::Render)
     }

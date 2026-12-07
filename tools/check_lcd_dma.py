@@ -24,32 +24,41 @@ DMA_DONE = 1 << 9
 DMA_FAULT = 1 << 11
 DMA_MUXSEL = DMA + 0x100
 DMA_MUX_CH3 = DMA + 0x10c
+CRM_AHBRST1 = 0x40023810
+CRM_AHBEN1 = 0x40023830
+DMA1_RESET = 1 << 22
+DMA2_RESET = 1 << 24
 CS_SET = 0x40020018
 CS_CLR = 0x40020028
 PIXELS = bytes.fromhex("12 34 f8 00 07 e0 00 1f") * 60
 
 
-def build(target_dir, out, rustc):
+def build(target_dir, out, rustc, *, feature="dma-probe", fixture=FIXTURE / "probe.rs",
+          display_source=None, lcd_source=PROJECT / "crates/lcd-at32/src/lib.rs"):
     """Link from ARM release dependency artifacts already built by Cargo."""
     deps = target_dir / TARGET / "release/deps"
     host_deps = target_dir / "release/deps"
     board = list(deps.glob("libuv98_board_pins-*.rlib"))
     display = list(deps.glob("libuv98_display-*.rlib"))
-    assert board and display, "Missing dependency rlibs from the firmware build"
+    assert board and (display or display_source), "Missing dependency rlibs from the firmware build"
     out.mkdir(parents=True, exist_ok=True)
     lcd = out / "libuv98_lcd_at32.rlib"
-    elf = out / "probe.elf"
+    elf = out / fixture.with_suffix(".elf").name
     common = [rustc, "--edition", "2021", "--target", TARGET, "-L", f"dependency={deps}",
-              "-L", f"dependency={host_deps}", "-C", "panic=abort", "-C", "opt-level=s",
-              "--extern", f"uv98_display={display[0]}"]
+              "-L", f"dependency={host_deps}", "-C", "panic=abort", "-C", "opt-level=s"]
+    if display_source is not None:
+        display = [out / "libuv98_display.rlib"]
+        subprocess.run(common + ["--crate-name", "uv98_display", "--crate-type", "rlib",
+                                 "-o", str(display[0]), str(display_source)], check=True)
+    common += ["--extern", f"uv98_display={display[0]}"]
     errors = []
     for pac in sorted(deps.glob("libat32f4xx_pac-*.rlib")):
         for pins in board:
             deps_args = ["--extern", f"at32f4xx_pac={pac}", "--extern", f"uv98_board_pins={pins}"]
             compile_lib = subprocess.run(
                 common + deps_args + ["--crate-name", "uv98_lcd_at32", "--crate-type", "rlib",
-                                      "--cfg", 'feature="hardware"', "--cfg", 'feature="dma-probe"',
-                                      "-o", str(lcd), str(PROJECT / "crates/lcd-at32/src/lib.rs")],
+                                      "--cfg", 'feature="hardware"', "--cfg", f'feature="{feature}"',
+                                      "-o", str(lcd), str(lcd_source)],
                 capture_output=True, text=True,
             )
             if compile_lib.returncode:
@@ -57,14 +66,52 @@ def build(target_dir, out, rustc):
                 continue
             link = subprocess.run(
                 common + deps_args + ["--extern", f"uv98_lcd_at32={lcd}", "-C",
-                                      f"link-arg=-T{FIXTURE / 'probe.ld'}", "-o", str(elf),
-                                      str(FIXTURE / "probe.rs")],
+                                      f"link-arg=-T{fixture.with_suffix('.ld')}", "-o", str(elf),
+                                      str(fixture)],
                 capture_output=True, text=True,
             )
             if not link.returncode:
                 return elf
             errors.append(link.stderr)
-    raise RuntimeError("Could not link LCD DMA probe:\n" + "\n".join(errors))
+    raise RuntimeError(f"Could not link {fixture.name}:\n" + "\n".join(errors))
+
+
+class DmaClock:
+    """Startup leaves the DMA controllers held in reset with their clocks gated."""
+
+    def __init__(self, cpu, blocked):
+        self.cpu = cpu
+        self.blocked = blocked
+        self.resets = DMA1_RESET | DMA2_RESET
+        self.clocks = 0
+        self.attempted_release = False
+        cpu.mem_write(CRM_AHBRST1, self.resets.to_bytes(4, "little"))
+
+    def access(self, kind, addr, size, value):
+        if addr == CRM_AHBRST1:
+            if kind == unicorn.UC_MEM_WRITE:
+                assert value & DMA2_RESET, "DMA2 reset was released"
+                if not value & DMA1_RESET:
+                    self.attempted_release = True
+                    if self.blocked:
+                        value |= DMA1_RESET
+                self.resets = value
+            else:
+                self.cpu.mem_write(addr, self.resets.to_bytes(size, "little"))
+        elif addr == CRM_AHBEN1 and kind == unicorn.UC_MEM_WRITE:
+            self.clocks = value
+            assert not value & DMA2_RESET, "DMA2 clock was enabled"
+        elif DMA <= addr < DMA + 0x400:
+            assert not self.resets & DMA1_RESET, "DMA1 accessed with reset asserted"
+            assert self.clocks & DMA1_RESET, "DMA1 accessed with clock gated"
+        elif DMA + 0x400 <= addr < DMA + 0x800:
+            raise AssertionError("DMA2 was accessed")
+
+    def verify(self, requested):
+        assert self.attempted_release == requested
+        assert self.resets & (DMA1_RESET | DMA2_RESET) == (
+            DMA2_RESET if requested and not self.blocked else DMA1_RESET | DMA2_RESET
+        )
 
 
 class Panel:
@@ -80,6 +127,7 @@ class Panel:
         self.cpu.mem_map(RAM, 0xc000)
         self.cpu.mem_write(self.source, PIXELS)
         self.cpu.mem_map(0x40000000, 0x30000)
+        self.clock = DmaClock(self.cpu, scenario == "reset_blocked")
         self.events = []
         self.sent = b""
         self.dma_polls = 0
@@ -99,6 +147,7 @@ class Panel:
         self.cpu.mem_write(addr, value.to_bytes(size, "little"))
 
     def access(self, cpu, kind, addr, size, value, _):
+        self.clock.access(kind, addr, size, value)
         if kind == unicorn.UC_MEM_WRITE:
             if addr == CS_SET and value & (1 << 15):
                 if self.selected:
@@ -178,7 +227,8 @@ class Panel:
         assert self.cpu.reg_read(arm.UC_ARM_REG_PC) == RETURN_PC
         assert actual == expected, (self.scenario, actual, expected, self.events)
         assert not self.selected and self.value(SPI_CTRL2) & 2 == 0
-        if expected == 5:
+        self.clock.verify(requested=True)
+        if expected in (5, 8):
             assert not self.events
             return
         assert self.events[:3] == ["cs_assert", "channel_on", "request_on"], self.events
@@ -200,13 +250,16 @@ def main():
     parser.add_argument("target_dir", type=Path, help="Cargo target dir with ARM release rlibs")
     parser.add_argument("out", type=Path, help="out-of-tree build directory")
     parser.add_argument("--rustc", default=shutil.which("rustc") or "rustc")
+    parser.add_argument("--lcd-source", type=Path, default=PROJECT / "crates/lcd-at32/src/lib.rs")
     args = parser.parse_args()
-    elf = build(args.target_dir.resolve(), args.out.resolve(), args.rustc)
+    elf = build(args.target_dir.resolve(), args.out.resolve(), args.rustc,
+                lcd_source=args.lcd_source.resolve())
     cases = {
         "ok": (0, 480), "short": (0, 8), "fault": (1, 480),
         "fault_and_done": (1, 480), "timeout": (2, 480), "success_stuck": (3, 480),
         "fault_stuck": (3, 480), "timeout_stuck": (3, 480), "spi_timeout": (4, 480),
         "odd_length": (5, 3), "flash_source": (5, 481),
+        "reset_blocked": (8, 8),
     }
     for case, (code, length) in cases.items():
         panel = Panel(elf, case)

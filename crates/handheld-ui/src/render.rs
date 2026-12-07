@@ -636,6 +636,21 @@ pub fn render_window_cached<B: DisplayBus, D: Delay>(
     end_y: u16,
     menu_cache: &mut MenuCache,
 ) -> Result<(), RenderError<B::Error>> {
+    let graph = SpectrumGraph::for_window(model, start_y, end_y);
+    render_window_with_spectrum_graph(display, model, columns, start_y, end_y, menu_cache, &graph)
+}
+
+/// Render a window with graph data prepared from the current immutable snapshot.
+/// Prepare `graph` again whenever the published plot or bin count changes.
+pub fn render_window_with_spectrum_graph<B: DisplayBus, D: Delay>(
+    display: &mut Display<B, D>,
+    model: &Model<'_>,
+    columns: core::ops::Range<usize>,
+    start_y: u16,
+    end_y: u16,
+    menu_cache: &mut MenuCache,
+    graph: &SpectrumGraph,
+) -> Result<(), RenderError<B::Error>> {
     validate(model).map_err(RenderError::Model)?;
     if start_y > end_y || end_y > HEIGHT || columns.is_empty() || columns.end > WIDTH {
         return Err(RenderError::Model(Error::InvalidRange));
@@ -668,7 +683,7 @@ pub fn render_window_cached<B: DisplayBus, D: Delay>(
             || !(WATERFALL_TOP..WATERFALL_BOTTOM).contains(&y)
             || (y - WATERFALL_TOP).is_multiple_of(4)
         {
-            render_validated_row(y, &mut pixels, model, menu_cache);
+            render_validated_row(y, &mut pixels, model, menu_cache, graph);
         }
         display
             .write_pixels(&pixels[columns.clone()])
@@ -698,7 +713,8 @@ pub fn render_row(row: u16, out: &mut [u16; WIDTH], model: &Model<'_>) -> Result
         return Err(Error::RowOutOfRange { row });
     }
     validate(model)?;
-    render_validated_row(row, out, model, &mut MenuCache::new());
+    let graph = SpectrumGraph::for_window(model, row, row + 1);
+    render_validated_row(row, out, model, &mut MenuCache::new(), &graph);
     Ok(())
 }
 
@@ -709,6 +725,7 @@ fn render_validated_row(
     pixels: &mut [u16; WIDTH],
     model: &Model<'_>,
     menu_cache: &mut MenuCache,
+    graph: &SpectrumGraph,
 ) {
     let mut row_context = Row {
         pixels,
@@ -742,7 +759,7 @@ fn render_validated_row(
             Screen::Setting => setting(row, out, model),
             Screen::ScanRange => scan_pages::range(row, out, &model.view),
             Screen::ScanJournal => scan_pages::journal(row, out, &model.view),
-            Screen::Spectrum => spectrum(row, out, model),
+            Screen::Spectrum => spectrum(row, out, model, graph),
             Screen::Shortwave => shortwave(row, out, model),
             Screen::Crossband => crossband(row, out, &model.view),
             Screen::Gps | Screen::Aprs | Screen::AprsRx => utility_page(row, out, model),
@@ -1362,7 +1379,7 @@ pub const VERSION: &str = "0.1.8-r54";
 #[cfg(feature = "pa5-audio")]
 pub const VERSION: &str = "R55-CT";
 #[cfg(all(feature = "voice-keyer", not(feature = "pa5-audio")))]
-pub const VERSION: &str = "R62";
+pub const VERSION: &str = "R63";
 /// Header has a fixed 42 px slot; About shows the full string.
 #[cfg(not(any(feature = "pa5-audio", feature = "voice-keyer")))]
 pub const VERSION_SHORT: &str = "R54";
@@ -1614,6 +1631,111 @@ fn spectrum_level_y(raw: u16, low: u16) -> u16 {
     GRAPH_BOTTOM - ((u32::from(level) * u32::from(GRAPH_BOTTOM - GRAPH_TOP)) / 64) as u16
 }
 
+// The sentinel below the graph represents an absent bar or peak. Quantize
+// first so different readings that produce identical pixels need no redraw.
+fn graph_bin(plot: &Plot, index: usize, low: u16) -> (u16, u16, u16) {
+    let end = GRAPH_BOTTOM + 1;
+    let (tip, accent_end) = if plot.valid(index) {
+        let tip = spectrum_level_y(plot.latest[index], low);
+        (tip, (tip + 2 * u16::from(plot.fresh(index))).min(end))
+    } else {
+        (end, end)
+    };
+    let peak = if plot.peak_valid(index) {
+        spectrum_level_y(plot.peaks[index], low)
+    } else {
+        end
+    };
+    (tip, accent_end, peak)
+}
+
+const GRAPH_BAR_COLORS: [u16; 3] = [0xfce0, color::ACCENT, color::WARNING];
+
+/// Precomputed horizontal runs and relative vertical positions for a published plot.
+pub struct SpectrumGraph {
+    bars: [u32; SPECTRUM_BINS],
+    count: u8,
+}
+
+impl SpectrumGraph {
+    pub const fn new() -> Self {
+        Self {
+            bars: [0; SPECTRUM_BINS],
+            count: 0,
+        }
+    }
+
+    pub fn prepare(&mut self, count: u8, plot: &Plot) {
+        let bins = usize::from(count);
+        if !(1..=SPECTRUM_BINS).contains(&bins) {
+            self.count = 0;
+            return;
+        }
+        const { assert!(GRAPH_WIDTH <= u8::MAX as usize && GRAPH_BOTTOM - GRAPH_TOP < 127) };
+        let low = spectrum_floor(plot).unwrap_or(0);
+        let step = bin_step(bins);
+        let mut start = 0;
+        for (index, bar) in self.bars[..bins].iter_mut().enumerate() {
+            let next = ((index + 1) * step) >> 16;
+            let end = next - usize::from(next - start >= 3);
+            let (tip, accent_end, peak) = graph_bin(plot, index, low);
+            let tip = if tip == GRAPH_BOTTOM + 1 {
+                127
+            } else {
+                ((tip - GRAPH_TOP) as u8) | (u8::from(accent_end > tip) << 7)
+            };
+            let peak = if peak == GRAPH_BOTTOM + 1 {
+                u8::MAX
+            } else {
+                (peak - GRAPH_TOP) as u8
+            };
+            *bar = u32::from_le_bytes([start as u8, end as u8, tip, peak]);
+            start = next;
+        }
+        self.count = count;
+    }
+
+    fn for_window(model: &Model<'_>, start: u16, end: u16) -> Self {
+        let mut graph = Self::new();
+        if model.view.screen == Screen::Spectrum
+            && !model.view.spectrum_menu
+            && start <= GRAPH_BOTTOM
+            && end > GRAPH_TOP
+        {
+            if let Some(view) = model.spectrum {
+                graph.prepare(view.len, view.plot);
+            }
+        }
+        graph
+    }
+
+    fn paint(&self, out: &mut Row<'_>, row: u16) {
+        let pixels = out
+            .pixels
+            .split_at_mut(GRAPH_X)
+            .1
+            .first_chunk_mut::<GRAPH_WIDTH>()
+            .expect("graph fits the row");
+        let relative_y = (row - GRAPH_TOP) as u8;
+        let bars = &self.bars[..usize::from(self.count)];
+        #[cfg(all(target_arch = "arm", target_os = "none"))]
+        uv98_ui_render_thumb::draw_spectrum_graph(pixels, bars, relative_y, &GRAPH_BAR_COLORS);
+        #[cfg(not(all(target_arch = "arm", target_os = "none")))]
+        for &bar in bars {
+            let [start, end, tip, peak] = bar.to_le_bytes();
+            let level = tip & 127;
+            let ink = if relative_y == peak {
+                GRAPH_BAR_COLORS[2]
+            } else if relative_y >= level {
+                GRAPH_BAR_COLORS[usize::from(tip & 128 != 0 && relative_y - level < 2)]
+            } else {
+                continue;
+            };
+            pixels[usize::from(start)..usize::from(end)].fill(ink);
+        }
+    }
+}
+
 fn khz(value_10hz: u32) -> Text {
     let mut text = Text::new();
     let _ = write!(text, "{}.{:02}\x1f142", value_10hz / 100, value_10hz % 100);
@@ -1726,7 +1848,7 @@ fn spectrum_geometry(row: u16, out: &mut Row<'_>, step_10hz: u32, span_10hz: u32
     centered(row, out, top, 2, line.as_str(), color::TEXT);
 }
 
-fn spectrum(row: u16, out: &mut Row<'_>, model: &Model<'_>) {
+fn spectrum(row: u16, out: &mut Row<'_>, model: &Model<'_>, graph: &SpectrumGraph) {
     let menu = model.view.spectrum_menu;
     let Some(view) = model.spectrum else {
         let step = STEP_10HZ
@@ -1823,29 +1945,7 @@ fn spectrum(row: u16, out: &mut Row<'_>, model: &Model<'_>) {
         for y in [GRAPH_TOP, 136, 155, GRAPH_BOTTOM] {
             rect(row, out, GRAPH_X, y, GRAPH_WIDTH, 1, color::LINE);
         }
-        let low = spectrum_floor(view.plot).unwrap_or(0);
-        let bins = usize::from(view.len);
-        let step = bin_step(bins);
-        let mut next = GRAPH_X;
-        for index in 0..bins {
-            let x = next;
-            next = GRAPH_X + (((index + 1) * step) >> 16);
-            let end = next - usize::from(next - x >= 3);
-            if view.plot.valid(index) {
-                let tip = spectrum_level_y(view.plot.latest[index], low);
-                if row >= tip {
-                    let foreground = if row < tip + 2 && view.plot.fresh(index) {
-                        color::ACCENT
-                    } else {
-                        0xfce0
-                    };
-                    out[x..end].fill(foreground);
-                }
-            }
-            if view.plot.peak_valid(index) && row == spectrum_level_y(view.plot.peaks[index], low) {
-                out[x..end].fill(color::WARNING);
-            }
-        }
+        graph.paint(out, row);
     }
     if !menu && (176..183).contains(&row) {
         let x = spectrum_bin_x(usize::from(cursor), usize::from(view.len));
@@ -3604,6 +3704,74 @@ mod tests {
         }
     }
 
+    fn paint_r62_graph_bars(out: &mut [u16; WIDTH], row: u16, len: usize, plot: &Plot) {
+        let low = spectrum_floor(plot).unwrap_or(0);
+        let step = bin_step(len);
+        let mut next = GRAPH_X;
+        for index in 0..len {
+            let start = next;
+            next = GRAPH_X + (((index + 1) * step) >> 16);
+            let end = next - usize::from(next - start >= 3);
+            if plot.valid(index) {
+                let tip = spectrum_level_y(plot.latest[index], low);
+                if row >= tip {
+                    let ink = if row < tip + 2 && plot.fresh(index) {
+                        color::ACCENT
+                    } else {
+                        0xfce0
+                    };
+                    out[start..end].fill(ink);
+                }
+            }
+            if plot.peak_valid(index) && row == spectrum_level_y(plot.peaks[index], low) {
+                out[start..end].fill(color::WARNING);
+            }
+        }
+    }
+
+    #[test]
+    fn prepared_graph_matches_r62_for_every_bin_count_and_row() {
+        let mut graph = SpectrumGraph::new();
+        let mut varied = Plot::EMPTY;
+        varied.valid.fill(0xb7);
+        varied.fresh.fill(0x5b);
+        varied.peak_valid.fill(0x3d);
+        for index in 0..SPECTRUM_BINS {
+            varied.latest[index] = 100 + (index as u16 * 47) % 99;
+            varied.peaks[index] = varied.latest[index] + (index as u16 % 4) * 7;
+        }
+        for plot in [
+            Plot::EMPTY,
+            varied,
+            Plot {
+                display_floor: Some(123),
+                ..varied
+            },
+            Plot {
+                display_floor: Some(u16::MAX),
+                ..varied
+            },
+        ] {
+            // Reuse the same storage when replacing the snapshot or shortening it.
+            for len in (1..=SPECTRUM_BINS).rev() {
+                graph.prepare(len as u8, &plot);
+                for row in GRAPH_TOP..=GRAPH_BOTTOM {
+                    let mut expected = core::array::from_fn(|x| x as u16);
+                    let mut actual = expected;
+                    paint_r62_graph_bars(&mut expected, row, len, &plot);
+                    graph.paint(
+                        &mut Row {
+                            pixels: &mut actual,
+                            language: Language::Russian,
+                        },
+                        row,
+                    );
+                    assert_eq!(actual, expected, "bins {len}, row {row}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn packed_levels_do_not_change_neighboring_bins() {
         let mut row = WaterfallRow::EMPTY;
@@ -4527,10 +4695,11 @@ mod tests {
             .iter()
             .map(|model| {
                 validate(model).unwrap();
+                let graph = SpectrumGraph::for_window(model, 0, HEIGHT);
                 (0..HEIGHT)
                     .map(|y| {
                         let mut row = [0; WIDTH];
-                        render_validated_row(y, &mut row, model, &mut MenuCache::new());
+                        render_validated_row(y, &mut row, model, &mut MenuCache::new(), &graph);
                         row
                     })
                     .collect()

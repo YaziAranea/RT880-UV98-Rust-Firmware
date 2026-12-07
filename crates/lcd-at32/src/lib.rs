@@ -46,7 +46,7 @@ pub enum Mode {
 pub struct Config {
     pub divider: Divider,
     pub mode: Mode,
-    /// Maximum STS reads per wait, not elapsed time. Must be nonzero.
+    /// Maximum status reads per wait, not elapsed time. Must be nonzero.
     pub poll_budget: NonZeroU32,
 }
 
@@ -87,6 +87,15 @@ pub enum Error {
     Status(u32),
     /// A previous fault makes this backend permanently unavailable.
     Poisoned,
+    #[cfg(all(feature = "dma-pipeline", target_arch = "arm"))]
+    DmaUnavailable,
+    #[cfg(all(feature = "dma-pipeline", target_arch = "arm"))]
+    DmaFault,
+    #[cfg(all(feature = "dma-pipeline", target_arch = "arm"))]
+    DmaTimeout,
+    /// DMA did not confirm channel disable. Its buffers remain reserved.
+    #[cfg(all(feature = "dma-pipeline", target_arch = "arm"))]
+    DmaChannelStillEnabled,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

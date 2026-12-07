@@ -80,6 +80,20 @@ class DecoderTests(unittest.TestCase):
         self.assertEqual(record["decoded_details"], {
             "screen": 4, "first_render_batch_ms": 8, "drained_ms": 123})
 
+    def test_startup_graph_cycles(self):
+        record = capture.parse_frame(frame(0x17A, 60, 4_000_000, 3_700_000))
+        self.assertEqual(record["label"], "startup_graph_cycles")
+        self.assertEqual(record["decoded_details"]["other_cycles"], 300_000)
+
+    def test_dma_preflight_requires_complete_without_error_and_zero_remaining(self):
+        for flags, remaining, passed in ((0x700, 0, True), (0, 0, False),
+                                         (0xA00, 0, False), (0x700, 480, False)):
+            record = capture.parse_frame(frame(0x17B, flags, remaining, 0x80))
+            self.assertEqual(record["label"], "lcd_dma_preflight")
+            self.assertEqual(record["decoded_details"]["complete_without_error"], passed)
+        record = capture.parse_frame(frame(0x17C, 1, 480, 2))
+        self.assertEqual(record["decoded_details"]["render_bus_error"], 1)
+
     def test_spectrum_batch_cycles(self):
         record = capture.parse_frame(frame(0x179, 130, 650, 429))
         self.assertEqual(record["label"], "spectrum_batch_cycles")

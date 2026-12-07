@@ -527,3 +527,79 @@ fn optimized_pixel_failure_invalidates_all_uncertain_window_progress() {
     assert_eq!(display.write_pixels(&[0]), Err(Error::NotInitialized));
     assert_eq!(state.borrow().attempts, 1);
 }
+
+struct DelayedBus {
+    bus: Bus,
+    pending: Vec<u16>,
+    fail: bool,
+}
+impl DisplayBus for DelayedBus {
+    type Error = &'static str;
+    fn reset(&mut self, high: bool) -> Result<(), Self::Error> {
+        self.flush_pixels()?;
+        self.bus.reset(high)
+    }
+    fn command(&mut self, command: u8) -> Result<(), Self::Error> {
+        self.flush_pixels()?;
+        self.bus.command(command)
+    }
+    fn data(&mut self, bytes: &[u8]) -> Result<(), Self::Error> {
+        self.flush_pixels()?;
+        self.bus.data(bytes)
+    }
+    fn queue_pixels_rgb565(&mut self, pixels: &[u16]) -> Result<(), Self::Error> {
+        self.flush_pixels()?;
+        self.pending.extend_from_slice(pixels);
+        Ok(())
+    }
+    fn flush_pixels(&mut self) -> Result<(), Self::Error> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        if self.fail {
+            return Err("delayed DMA failure");
+        }
+        self.bus.pixels_rgb565(&self.pending)?;
+        self.pending.clear();
+        Ok(())
+    }
+}
+
+#[test]
+fn deferred_last_row_must_finish_before_success_or_the_next_window() {
+    for fail in [false, true] {
+        let state = Rc::new(RefCell::new(State::default()));
+        let bus = DelayedBus {
+            bus: Bus(state.clone()),
+            pending: Vec::new(),
+            fail,
+        };
+        let mut display = Display::new_portrait(bus, Timer(state.clone()));
+        display.initialize().unwrap();
+        display.begin_window(0, 0, 2, 1).unwrap();
+        *state.borrow_mut() = State::default();
+        let mut pixels = [0x1234, 0xabcd];
+        display.write_pixels(&pixels).unwrap();
+        pixels.fill(0);
+        assert!(state.borrow().events.is_empty());
+        assert_eq!(
+            display.begin_window(1, 1, 1, 1),
+            Err(Error::WindowInProgress)
+        );
+        if fail {
+            assert_eq!(
+                display.finish_pixels(),
+                Err(Error::Bus("delayed DMA failure"))
+            );
+            assert!(!display.is_initialized());
+            assert_eq!(display.begin_window(1, 1, 1, 1), Err(Error::NotInitialized));
+        } else {
+            display.finish_pixels().unwrap();
+            assert_eq!(
+                state.borrow().events,
+                [0x12, 0x34, 0xab, 0xcd].map(Event::Data)
+            );
+            display.begin_window(1, 1, 1, 1).unwrap();
+        }
+    }
+}

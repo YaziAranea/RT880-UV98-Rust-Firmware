@@ -117,13 +117,15 @@ def startup_sites(image, symbols):
             and decoded[continuation + 1] == ("mov.w", "r0, #-1")
             and any(i.mnemonic in ("str", "str.w") and i.op_str.startswith("r0, [r1")
                     for i in ops[continuation + 2:continuation + 12]))
-    # R62 materializes -1 first and fills three words through a saved base.
-    saved_fill = (decoded[continuation:continuation + 3] == [
+    # The saved-base layouts materialize -1 first and fill consecutive words
+    # through SB. The startup DMA state shifts the verified R63 offsets.
+    saved_fill = (decoded[continuation:continuation + 2] == [
         ("mov.w", "r0, #-1"), ("add.w", "r1, sp, #0x4000"),
-        ("str.w", "r0, [sb, #0x61c]"),
-    ] and decoded[continuation + 4:continuation + 7:2] == [
-        ("str.w", "r0, [sb, #0x620]"), ("str.w", "r0, [sb, #0x624]"),
-    ])
+    ] and any(
+        decoded[continuation + 2:continuation + 2 * count + 1:2]
+        == [("str.w", f"r0, [sb, #{first + 4 * index:#x}]") for index in range(count)]
+        for first, count in ((0x61C, 3), (0x62C, 4))
+    ))
     require(stack_fill or saved_fill,
             "unrecognized normal startup continuation")
     fatal = int(ops[check + 2].op_str.removeprefix("#"), 0)

@@ -7,8 +7,15 @@ use at32f4xx_pac::at32f423::{CRM, GPIOA, GPIOB, GPIOC, SPI3};
 use uv98_board_pins::LcdPins;
 use uv98_display::DisplayBus;
 
+#[cfg(all(feature = "dma-pipeline", target_arch = "arm"))]
+mod dma_pipeline;
 #[cfg(all(feature = "dma-probe", target_arch = "arm"))]
 pub mod dma_probe;
+#[cfg(all(
+    target_arch = "arm",
+    any(feature = "dma-probe", feature = "dma-pipeline")
+))]
+mod dma_tx;
 
 struct Mmio {
     spi: SPI3,
@@ -66,6 +73,8 @@ impl Registers for Mmio {
 /// backend construction or reboot, not by blindly retrying display initialize.
 pub struct Spi3Lcd<T: BusTiming> {
     engine: Engine<Mmio, T>,
+    #[cfg(all(feature = "dma-pipeline", target_arch = "arm"))]
+    dma: Option<dma_pipeline::Pipeline>,
 }
 
 impl<T: BusTiming> Spi3Lcd<T> {
@@ -160,6 +169,8 @@ impl<T: BusTiming> Spi3Lcd<T> {
         }
         Self {
             engine: Engine::new(Mmio { spi, _pins: pins }, timing, config.poll_budget),
+            #[cfg(all(feature = "dma-pipeline", target_arch = "arm"))]
+            dma: None,
         }
     }
 }
@@ -167,15 +178,44 @@ impl<T: BusTiming> Spi3Lcd<T> {
 impl<T: BusTiming> DisplayBus for Spi3Lcd<T> {
     type Error = Error;
     fn reset(&mut self, high: bool) -> Result<(), Error> {
+        #[cfg(all(feature = "dma-pipeline", target_arch = "arm"))]
+        self.flush_pixels()?;
         self.engine.reset(high)
     }
     fn command(&mut self, command: u8) -> Result<(), Error> {
+        #[cfg(all(feature = "dma-pipeline", target_arch = "arm"))]
+        self.flush_pixels()?;
         self.engine.command(command)
     }
     fn data(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        #[cfg(all(feature = "dma-pipeline", target_arch = "arm"))]
+        self.flush_pixels()?;
         self.engine.data(bytes)
     }
     fn pixels_rgb565(&mut self, pixels: &[u16]) -> Result<(), Error> {
+        #[cfg(all(feature = "dma-pipeline", target_arch = "arm"))]
+        self.flush_pixels()?;
         self.engine.pixels_rgb565(pixels)
+    }
+    #[cfg(all(feature = "dma-pipeline", target_arch = "arm"))]
+    fn queue_pixels_rgb565(&mut self, pixels: &[u16]) -> Result<(), Error> {
+        match &mut self.dma {
+            Some(dma) => dma.queue(&mut self.engine, pixels),
+            None => self.engine.pixels_rgb565(pixels),
+        }
+    }
+    #[cfg(all(feature = "dma-pipeline", target_arch = "arm"))]
+    fn flush_pixels(&mut self) -> Result<(), Error> {
+        match &mut self.dma {
+            Some(dma) => dma.flush(&mut self.engine),
+            None => Ok(()),
+        }
+    }
+}
+
+#[cfg(all(feature = "dma-pipeline", target_arch = "arm"))]
+impl<T: BusTiming> Drop for Spi3Lcd<T> {
+    fn drop(&mut self) {
+        let _ = self.flush_pixels();
     }
 }

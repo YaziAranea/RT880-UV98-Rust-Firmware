@@ -759,9 +759,28 @@ impl<T: DisplayBus> DisplayBus for Serviced<T> {
     }
     fn pixels_rgb565(&mut self, pixels: &[u16]) -> Result<(), Self::Error> {
         feed();
+        self.0.pixels_rgb565(pixels)
+    }
+    fn queue_pixels_rgb565(&mut self, pixels: &[u16]) -> Result<(), Self::Error> {
+        feed();
+        self.pixel_operation(|bus| bus.queue_pixels_rgb565(pixels))
+    }
+    fn flush_pixels(&mut self) -> Result<(), Self::Error> {
+        self.pixel_operation(|bus| bus.flush_pixels())
+    }
+}
+
+impl<T: DisplayBus> Serviced<T> {
+    // DMA overlaps drawing. Count the foreground cost of packing, queueing
+    // and draining, never add background time twice to a batch.
+    #[inline(always)]
+    fn pixel_operation(
+        &mut self,
+        op: impl FnOnce(&mut T) -> Result<(), T::Error>,
+    ) -> Result<(), T::Error> {
         #[cfg(feature = "lcd-profile")]
         let started = DWT::cycle_count();
-        let result = self.0.pixels_rgb565(pixels);
+        let result = op(&mut self.0);
         #[cfg(feature = "lcd-profile")]
         {
             use core::sync::atomic::Ordering::Relaxed;
@@ -898,6 +917,21 @@ fn main() -> ! {
             Timing::new(),
         )
     };
+    #[cfg(feature = "lcd-dma")]
+    let lcd = {
+        let mut lcd = lcd;
+        // SAFETY: startup quiesced inherited bus masters, interrupts are
+        // masked, DMA1 is moved exclusively to LCD, no other DMA1 users.
+        checked(
+            &mut log,
+            unsafe { lcd.enable_dma(p.DMA1, &mut p.CRM) },
+            0xE034,
+        );
+        // SAFETY: CS is still high, SPI3 and DMA1 exclusively held by lcd.
+        let probe = checked(&mut log, unsafe { lcd.qualify_dma() }, 0xE034);
+        event(&mut log, 0x17b, probe);
+        lcd
+    };
     let mut keys = unsafe {
         uv98_keyscan_at32::hardware::KeyScanner::from_quiescent(
             pins.keyscan,
@@ -983,6 +1017,30 @@ fn main() -> ! {
         };
         event(&mut log, code, [0; 3]);
     });
+    #[cfg(all(feature = "lcd-bench", feature = "lcd-dma"))]
+    if let Err(uv98_handheld_app::Error::Render(uv98_handheld_ui::render::RenderError::Display(
+        uv98_display::Error::Bus(e),
+    ))) = &started
+    {
+        use uv98_lcd_at32::Error::*;
+        let kind = match e {
+            DmaTimeout => 1,
+            DmaFault => 2,
+            DmaChannelStillEnabled => 3,
+            Timeout(_) => 4,
+            Status(s) => 0x10000 | s,
+            Poisoned => 5,
+            DmaUnavailable => 6,
+        };
+        // SAFETY: read-only after the first failed frame, before termination.
+        event(&mut log, 0x17c, unsafe {
+            [
+                kind,
+                core::ptr::read_volatile(0x40026034 as *const u32),
+                core::ptr::read_volatile(0x40003c08 as *const u32),
+            ]
+        });
+    }
     checked(&mut log, started, 0xE031);
     // UI must distinguish an editable lower-key assignment from a physically
     // identified input source. The constant stays None until the board trace
@@ -1011,6 +1069,24 @@ fn main() -> ! {
     drop(shutdown);
     if app.status().calibration_matches_backup != Some(true) {
         stop(0xE050);
+    }
+    // Physical SPI3 + DWT, same 81-bin input on every run. RF is still
+    // quiescent, the backlight is off and UART emission is outside timing.
+    #[cfg(feature = "lcd-bench")]
+    {
+        use core::sync::atomic::Ordering::Relaxed;
+        let start = core::cell::Cell::new(0u32);
+        let measured = app.benchmark_graph(
+            || {
+                PIXEL_CYCLES.store(0, Relaxed);
+                start.set(DWT::cycle_count());
+            },
+            || {
+                let cycles = DWT::cycle_count().wrapping_sub(start.get());
+                event(&mut log, 0x17a, [60, cycles, PIXEL_CYCLES.load(Relaxed)]);
+            },
+        );
+        checked(&mut log, measured, 0xE035);
     }
     let radio_pins = cable.reserved.with_radio(control.into_pins());
     let radio_control = checked(

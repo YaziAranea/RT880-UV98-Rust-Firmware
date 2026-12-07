@@ -20,7 +20,7 @@ pub const PORTRAIT_MADCTL: u8 = 0x08;
 /// Maximum temporary pixel staging, independent of rectangle dimensions.
 pub const PIXEL_BUFFER_BYTES: usize = 64;
 
-/// Synchronous logical LCD bus. Successful return means bytes have completed.
+/// Logical LCD bus. Only queue_pixels_rgb565 may defer physical completion.
 ///
 /// The adapter owns CS/DC and must preserve the command/data distinction.
 /// Implementations must not return success while DMA still borrows `bytes`.
@@ -44,6 +44,19 @@ pub trait DisplayBus {
             }
             self.data(&buffer[..chunk.len() * 2])?;
         }
+        Ok(())
+    }
+
+    /// Accept a row by value. A deferred implementation must copy all input
+    /// into owned storage and drain before reset, commands, data or Drop.
+    /// The default stays synchronous. Report delayed failures at the next
+    /// operation, including flush_pixels at the end of a window.
+    fn queue_pixels_rgb565(&mut self, pixels: &[u16]) -> Result<(), Self::Error> {
+        self.pixels_rgb565(pixels)
+    }
+
+    /// Return success only after the final bit and chip-select hold time.
+    fn flush_pixels(&mut self) -> Result<(), Self::Error> {
         Ok(())
     }
 }
@@ -253,9 +266,8 @@ impl<B: DisplayBus, D: Delay> Display<B, D> {
         Ok(())
     }
 
-    /// Write raw 565 words into the current window through the synchronous
-    /// pixel transport. Its fallback uses bounded stack chunks; an optimized
-    /// transport may stream directly from the caller's existing row buffer.
+    /// Queue raw 565 words into the current window. The caller may reuse
+    /// the buffer immediately. finish_pixels confirms physical completion.
     /// Empty writes are allowed only while a window is active. Overrun rejects
     /// the entire slice before sending bytes. A failed transfer's partial
     /// progress is unknowable and invalidates the whole driver.
@@ -272,7 +284,7 @@ impl<B: DisplayBus, D: Delay> Display<B, D> {
         if pixels.is_empty() {
             return Ok(());
         }
-        let result = self.bus.pixels_rgb565(pixels);
+        let result = self.bus.queue_pixels_rgb565(pixels);
         self.bus_result(result)?;
         self.remaining -= pixels.len() as u32;
         Ok(())
@@ -292,6 +304,8 @@ impl<B: DisplayBus, D: Delay> Display<B, D> {
                 remaining: self.remaining,
             });
         }
+        let result = self.bus.flush_pixels();
+        self.bus_result(result)?;
         self.window_active = false;
         Ok(())
     }

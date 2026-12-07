@@ -333,8 +333,11 @@ fn spectrum_spi_budget_and_full_frame_equivalence() {
         let cap = match name {
             "trigger" => 51,
             "repeat" => 5177,
-            "peak" | "floor" => 26_030,
-            "changed" => 37_000,
+            "peak" | "peak removed" => 15,
+            "peak moved" | "fresh" | "stale" => 19,
+            "sample removed" | "sample restored" => 6857,
+            "floor" => 26_030,
+            "changed" => 10_600,
             _ => 3382,
         };
         assert!(bytes <= cap, "{name}: {bytes} bytes");
@@ -348,12 +351,29 @@ fn spectrum_spi_budget_and_full_frame_equivalence() {
     check(snapshot, 4, "trigger");
     snapshot.plot.peaks[80] = 171;
     snapshot.plot.peak_valid[10] = 1;
-    check(snapshot, 60, "peak");
-    snapshot.plot.display_floor = Some(136);
+    check(snapshot, 1, "peak");
+    snapshot.plot.peaks[80] += 1;
+    check(snapshot, 2, "peak moved");
+    snapshot.plot.fresh[10] = 1;
+    check(snapshot, 2, "fresh");
+    snapshot.plot.fresh[10] = 0;
+    check(snapshot, 2, "stale");
+    snapshot.plot.valid[10] = 0;
+    check(snapshot, 29, "sample removed");
+    snapshot.plot.valid[10] = 1;
+    check(snapshot, 29, "sample restored");
+    snapshot.plot.peak_valid[10] = 0;
+    check(snapshot, 1, "peak removed");
+    snapshot.plot.peaks[80] -= 1;
+    snapshot.plot.peak_valid[10] = 1;
+    check(snapshot, 1, "peak");
+    snapshot.plot.display_floor = None;
     check(snapshot, 60, "floor");
+    snapshot.plot.display_floor = Some(136);
+    check(snapshot, 0, "equivalent floor");
     snapshot.plot.sweep += 1;
     snapshot.plot.latest[0] = 187;
-    check(snapshot, 82, "changed");
+    check(snapshot, 62, "changed");
 
     // A new window can retain both geometry and sweep number. Queue two
     // complete passes behind one pending row, then publish the newest.
@@ -434,18 +454,27 @@ fn sparse_sweeps_match_full_frames_across_wrap_queue_and_overlays() {
         }
         let start = writes.get();
         assert!(app.set_spectrum(snapshot).unwrap());
-        if i == 37 {
+        if i == 35 {
             let idle = RadioView {
                 state: render::RadioState::Receiving,
                 ..RadioView::OFF
             };
             let name = controller::RadioName::from_payload(*b"QRST UVWXYZ 0123").unwrap();
-            app.render_step(1).unwrap();
+            loop {
+                let progress = app.render_step(1).unwrap();
+                assert!(progress.pending);
+                let frame = capture.borrow();
+                if (116..176).contains(&frame.y0) {
+                    assert_eq!((frame.x0, frame.x1), (12, 226));
+                    break;
+                }
+            }
             app.set_radio_view(RadioView {
                 radio_name: Some(render::NameReception::new(Slot::B, name)),
                 ..idle
             })
             .unwrap();
+            assert_eq!(app.spectrum_clip.columns(116, 117), 0..render::WIDTH);
             assert_matches_complete_frame(&mut app, &capture);
             app.set_radio_view(idle).unwrap();
         }
@@ -467,4 +496,39 @@ fn sparse_sweeps_match_full_frames_across_wrap_queue_and_overlays() {
         }
         assert_matches_complete_frame(&mut app, &capture);
     }
+}
+
+#[cfg(feature = "lcd-bench")]
+#[test]
+fn startup_benchmark_repaints_home_after_six_identical_size_graphs() {
+    let capture = Rc::new(RefCell::new(CapturedFrame::new()));
+    let panel = Panel {
+        capture: Some(capture.clone()),
+        ..Panel::default()
+    };
+    let writes = panel.observed_writes.clone();
+    let mut app = App::new(
+        Memory::new(),
+        panel,
+        NoDelay,
+        Timing::new(30, 600).unwrap(),
+        PRESERVED_CALIBRATION_SHA256,
+    );
+    app.start(0).unwrap();
+    app.set_lower_side_mapped(true).unwrap();
+    let old = capture.borrow().pixels.clone();
+    let start = Cell::new(0);
+    let mut windows = 0;
+    app.benchmark_graph(
+        || start.set(writes.get()),
+        || {
+            assert_eq!(writes.get() - start.get(), 60 * 216 * 2 + 15 * 11);
+            windows += 1;
+        },
+    )
+    .unwrap();
+    assert_eq!(windows, 6);
+    assert_eq!(old, capture.borrow().pixels);
+    assert!(!app.render_pending());
+    assert!(app.spectrum_view().is_none());
 }

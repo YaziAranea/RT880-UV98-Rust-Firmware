@@ -1,4 +1,4 @@
-//! Checked entry points for two display kernels on ARMv7E-M.
+//! Entry points for display kernels on ARMv7E-M.
 #![no_std]
 #![deny(unsafe_op_in_unsafe_fn)]
 #![cfg(all(target_arch = "arm", target_os = "none"))]
@@ -12,6 +12,13 @@ extern "C" {
         levels: *const u8,
         bins: usize,
         step: usize,
+        palette: *const u16,
+    );
+    fn uv98_spectrum_graph_row(
+        row: *mut u16,
+        bars: *const u32,
+        bins: usize,
+        y: u32,
         palette: *const u16,
     );
 }
@@ -51,6 +58,25 @@ pub fn draw_waterfall(row: &mut [u16; 216], levels: &[u8; 32], bins: u8, palette
             levels.as_ptr(),
             bins,
             step,
+            palette.as_ptr(),
+        )
+    }
+}
+
+/// Paint the precomputed bar runs that intersect a graph row. In each word
+/// the bytes from low to high hold the start, exclusive end, the relative
+/// tip row (127 for absent, high bit for fresh), and the relative peak row
+/// (255 for absent). Palette order is body, fresh tip, peak.
+#[inline]
+pub fn draw_spectrum_graph(row: &mut [u16; 216], bars: &[u32], y: u8, palette: &[u16; 3]) {
+    // SAFETY: row, word-aligned bars and palette are valid arrays. The kernel
+    // checks each selected run's end and length before storing its pixels.
+    unsafe {
+        uv98_spectrum_graph_row(
+            row.as_mut_ptr(),
+            bars.as_ptr(),
+            bars.len(),
+            u32::from(y),
             palette.as_ptr(),
         )
     }

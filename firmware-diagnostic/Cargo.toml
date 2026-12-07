@@ -16,6 +16,9 @@ verbose-faults = []
 verbose-runtime = []
 # Standalone measurement build. No extra serial traffic in the release.
 lcd-profile = []
+lcd-bench = ["lcd-profile", "uv98-handheld-app/lcd-bench"]
+# Optional two-row SPI3 pipeline, independent of DWT telemetry.
+lcd-dma = ["uv98-lcd-at32/dma-pipeline"]
 pa5-audio = ["uv98-handheld-app/pa5-audio", "uv98-boot-log/pa5-audio"]
 locale-ru = ["uv98-handheld-ui/locale-ru"]
 locale-en = ["uv98-handheld-ui/locale-en"]

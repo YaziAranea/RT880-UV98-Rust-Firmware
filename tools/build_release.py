@@ -23,7 +23,9 @@ def build_locale(language, target_dir, stage, profile="channel-tx"):
     folder.mkdir()
     features = ["channel-tx", f"locale-{language}"]
     if profile == "voice-keyer":
-        features.append(profile)
+        # R63 voice-keyer builds use the two-row SPI3 pipeline. Keep the
+        # channel-only legacy target and DWT telemetry independent.
+        features.extend((profile, "lcd-dma"))
     subprocess.run(["cargo", "build", "--release", "--locked", "--offline",
                     "--target-dir", target_dir, "--target", TARGET, "-p", "uv98-diag-firmware",
                     "--features", ",".join(features)], cwd=ROOT, check=True)
@@ -54,6 +56,8 @@ def build_locale(language, target_dir, stage, profile="channel-tx"):
         for name in ("config", "clip", "stream_irq"):
             tool(f"check_voice_{name}.py", elf, "--report", image / f"voice-{name}.json")
         tool("check_voice_irq_startup.py", elf)
+        tool("check_thumb_outlines.py", elf)
+        tool("check_spectrum_graph.py", elf)
     return budget
 
 

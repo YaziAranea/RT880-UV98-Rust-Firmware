@@ -114,3 +114,58 @@ uv98_waterfall_row:
     bne .Lfall_bin
     pop {r4-r8, pc}
 .size uv98_waterfall_row, . - uv98_waterfall_row
+
+.section .text.uv98_spectrum_graph_row, "ax", %progbits
+.global uv98_spectrum_graph_row
+.type uv98_spectrum_graph_row, %function
+.thumb_func
+/* r0 = 216-pixel graph row, r1 = aligned packed bars, r2 = bin count,
+ * r3 = relative y (0..59), [sp] = palette (body, fresh tip, peak).
+ * Each word holds [start, exclusive end, tip + fresh flag, peak].
+ * Start and end are in pixels from r0. Reject out-of-bounds runs and
+ * runs shorter than two pixels before storing. */
+uv98_spectrum_graph_row:
+    cbz r2, .Lgraph_return
+    push {r4-r6, lr}
+    ldr.w lr, [sp, #16]
+.Lgraph_bin:
+    ldm r1!, {r4}
+    lsrs r5, r4, #24
+    cmp r3, r5
+    beq .Lgraph_peak
+    ubfx r5, r4, #16, #7
+    subs r5, r3, r5
+    bmi .Lgraph_next
+    ldrh.w r6, [lr]
+    cmp r5, #2
+    bhs .Lgraph_fill
+    lsls r5, r4, #8
+    bpl .Lgraph_fill
+    ldrh.w r6, [lr, #2]
+.Lgraph_fill:
+    uxtb r5, r4
+    ubfx r4, r4, #8, #8
+    cmp r4, #216
+    bhi .Lgraph_next
+    subs r4, r4, r5
+    subs r4, #2
+    bmi .Lgraph_next
+    add.w r5, r0, r5, lsl #1
+    strh r6, [r5]
+    strh r6, [r5, #2]
+    cbz r4, .Lgraph_next
+    adds r5, #4
+.Lgraph_wide:
+    strh.w r6, [r5], #2
+    subs r4, #1
+    bne .Lgraph_wide
+.Lgraph_next:
+    subs r2, #1
+    bne .Lgraph_bin
+    pop {r4-r6, pc}
+.Lgraph_peak:
+    ldrh.w r6, [lr, #4]
+    b .Lgraph_fill
+.Lgraph_return:
+    bx lr
+.size uv98_spectrum_graph_row, . - uv98_spectrum_graph_row

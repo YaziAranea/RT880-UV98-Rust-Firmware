@@ -47,7 +47,8 @@ STAGES = {
     0x176: "loop_work_and_redraw_backlog",
     0x177: "ui_page_paint",
     0x178: "ptt_id_trace",
-    0x179: "spectrum_batch_cycles",
+    0x179: "spectrum_batch_cycles", 0x17A: "startup_graph_cycles",
+    0x17B: "lcd_dma_preflight", 0x17C: "lcd_dma_render_error",
     0xE001: "error_watchdog_feed", 0xE002: "error_zero_constant",
     0xE00F: "error_early_quiesce", 0xE010: "error_initialize",
     0xE011: "error_mcu_peripherals_taken", 0xE012: "error_core_peripherals_taken",
@@ -56,7 +57,8 @@ STAGES = {
     0xE020: "error_rf_shutdown_initialize", 0xE021: "error_rf_shutdown_run",
     0xE022: "error_rf_verify_off", 0xE023: "error_backlight",
     0xE030: "error_key_timing", 0xE031: "error_app_start", 0xE032: "error_app_sample",
-    0xE033: "error_nor_prefix_read",
+    0xE033: "error_nor_prefix_read", 0xE034: "error_lcd_dma_setup",
+    0xE035: "error_lcd_benchmark",
     0xE040: "error_uart_takeover", 0xE0FF: "panic",
     0xE1000001: "early_error_pid", 0xE1000002: "early_error_flash",
     0xE1000003: "early_error_irq_banks", 0xE1000004: "early_error_lext",
@@ -160,9 +162,14 @@ def parse_frame(raw):
             "max_redraw_backlog_ms": c}
     elif code == 0x177:
         result["decoded_details"] = {"screen": a, "first_render_batch_ms": b, "drained_ms": c}
-    elif code == 0x179:
+    elif code in (0x179, 0x17A):
         result["decoded_details"] = {"rows": a, "batch_cycles": b, "pixel_transfer_cycles": c,
                                      "other_cycles": b-c if b >= c else None}
+    elif code == 0x17B:
+        result["decoded_details"] = {"dma_status": a, "remaining_bytes": b, "spi_status": c,
+                                     "complete_without_error": (a & 0xA00) == 0x200 and b == 0}
+    elif code == 0x17C:
+        result["decoded_details"] = {"render_bus_error": a, "remaining_bytes": b, "spi_status": c}
     elif code == 0x178:
         details = {
             kind: {"expected": bool(word & 1), "staged": bool(word & 2),

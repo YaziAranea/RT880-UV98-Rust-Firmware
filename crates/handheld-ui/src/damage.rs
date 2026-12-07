@@ -57,6 +57,7 @@ pub struct DirtyRanges {
 pub struct SpectrumClip {
     active: bool,
     marker_only: bool,
+    graph: [u8; 2],
     trigger: [u8; 2],
 }
 
@@ -69,8 +70,8 @@ impl SpectrumClip {
                 }
                 return 5..GRAPH_X + GRAPH_WIDTH;
             }
-            if start >= GRAPH_TOP && end <= GRAPH_BOTTOM + 1 {
-                return GRAPH_X..GRAPH_X + GRAPH_WIDTH;
+            if start >= GRAPH_TOP && end <= GRAPH_BOTTOM + 1 && self.graph[0] < self.graph[1] {
+                return usize::from(self.graph[0])..usize::from(self.graph[1]);
             }
             if start >= 112 && end <= 116 && self.trigger[0] < self.trigger[1] {
                 return usize::from(self.trigger[0])..usize::from(self.trigger[1]);
@@ -826,6 +827,54 @@ pub fn spectrum_dirty_ranges(
 }
 
 #[inline(never)]
+fn spectrum_graph_damage(dirty: &mut DirtyRanges, before: &Plot, after: &Plot, bins: usize) {
+    let end = GRAPH_BOTTOM + 1;
+    let low = spectrum_floor(after).unwrap_or(0);
+    if spectrum_floor(before).unwrap_or(0) != low {
+        dirty.spectrum_clip.graph = [GRAPH_X as u8, (GRAPH_X + GRAPH_WIDTH) as u8];
+        dirty.push(GRAPH_TOP, end);
+        return;
+    }
+
+    let (mut top, mut bottom) = (end, 0);
+    let (mut first, mut last) = (bins, 0);
+    for index in 0..bins {
+        let (old_tip, old_accent, old_peak) = graph_bin(before, index, low);
+        let (new_tip, new_accent, new_peak) = graph_bin(after, index, low);
+        let (mut from, mut to) = (end, 0);
+        if (old_tip, old_accent) != (new_tip, new_accent) {
+            from = old_tip.min(new_tip);
+            to = old_accent.max(new_accent);
+        }
+        if old_peak != new_peak {
+            let first_peak = old_peak.min(new_peak);
+            let last_peak = old_peak.max(new_peak);
+            let last_visible_peak = if last_peak == end {
+                first_peak
+            } else {
+                last_peak
+            };
+            from = from.min(first_peak);
+            to = to.max(last_visible_peak + 1);
+        }
+        if from < to {
+            top = top.min(from);
+            bottom = bottom.max(to);
+            first = first.min(index);
+            last = index + 1;
+        }
+    }
+    if first < last {
+        let step = bin_step(bins);
+        let edge = |bin: usize| GRAPH_X + ((bin * step) >> 16);
+        let right = edge(last);
+        let gap = usize::from(right - edge(last - 1) >= 3usize);
+        dirty.spectrum_clip.graph = [edge(first) as u8, (right - gap) as u8];
+        dirty.push(top, bottom);
+    }
+}
+
+#[inline(never)]
 fn spectrum_damage(model: &Model<'_>, previous: Option<SpectrumView<'_>>) -> DirtyRanges {
     let mut dirty = DirtyRanges::new();
     if model.view.screen != Screen::Spectrum {
@@ -872,7 +921,7 @@ fn spectrum_damage(model: &Model<'_>, previous: Option<SpectrumView<'_>>) -> Dir
                     || before.peak_valid != after.peak_valid
                     || before.display_floor != after.display_floor
                 {
-                    dirty.push(GRAPH_TOP, GRAPH_BOTTOM + 1);
+                    spectrum_graph_damage(&mut dirty, before, after, usize::from(new.len));
                 }
                 if samples || before.elapsed_ms != after.elapsed_ms {
                     dirty.push(255, 262);

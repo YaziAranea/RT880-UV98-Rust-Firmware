@@ -512,8 +512,8 @@ pub fn arm_independent_watchdog(io: &mut impl RegisterIo, budget: u32) -> Result
 
 fn quiesce_bus_masters(io: &mut impl RegisterIo) -> Result<(), Error> {
     // Do not enable inherited, clock-gated DMA channels merely to inspect them.
-    // This firmware does not use DMA/OTG: gate their clocks and hold their reset
-    // lines asserted. GPIO ports and the battery-backed domain are not reset.
+    // Hold DMA/OTG in reset until an exclusive driver explicitly takes over.
+    // The optional LCD driver later releases DMA1 only. GPIO and backup stay live.
     modify(io, CRM_AHBEN1, DMA_CLOCKS, 0);
     modify(io, CRM_AHBEN2, USB_CLOCK, 0);
     modify(io, CRM_AHBRST1, 0, DMA_CLOCKS);
