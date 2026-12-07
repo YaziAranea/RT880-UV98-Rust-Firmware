@@ -679,6 +679,7 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
         Ok(())
     }
 
+    #[inline(never)]
     pub fn shortwave_scope_sample(
         &mut self,
         first_hz: u32,
@@ -724,6 +725,7 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
         Ok(())
     }
     /// Read only the documented CFG range for auxiliary feature initialization.
+    #[inline(never)]
     pub fn read_auxiliary_config(&mut self, offset: u16, bytes: &mut [u8]) -> bool {
         if usize::from(offset) + bytes.len() > 4096 {
             return false;
@@ -779,6 +781,7 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
         self.set_spectrum_with_cursor(snapshot, None)
     }
 
+    #[inline(never)]
     pub fn set_spectrum_with_cursor(
         &mut self,
         snapshot: SpectrumSnapshot,
@@ -919,6 +922,7 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
         Ok(())
     }
     /// Queue an automatic listen target without moving the operator's cursor.
+    #[inline(never)]
     pub fn begin_spectrum_peak_listen(
         &mut self,
         bin: u8,
@@ -931,6 +935,7 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
     }
 
     /// Only the matching radio restore acknowledgement can open listening.
+    #[inline(never)]
     pub fn confirm_spectrum_listen(&mut self, bin: u8) -> Result<bool, Error<N::Error, L::Error>> {
         if self.status.state != State::Ready {
             return Err(Error::State);
@@ -1038,6 +1043,7 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
         self.set_scan_radio_view(radio, false)
     }
 
+    #[inline(never)]
     pub fn set_scan_radio_view(
         &mut self,
         radio: RadioView,
@@ -1270,10 +1276,29 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
     }
     /// Catalog and scan eligibility use bitmaps, never a mutable codeplug copy.
     /// Any failed read is terminal; partial catalogs and stale channels are hidden.
+    #[inline(never)]
     pub fn start_observed(
         &mut self,
         _slot: usize,
         mut observe: impl FnMut(StartStage),
+    ) -> Result<(), Error<N::Error, L::Error>> {
+        self.prepare_start(&mut observe)?;
+        observe(StartStage::RenderBegin);
+        self.draw()?;
+        self.status.state = State::Ready;
+        while self.pending_rows.any() {
+            self.render_step(4)?;
+        }
+        observe(StartStage::Complete);
+        Ok(())
+    }
+
+    // Release the catalog and controller construction frame before drawing
+    // the first page. It must not overlap render_step and its row scratch.
+    #[inline(never)]
+    fn prepare_start(
+        &mut self,
+        observe: &mut impl FnMut(StartStage),
     ) -> Result<(), Error<N::Error, L::Error>> {
         if self.status.state != State::New {
             return Err(Error::State);
@@ -1326,15 +1351,9 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
         }
         self.refresh_peer()?;
         self.status.view = self.controller.view();
-        observe(StartStage::RenderBegin);
-        self.draw()?;
-        self.status.state = State::Ready;
-        while self.pending_rows.any() {
-            self.render_step(4)?;
-        }
-        observe(StartStage::Complete);
         Ok(())
     }
+    #[inline(never)]
     pub fn sample<I: Into<InputSample>>(
         &mut self,
         now_ms: u32,

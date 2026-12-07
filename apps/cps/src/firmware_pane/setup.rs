@@ -11,12 +11,12 @@ use std::{
 };
 
 const STOCK_URL: &str = "https://raw.githubusercontent.com/nicsure/RT880-FlasherX/915545ae89f4a7547f6cea37408a5ba1d48e21f6/RT-880_Upgrade_V1_16_250915.bin";
-// The guided path is pinned to the tested release. The advanced Firmware tab
+// The guided path is pinned to the three verified R64 templates. The advanced Firmware tab
 // still handles other supported originals, custom images and recovery.
-const R63: [&str; 3] = [
-    "7014a112f5c606790ab24f241400a48fd3ee1a08be11fa6e599425c2baeeb82f",
-    "19392fd4d218a825a5b0e50021025e1842728e5ba0d46da0459ea0977e6c08fb",
-    "17c2b7dbd26ef84ecf6f4c3f74fcaaf1129b61aab99ac16231dd686f312801a6",
+const R64: [&str; 3] = [
+    "9a611c066bc4946ba9d81f828c4b497953f54cb07a729c033a18c17661e6ef28",
+    "2064d3a5abf9a8daa423aa921e08b82c6eead7aca23ced8c7860cbe43bc86991",
+    "dcf05c87bc1bbfa80127c6f4523ff6aae5e9a5770da087ccd2fa015050319021",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,7 +98,7 @@ fn pick_bin() -> Option<PathBuf> {
 
 pub(crate) fn guide_url(doc: &str, lang: Language) -> String {
     format!(
-        "https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/blob/r63/docs/{doc}.{}.md",
+        "https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/blob/r64/docs/{doc}.{}.md",
         lang.code()
     )
 }
@@ -109,7 +109,7 @@ fn bundled(lang: Language) -> PathBuf {
         .and_then(|p| p.parent().map(Path::to_owned))
         .unwrap_or_default()
         .join("firmware")
-        .join(format!("UV98-r63-{}.bin", lang.code()))
+        .join(format!("UV98-r64-{}.bin", lang.code()))
 }
 
 fn check_stock(path: &Path) -> Result<(), LocalizedText> {
@@ -124,11 +124,11 @@ fn check_stock(path: &Path) -> Result<(), LocalizedText> {
 }
 fn original(path: &Path, lang: Language) -> Result<PreparedImage, LocalizedText> {
     let image = firmware::prepare(path)?;
-    if image.sha256 != R63[lang.index()] || !image.is_personalization_source() {
+    if image.sha256 != R64[lang.index()] || !image.is_personalization_source() {
         return Err(msg!(
-            "Выберите исходный BIN R63 нужного языка из полного комплекта.",
-            "Choose the original R63 BIN for the selected language from the full kit.",
-            "Die ursprüngliche R63-BIN für die gewählte Sprache aus dem Komplettpaket auswählen."
+            "Выберите исходный BIN R64 нужного языка из полного комплекта.",
+            "Choose the original R64 BIN for the selected language from the full kit.",
+            "Die ursprüngliche R64-BIN für die gewählte Sprache aus dem Komplettpaket auswählen."
         ));
     }
     Ok(image)
@@ -386,7 +386,7 @@ impl Wizard {
                             "First installation",
                             "Erstinstallation"
                         ));
-                        ui.label(RichText::new("R63  /  RT-880  ·  UV-98 Plus").color(ACCENT));
+                        ui.label(RichText::new("R64 BETA  /  RT-880  ·  UV-98 Plus").color(ACCENT));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
                                 .add_enabled(
@@ -670,7 +670,7 @@ impl Wizard {
         #[cfg(test)]
         let shown = if self.annotate {
             PathBuf::from(format!(
-                "R63/firmware/UV98-r63-{}.bin",
+                "R64/firmware/UV98-r64-{}.bin",
                 self.firmware_lang.code()
             ))
         } else {
@@ -678,9 +678,9 @@ impl Wizard {
         };
         path_label(ui, &shown);
         if !self.source.is_file() {
-            ui.colored_label(WARNING,tr!(l,"Нет файла. Распакуйте полный комплект R63 или выберите исходный BIN выбранного языка.",
-                "File missing. Extract the full R63 package or choose the original BIN for this language.",
-                "Datei fehlt. R63-Komplettpaket entpacken oder die Original-BIN dieser Sprache wählen."));
+            ui.colored_label(WARNING,tr!(l,"Нет файла. Распакуйте полный комплект R64 или выберите исходный BIN выбранного языка.",
+                "File missing. Extract the full R64 package or choose the original BIN for this language.",
+                "Datei fehlt. R64-Komplettpaket entpacken oder die Original-BIN dieser Sprache wählen."));
         }
         if ui
             .button(tr!(l, "Выбрать BIN…", "Select BIN…", "BIN wählen…"))
@@ -715,9 +715,9 @@ impl Wizard {
                 "Schreiben abgeschlossen"
             ));
             ui.colored_label(ACCENT, w.message.as_str(l));
-            ui.label(tr!(l,"Дождитесь запуска. Если экран остался тёмным, выключите рацию на 3 секунды и включите без PTT. Проверьте R63 в меню и свои каналы. Сохраните обе копии.",
-                "Wait for startup. If the screen stays dark, switch off for 3 seconds and turn on without PTT. Check R63 in the menu and verify your channels. Keep both backups.",
-                "Start abwarten. Bleibt das Display dunkel, für 3 Sekunden ausschalten und ohne PTT einschalten. R63 im Menü und Kanäle prüfen. Beide Sicherungen behalten."));
+            ui.label(tr!(l,"Дождитесь запуска. Если экран остался тёмным, выключите рацию на 3 секунды и включите без PTT. Проверьте R64 в меню и свои каналы. Сохраните обе копии.",
+                "Wait for startup. If the screen stays dark, switch off for 3 seconds and turn on without PTT. Check R64 in the menu and verify your channels. Keep both backups.",
+                "Start abwarten. Bleibt das Display dunkel, für 3 Sekunden ausschalten und ohne PTT einschalten. R64 im Menü und Kanäle prüfen. Beide Sicherungen behalten."));
         } else if w.busy() {
             ui.heading(tr!(
                 l,
@@ -761,7 +761,7 @@ impl Wizard {
                 "Bootloader am selben Gerät starten"
             ));
             ui.label(format!(
-                "{}   /   R63   /   {}",
+                "{}   /   R64   /   {}",
                 w.port,
                 self.firmware_lang.autonym()
             ));

@@ -168,6 +168,27 @@ impl Scheduler {
             Phase::AwaitingTune | Phase::Dwelling | Phase::Paused | Phase::Quiet
         )
     }
+    /// Keep the last slice of a timed dwell/quiet interval free for input
+    /// and a fresh RF observation. Do not starve a deliberately held cursor.
+    pub fn render_limit(&self, now: u32, held: bool) -> u16 {
+        if held {
+            return u16::MAX;
+        }
+        let duration = match self.status.phase {
+            Phase::Dwelling => DWELL_MS,
+            Phase::Quiet => RESUME_MS,
+            _ => return u16::MAX,
+        };
+        // The longest Home batch admits new windows for 10 ms. In
+        // its last 14 ms allow at most one window, then shrink that
+        // window as the deadline approaches. An in-flight row cannot stop.
+        let left = duration.saturating_sub(now.wrapping_sub(self.since));
+        if left > 14 {
+            u16::MAX
+        } else {
+            crate::sweep::rows_before_sample(left)
+        }
+    }
     pub const fn paused(&self) -> bool {
         matches!(self.status.phase, Phase::Paused | Phase::Quiet)
     }
@@ -417,6 +438,32 @@ mod tests {
         assert!(scan
             .tune_ack(scan.status().ticket.unwrap(), now, State::Receiving)
             .unwrap());
+    }
+
+    #[test]
+    fn timed_render_caps_do_not_starve_held_cursor_after_wrap() {
+        let mut scan = Scheduler::new();
+        let start = u32::MAX - 10;
+        scan.since = start;
+        assert_eq!(scan.render_limit(start, false), u16::MAX);
+        for (phase, duration) in [(Phase::Dwelling, DWELL_MS), (Phase::Quiet, RESUME_MS)] {
+            scan.status.phase = phase;
+            let end = start.wrapping_add(duration);
+            for (left, limit) in [
+                (15, u16::MAX),
+                (14, 6),
+                (5, 6),
+                (4, 4),
+                (3, 3),
+                (2, 1),
+                (1, 0),
+                (0, 0),
+            ] {
+                assert_eq!(scan.render_limit(end - left, false), limit);
+            }
+            assert_eq!(scan.render_limit(end + 1, false), 0);
+            assert_eq!(scan.render_limit(end + 1, true), u16::MAX);
+        }
     }
 
     #[test]

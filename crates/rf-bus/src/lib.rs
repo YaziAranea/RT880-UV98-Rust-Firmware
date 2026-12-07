@@ -50,6 +50,23 @@ pub trait Pins {
     fn data_level(&mut self, high: bool) -> Result<(), Self::Error>;
     fn data_direction(&mut self, direction: Direction) -> Result<(), Self::Error>;
     fn read_data(&mut self) -> Result<bool, Self::Error>;
+
+    /// Optional calibrated profile-A sweep kernel. On success, sends eight
+    /// MSB-first clocks with DATA output, holds the final high, and adds the
+    /// read turnaround hold when requested. Returning `false` leaves the bus
+    /// untouched so the normal per-pin path can run.
+    #[cfg(feature = "sweep-fast")]
+    fn write_sweep_byte(&mut self, _byte: u8, _read_address: bool) -> Result<bool, Self::Error> {
+        Ok(false)
+    }
+
+    /// Optional calibrated profile-A sweep kernel. Starts with SCK low and
+    /// DATA input, waits tNXT, samples 16 bits MSB-first and leaves SCK low
+    /// after holding the final low phase. Returning `None` leaves the bus untouched.
+    #[cfg(feature = "sweep-fast")]
+    fn read_sweep_word(&mut self) -> Result<Option<u16>, Self::Error> {
+        Ok(None)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -95,6 +112,8 @@ pub struct Bus<P: Pins, D: Delay> {
     profile: Profile,
     poisoned: bool,
     started: bool,
+    #[cfg(feature = "sweep-fast")]
+    sweep_fast: bool,
 }
 
 impl<P: Pins, D: Delay> Bus<P, D> {
@@ -112,6 +131,8 @@ impl<P: Pins, D: Delay> Bus<P, D> {
             profile,
             poisoned: false,
             started: false,
+            #[cfg(feature = "sweep-fast")]
+            sweep_fast: false,
         }
     }
 
@@ -121,6 +142,17 @@ impl<P: Pins, D: Delay> Bus<P, D> {
     pub const fn profile(&self) -> Profile {
         self.profile
     }
+
+    /// Select the calibrated kernel for a primary-chip receive sweep. The
+    /// caller clears this when leaving the sweep. Buses without a compatible
+    /// backend keep using their existing `Delay` and pin operations.
+    #[cfg(feature = "sweep-fast")]
+    pub fn set_sweep_fast(&mut self, enabled: bool) {
+        self.sweep_fast = enabled && matches!(self.profile, Profile::A);
+    }
+
+    #[cfg(not(feature = "sweep-fast"))]
+    pub fn set_sweep_fast(&mut self, _enabled: bool) {}
 
     fn validate(&self, register: u8) -> Result<(), Error<P::Error>> {
         if self.poisoned {
@@ -141,7 +173,11 @@ impl<P: Pins, D: Delay> Bus<P, D> {
         self.pins.chip_select(false)
     }
 
-    fn write_byte(&mut self, byte: u8) -> Result<(), P::Error> {
+    fn write_byte(&mut self, byte: u8, read_address: bool) -> Result<(), P::Error> {
+        #[cfg(feature = "sweep-fast")]
+        if self.sweep_fast && self.pins.write_sweep_byte(byte, read_address)? {
+            return Ok(());
+        }
         for shift in (0..8).rev() {
             self.pins.clock(false)?;
             self.pins.data_level(byte & (1 << shift) != 0)?;
@@ -149,7 +185,31 @@ impl<P: Pins, D: Delay> Bus<P, D> {
             self.pins.clock(true)?;
             self.delay.wait(Phase::WriteHigh);
         }
+        if read_address {
+            self.delay.wait(Phase::ReadTurnaround);
+        }
         Ok(())
+    }
+
+    fn read_word(&mut self) -> Result<u16, P::Error> {
+        #[cfg(feature = "sweep-fast")]
+        if self.sweep_fast {
+            if let Some(word) = self.pins.read_sweep_word()? {
+                return Ok(word);
+            }
+        }
+        // BK4819 table 6, fig. 7: tNXT >= 1 us from the falling edge after
+        // the address to the first rising data edge. The turnaround is high.
+        self.delay.wait(Phase::ReadLow);
+        let mut word = 0u16;
+        for _ in 0..16 {
+            self.pins.clock(true)?;
+            word = (word << 1) | u16::from(self.pins.read_data()?);
+            self.delay.wait(Phase::ReadHigh);
+            self.pins.clock(false)?;
+            self.delay.wait(Phase::ReadLow);
+        }
+        Ok(word)
     }
 
     fn failed(&mut self, cause: P::Error) -> Error<P::Error> {
@@ -170,9 +230,9 @@ impl<P: Pins, D: Delay> Bus<P, D> {
         self.validate(register)?;
         let result = (|| {
             self.begin()?;
-            self.write_byte(register)?;
-            self.write_byte((word >> 8) as u8)?;
-            self.write_byte(word as u8)?;
+            self.write_byte(register, false)?;
+            self.write_byte((word >> 8) as u8, false)?;
+            self.write_byte(word as u8, false)?;
             self.pins.chip_select(true)
         })();
         result.map_err(|cause| self.failed(cause))
@@ -184,21 +244,10 @@ impl<P: Pins, D: Delay> Bus<P, D> {
         self.validate(register)?;
         let result = (|| {
             self.begin()?;
-            self.write_byte(register | 0x80)?;
-            self.delay.wait(Phase::ReadTurnaround);
+            self.write_byte(register | 0x80, true)?;
             self.pins.data_direction(Direction::Input)?;
             self.pins.clock(false)?;
-            // BK4819 table 6, fig. 7: tNXT >= 1 us from this falling edge
-            // to the first rising data edge. The earlier turnaround is high.
-            self.delay.wait(Phase::ReadLow);
-            let mut word = 0u16;
-            for _ in 0..16 {
-                self.pins.clock(true)?;
-                word = (word << 1) | u16::from(self.pins.read_data()?);
-                self.delay.wait(Phase::ReadHigh);
-                self.pins.clock(false)?;
-                self.delay.wait(Phase::ReadLow);
-            }
+            let word = self.read_word()?;
             self.pins.chip_select(true)?;
             if matches!(self.profile, Profile::A) {
                 self.pins.data_direction(Direction::Output)?;

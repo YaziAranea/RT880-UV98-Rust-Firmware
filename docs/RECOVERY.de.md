@@ -2,9 +2,11 @@
 
 [Projektstartseite](../README.de.md) · [English](RECOVERY.en.md) · [Русский](RECOVERY.ru.md)
 
-[Erstinstallation von R63 ab Werksfirmware](GETTING-STARTED.de.md) · [Update mit Einstellungen](UPDATING.de.md)
+[Erstinstallation von R64 ab Werksfirmware](GETTING-STARTED.de.md) · [Update mit Einstellungen](UPDATING.de.md)
 
-Die Werksanwendung des Mikrocontrollers wird über den Bootloader wiederhergestellt. Startet das Funkgerät nach dem Schreiben von R63 nicht, das geprüfte Image für die eigene Platine verwenden. Das vorherige Schreibprotokoll aufbewahren.
+Die Werksanwendung des Mikrocontrollers wird über den Bootloader wiederhergestellt. Startet das Funkgerät nach dem Schreiben von R64 nicht, das geprüfte Image für die eigene Platine verwenden. Das vorherige Schreibprotokoll aufbewahren.
+
+Vor dem Test der experimentellen Vorabversion R64 das bereits verwendete persönliche Image der [stabilen Version R63](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r63) aufbewahren, falls vorhanden.
 
 ## Werks-BIN 1.16
 

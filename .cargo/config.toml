@@ -11,8 +11,8 @@ rustflags = [
     # Further outlining passes can emit Thumb leaf helpers that overwrite LR
     # before a tail return. Keep the single pass tested by the linked ARM probes.
     "-C", "llvm-args=-tail-merge-size=2",
-    # R62: measured on the linked voice-keyer images. Keep short helper
+    # R64: measured on the linked voice-keyer images. Keep short helper
     # inlining, but cap loop expansion instead of slowing all UI code with -Os.
-    "-C", "llvm-args=-inline-threshold=6",
-    "-C", "llvm-args=-unroll-threshold=50",
+    "-C", "llvm-args=-inline-threshold=4",
+    "-C", "llvm-args=-unroll-threshold=10",
 ]

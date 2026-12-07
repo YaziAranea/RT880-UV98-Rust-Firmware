@@ -68,6 +68,24 @@ def port_info(**changes):
 
 
 class DecoderTests(unittest.TestCase):
+    def test_sweep_telemetry_decodes_each_word_for_both_modes(self):
+        payloads = [
+            ((12_340_000, 1250, (81 << 24) | 0x12345),
+             {"start_10hz": 12_340_000, "step_10hz": 1250, "bins": 81, "sequence": 0x12345}),
+            ((240, 1_500_000, (129 << 16) | 242),
+             {"elapsed_ms": 240, "bus_cycles": 1_500_000, "reads": 129, "writes": 242}),
+            ((7300, (23 << 16) | 511, (62 << 16) | 81),
+             {"sum_raw": 7300, "min_raw": 23, "max_raw": 511, "strongest_bin": 62,
+              "fresh_count": 81}),
+        ]
+        for codes, suffix in ((capture.SWEEP_A, ""), (capture.SWEEP_B, "_b")):
+            for code, label, (words, fields) in zip(codes, ("grid", "timing", "rssi"), payloads):
+                with self.subTest(code=code):
+                    record = capture.parse_frame(frame(code, *words))
+                    self.assertEqual(record["label"], f"spectrum_sweep_{label}{suffix}")
+                    self.assertEqual(record["decoded_details"], fields)
+                    self.assertEqual(record["details"], list(words))
+
     def test_throughput_is_distinct_from_max_loop_and_rf_latency(self):
         records = capture.StreamDecoder().feed(frame(0x176, 215, 1_500_000, 310), 0)
         self.assertEqual(records[0]["decoded_details"], {
@@ -460,8 +478,12 @@ class FactoryTests(unittest.TestCase):
 
     def test_only_expected_port_and_identity_accepted(self):
         self.assertEqual(capture.require_port("COM20", [port_info()])["vid"], 0x1A86)
+        self.assertEqual(capture.require_port("COM21", [port_info(device="COM21")])["pid"], 0x7523)
         for name, ports in (("COM19", [port_info(device="COM19")]), ("COM20", []),
                             ("COM20", [port_info(pid=1)]), ("COM20", [port_info(vid=1)]),
+                            ("COM21", [port_info(device="COM21", pid=1)]),
+                            ("COM21", [port_info(device="COM21", vid=1)]),
+                            ("COM21", [port_info()]),
                             ("COM20", [port_info(), port_info()])):
             with self.subTest(name=name, ports=ports), self.assertRaises(ValueError):
                 capture.require_port(name, ports)

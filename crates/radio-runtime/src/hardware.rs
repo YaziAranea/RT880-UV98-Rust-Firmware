@@ -114,11 +114,18 @@ impl Control {
 
 pub struct RadioIo<A: RegisterIo> {
     primary: A,
+    #[cfg(feature = "rf-profile")]
+    meter: crate::rf_profile::Meter,
     control: Control,
 }
 impl<A: RegisterIo> RadioIo<A> {
     pub fn new(primary: A, control: Control) -> Self {
-        Self { primary, control }
+        Self {
+            primary,
+            control,
+            #[cfg(feature = "rf-profile")]
+            meter: crate::rf_profile::Meter::default(),
+        }
     }
 }
 
@@ -165,13 +172,46 @@ impl<A: RegisterIo> crate::Runtime<RadioIo<A>> {
     }
 }
 
+#[cfg(feature = "rf-profile")]
+#[inline(always)]
+fn cycles() -> u32 {
+    #[cfg(not(all(target_arch = "arm", target_os = "none")))]
+    return 0;
+    #[cfg(all(target_arch = "arm", target_os = "none"))]
+    // SAFETY: startup has already enabled and checked DWT.CYCCNT. Read only.
+    unsafe {
+        core::ptr::read_volatile(0xe000_1004 as *const u32)
+    }
+}
+
 impl<A: RegisterIo> super::Io for RadioIo<A> {
+    fn set_sweep_fast(&mut self, enabled: bool) {
+        self.primary.set_sweep_fast(enabled);
+    }
+    #[cfg(feature = "rf-profile")]
+    fn reset_meter(&mut self) {
+        self.meter = crate::rf_profile::Meter::default();
+    }
+    #[cfg(feature = "rf-profile")]
+    fn meter(&self) -> crate::rf_profile::Meter {
+        self.meter
+    }
     type Error = Error<A::Error>;
     fn read(&mut self, r: u8) -> Result<u16, Self::Error> {
-        self.primary.read(r).map_err(Error::Bus)
+        #[cfg(feature = "rf-profile")]
+        let before = cycles();
+        let result = self.primary.read(r).map_err(Error::Bus);
+        #[cfg(feature = "rf-profile")]
+        self.meter.add(before, cycles(), true);
+        result
     }
     fn write(&mut self, r: u8, v: u16) -> Result<(), Self::Error> {
-        self.primary.write(r, v).map_err(Error::Bus)
+        #[cfg(feature = "rf-profile")]
+        let before = cycles();
+        let result = self.primary.write(r, v).map_err(Error::Bus);
+        #[cfg(feature = "rf-profile")]
+        self.meter.add(before, cycles(), false);
+        result
     }
     fn mute(&mut self, m: bool) -> Result<(), Self::Error> {
         self.control.mute(m).map_err(Error::Control)

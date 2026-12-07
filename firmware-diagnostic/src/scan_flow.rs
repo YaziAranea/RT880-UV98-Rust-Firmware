@@ -46,10 +46,15 @@ impl Scanner {
         self.scheduler.paused()
     }
 
+    pub fn render_limit(&self, now: u32, held: bool) -> u16 {
+        self.scheduler.render_limit(now, held)
+    }
+
     pub fn awaiting_tune(&self) -> bool {
         self.scheduler.status().phase == scan::Phase::AwaitingTune
     }
 
+    #[inline(never)]
     pub fn start<N: Bus, L: DisplayBus, D: Delay>(
         &mut self,
         app: &mut App<N, L, D>,
@@ -100,6 +105,7 @@ impl Scanner {
 
     /// Cancel on raw side input before honoring skip. Sample the scan clock only if a
     /// paused session actually reaches the skip path.
+    #[inline(never)]
     pub fn finish_input<N: Bus, L: DisplayBus, D: Delay>(
         &mut self,
         app: &mut App<N, L, D>,
@@ -134,6 +140,7 @@ impl Scanner {
 
     /// Feed the confirmed RF state to the scheduler. A selected target requires
     /// the foreground to stop RX before it publishes the new pause state.
+    #[inline(never)]
     pub fn advance<N: Bus, L: DisplayBus, D: Delay>(
         &mut self,
         app: &mut App<N, L, D>,

@@ -168,6 +168,21 @@ impl<R: Registers> PinEngine<R> {
             selected: false,
         }
     }
+
+    pub(crate) fn track_data_level(&mut self, high: bool) -> Result<(), PinError> {
+        if self.direction != Direction::Output {
+            return Err(PinError::DataIsInput);
+        }
+        self.data_latch = high;
+        Ok(())
+    }
+
+    pub(crate) fn check_data_input(&self) -> Result<(), PinError> {
+        if self.direction != Direction::Input {
+            return Err(PinError::DataIsOutput);
+        }
+        Ok(())
+    }
 }
 impl<R: Registers> Pins for PinEngine<R> {
     type Error = PinError;
@@ -184,11 +199,8 @@ impl<R: Registers> Pins for PinEngine<R> {
         Ok(())
     }
     fn data_level(&mut self, high: bool) -> Result<(), PinError> {
-        if self.direction != Direction::Output {
-            return Err(PinError::DataIsInput);
-        }
+        self.track_data_level(high)?;
         level(&mut self.registers, self.data, high);
-        self.data_latch = high;
         Ok(())
     }
     fn data_direction(&mut self, direction: Direction) -> Result<(), PinError> {
@@ -206,9 +218,7 @@ impl<R: Registers> Pins for PinEngine<R> {
         Ok(())
     }
     fn read_data(&mut self) -> Result<bool, PinError> {
-        if self.direction != Direction::Input {
-            return Err(PinError::DataIsOutput);
-        }
+        self.check_data_input()?;
         // Exactly one IDT read; no guessed setup delay or input debounce.
         Ok(self.registers.read_input(self.data.port) & u32::from(self.data.mask()) != 0)
     }

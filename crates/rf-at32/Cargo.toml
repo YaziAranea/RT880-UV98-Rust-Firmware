@@ -8,6 +8,8 @@ description = "Opt-in AT32F423 GPIO RF transport with disjoint pin ownership"
 [features]
 default = []
 hardware = ["dep:at32f4xx-pac", "uv98-board-pins/hardware"]
+rf-thumb = ["hardware", "uv98-rf-bus/sweep-fast"]
+rf-thumb-8us = ["rf-thumb"]
 
 [dependencies]
 uv98-board-pins = { path = "../board-pins" }

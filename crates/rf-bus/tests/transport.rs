@@ -63,6 +63,23 @@ impl Pins for MockPins {
         self.emit("sample", u16::from(bit))?;
         Ok(bit)
     }
+
+    #[cfg(feature = "sweep-fast")]
+    fn write_sweep_byte(&mut self, byte: u8, read_address: bool) -> Result<bool, usize> {
+        assert_eq!(self.direction, Direction::Output);
+        self.emit(
+            "sweep-byte",
+            u16::from(byte) | (u16::from(read_address) << 8),
+        )?;
+        Ok(true)
+    }
+
+    #[cfg(feature = "sweep-fast")]
+    fn read_sweep_word(&mut self) -> Result<Option<u16>, usize> {
+        assert_eq!(self.direction, Direction::Input);
+        self.emit("sweep-word", self.word)?;
+        Ok(Some(self.word))
+    }
 }
 struct MockDelay(Log);
 impl Delay for MockDelay {
@@ -96,6 +113,85 @@ fn transaction(bus: &mut Bus<MockPins, MockDelay>, read: bool) -> Result<u16, Er
         bus.read(0x33)
     } else {
         bus.write(0x33, 0xa55a).map(|()| 0)
+    }
+}
+
+#[cfg(feature = "sweep-fast")]
+#[test]
+fn sweep_kernel_is_scoped_to_a_and_keeps_transaction_guards() {
+    let (mut bus, log, _) = make(Profile::A, 0xa55a, vec![]);
+    bus.read(0x33).unwrap();
+    let legacy = log.replace(vec![]);
+    assert!(legacy.iter().all(|e| !e.kind.starts_with("sweep-")));
+
+    bus.set_sweep_fast(true);
+    assert_eq!(bus.read(0x80), Err(Error::InvalidRegister(0x80)));
+    assert_eq!(bus.write(0xff, 0), Err(Error::InvalidRegister(0xff)));
+    assert!(log.borrow().is_empty());
+    assert_eq!(bus.read(0x33).unwrap(), 0xa55a);
+    bus.write(0x7f, 0x1234).unwrap();
+    let actual: Vec<_> = log
+        .replace(vec![])
+        .into_iter()
+        .map(|e| (e.kind, e.value))
+        .collect();
+    assert_eq!(
+        actual,
+        [
+            ("clock", 0),
+            ("cs", 0),
+            ("sweep-byte", 0x1b3),
+            ("direction", 1),
+            ("clock", 0),
+            ("sweep-word", 0xa55a),
+            ("cs", 1),
+            ("direction", 0),
+            ("clock", 0),
+            ("cs", 0),
+            ("sweep-byte", 0x7f),
+            ("sweep-byte", 0x12),
+            ("sweep-byte", 0x34),
+            ("cs", 1),
+        ]
+    );
+
+    bus.set_sweep_fast(false);
+    bus.read(0x33).unwrap();
+    assert_eq!(*log.borrow(), legacy);
+
+    let (mut secondary, secondary_log, _) = make(Profile::B, 0xa55a, vec![]);
+    secondary.set_sweep_fast(true);
+    assert_eq!(secondary.read(0x33).unwrap(), 0xa55a);
+    assert!(secondary_log
+        .borrow()
+        .iter()
+        .all(|e| !e.kind.starts_with("sweep-")));
+}
+
+#[cfg(feature = "sweep-fast")]
+#[test]
+fn sweep_pin_failures_keep_cleanup_and_poisoning() {
+    for (read, calls) in [(true, 8), (false, 6)] {
+        for failure in 0..calls {
+            let (mut bus, log, count) = make(Profile::A, 0xa55a, vec![failure]);
+            bus.set_sweep_fast(true);
+            let Error::Pin(fault) = transaction(&mut bus, read).unwrap_err() else {
+                panic!()
+            };
+            assert_eq!(fault.cause, failure);
+            assert_eq!(fault.chip_select_cleanup, None);
+            assert_eq!(fault.data_release_cleanup, None);
+            let trace = log.borrow().clone();
+            let cleanup: Vec<_> = trace[failure + 1..]
+                .iter()
+                .map(|e| (e.kind, e.value))
+                .collect();
+            assert_eq!(cleanup, [("cs", 1), ("direction", 1)]);
+            assert_eq!(count.get(), failure + 3);
+            bus.set_sweep_fast(false);
+            assert_eq!(transaction(&mut bus, read), Err(Error::Poisoned));
+            assert_eq!(*log.borrow(), trace);
+        }
     }
 }
 

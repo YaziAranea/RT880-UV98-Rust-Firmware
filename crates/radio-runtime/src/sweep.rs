@@ -35,7 +35,30 @@ pub struct Sample {
     pub raw: u16,
 }
 
+pub(crate) fn rows_before_sample(left_ms: u32) -> u16 {
+    match left_ms {
+        0 | 1 => 0,
+        2 => 1,
+        3 => 3,
+        4 => 4,
+        _ => 6,
+    }
+}
+
 impl<I: Io> Runtime<I> {
+    /// LCD time available before the earliest legal RSSI read. This is
+    /// advisory only. sweep_read_rssi remains the independent timing gate.
+    pub fn sweep_render_rows(&self, now: u32) -> Option<u16> {
+        let since = self.sweep_session?.pending?.settle_since?;
+        let left = SETTLE_MS.saturating_sub(now.wrapping_sub(since));
+        Some(rows_before_sample(left))
+    }
+
+    #[cfg(feature = "rf-profile")]
+    pub fn sweep_meter(&self) -> crate::rf_profile::Meter {
+        self.io.meter()
+    }
+
     fn sweep_expect(&mut self, register: u8, expected: u16) -> Result<(), Fault<I::Error>> {
         let observed = self.read(register)?;
         if observed != expected {
@@ -64,6 +87,7 @@ impl<I: Io> Runtime<I> {
     /// corrected origin, RX control, route and PA-off words before accepting
     /// ownership. It explicitly mutes and restores fixed factory gain03BE;
     /// modulation/width/filter setup is the caller's prior full-RX contract.
+    #[inline(never)]
     pub fn sweep_enter(&mut self, range: QualifiedRange, now: u32) -> Result<(), Fault<I::Error>> {
         if self.state != State::Receiving || !self.initialized {
             return Err(self.fail(Error::State));
@@ -113,6 +137,7 @@ impl<I: Io> Runtime<I> {
     /// A synchronous bounded retune with checked control/frequency
     /// writes and fresh A33. Does not wait for settling or claim PLL lock.
     /// Only the next sequential bin is accepted; sample it before another tune.
+    #[inline(never)]
     pub fn sweep_tune(&mut self, index: usize, now: u32) -> Result<(), Fault<I::Error>> {
         if self.state != State::Sweeping {
             return Err(self.fail(Error::State));
@@ -174,6 +199,7 @@ impl<I: Io> Runtime<I> {
     /// Later calls read once after SETTLE_MS; repeated reads cannot reuse that sample.
     /// Root's single foreground scheduler supplies fresh times, never catch-up
     /// events with an earlier timestamp. Clock/timeout/I/O errors clean up RF.
+    #[inline(never)]
     pub fn sweep_read_rssi(&mut self, now: u32) -> Result<Option<Sample>, Fault<I::Error>> {
         if self.state != State::Sweeping {
             return Err(self.fail(Error::State));

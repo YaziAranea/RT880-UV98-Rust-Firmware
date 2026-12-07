@@ -5,4 +5,7 @@ edition = "2021"
 publish = false
 description = "Bounded three-wire RF register transport with no MCU or radio initialization"
 
+[features]
+sweep-fast = []
+
 [dependencies]

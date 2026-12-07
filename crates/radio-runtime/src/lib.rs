@@ -15,6 +15,8 @@ pub mod mdc1200;
 pub mod policy;
 pub mod ptt;
 mod radio_name;
+#[cfg(feature = "rf-profile")]
+pub mod rf_profile;
 pub mod scan;
 pub mod scope;
 pub mod shortwave;
@@ -68,6 +70,14 @@ mod gpio_control;
 pub mod hardware;
 
 pub trait Io {
+    /// Select only after a qualified sweep has entered muted RX.
+    fn set_sweep_fast(&mut self, _enabled: bool) {}
+    #[cfg(feature = "rf-profile")]
+    fn reset_meter(&mut self) {}
+    #[cfg(feature = "rf-profile")]
+    fn meter(&self) -> rf_profile::Meter {
+        rf_profile::Meter::default()
+    }
     type Error;
     fn read(&mut self, register: u8) -> Result<u16, Self::Error>;
     fn write(&mut self, register: u8, value: u16) -> Result<(), Self::Error>;
@@ -298,6 +308,9 @@ impl<I: Io> Runtime<I> {
         Ok(())
     }
     fn cleanup(&mut self) -> u8 {
+        // Faults, PTT and normal exit all restore the baseline bus before
+        // any shutdown writes. No subsequent RX or TX request inherits it.
+        self.io.set_sweep_fast(false);
         let mut errors = 0;
         if self.io.mute(true).is_err() {
             errors |= 1;
@@ -509,6 +522,7 @@ impl<I: Io> Runtime<I> {
         self.finishing = false;
         Ok(())
     }
+    #[inline(never)]
     pub fn cold_start(
         &mut self,
         calibration: &Calibration<'_>,
@@ -528,6 +542,7 @@ impl<I: Io> Runtime<I> {
         self.receive_inner(calibration, request, now, false)
     }
 
+    #[inline(never)]
     pub fn receive_tone_search(
         &mut self,
         calibration: &Calibration<'_>,
@@ -623,6 +638,7 @@ impl<I: Io> Runtime<I> {
         self.transmit_with_mdc_limit(calibration, request, now, held, config, TX_TIMEOUT_MS)
     }
 
+    #[inline(never)]
     pub fn transmit_with_mdc_limit(
         &mut self,
         calibration: &Calibration<'_>,

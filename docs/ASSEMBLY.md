@@ -26,6 +26,7 @@ and the small inline assembly blocks in Rust.
 | [Startup context and delay](../crates/diag-startup/src/hardware.rs) | [pre_init.s](../crates/diag-startup/src/pre_init.s) — reset and terminal paths, [early_log.s](../crates/diag-startup/src/early_log.s) — stackless formatter and UART |
 | [Normal boot logger](../crates/boot-log/src/lib.rs) | Search for `asm!` to find the context snapshot and the DSB/ISB pair |
 | [SPI2](../crates/board-at32/src/hardware.rs) and [SPI3](../crates/lcd-at32/src/hardware.rs) | [DMA handoff](../crates/lcd-at32/src/hardware/dma_tx.rs) — reset completion and buffer ordering |
+| [Primary RF GPIO binding](../crates/rf-at32/src/hardware.rs) | [thumb.s](../crates/rf-at32/src/hardware/thumb.s) — BK4819 A sweep byte transmit and word receive, with CS and DATA direction owned by [the Rust bus](../crates/rf-bus/src/lib.rs) |
 | [Standalone UART observer](../firmware-uart-probe/src/main.rs) | [probe.s](../firmware-uart-probe/src/probe.s) — separate reset entry, frame format, fault and halt paths |
 
 The assembly listings in `research/` are evidence from the stock firmware.
@@ -69,6 +70,10 @@ python tools/build_release.py ../asm-release --profile voice-keyer
 cargo build --locked --offline --release --target thumbv7em-none-eabi --target-dir ../asm-target -p uv98-uart-probe
 python tools/check_uart_probe.py ../asm-target/thumbv7em-none-eabi/release/uv98-uart-probe --report ../asm-probe.json
 ```
+
+For a linked firmware ELF with `rf-thumb`, run `python tools/check_rf_thumb.py
+../r64-sweep.elf` to check GPIO traces, delay placement and AAPCS in Unicorn.
+Pass `--phase-us 8` for an ELF built with `rf-thumb-8us`.
 
 For comment-only changes compare the three exported BINs with a clean build
 using the same compiler and options. For separate ELF targets compare loadable

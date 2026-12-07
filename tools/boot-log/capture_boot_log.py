@@ -23,6 +23,8 @@ MAX_CAPTURE_BYTES = 128 * 1024
 READ_CHUNK_BYTES = 1024
 MAX_DURATION_SECONDS = 120.0
 POLL_SECONDS = 0.1
+DEFAULT_PORT = "COM20"
+ALLOWED_PORTS = (DEFAULT_PORT, "COM21")
 FRAME = re.compile(rb"UV98D1 ([0-9A-F]{8}) ([0-9A-F]{8}) ([0-9A-F]{8}) ([0-9A-F]{8})\*([0-9A-F]{2})\r\n")
 STAGES = {
     0x1: "early_identity", 0x2: "early_rf_off_requests", 0x3: "early_preinit_complete",
@@ -49,6 +51,10 @@ STAGES = {
     0x178: "ptt_id_trace",
     0x179: "spectrum_batch_cycles", 0x17A: "startup_graph_cycles",
     0x17B: "lcd_dma_preflight", 0x17C: "lcd_dma_render_error",
+    0x17D: "spectrum_sweep_grid", 0x17E: "spectrum_sweep_timing",
+    0x17F: "spectrum_sweep_rssi",
+    0x1A0: "spectrum_sweep_grid_b", 0x1A1: "spectrum_sweep_timing_b",
+    0x1A2: "spectrum_sweep_rssi_b",
     0xE001: "error_watchdog_feed", 0xE002: "error_zero_constant",
     0xE00F: "error_early_quiesce", 0xE010: "error_initialize",
     0xE011: "error_mcu_peripherals_taken", 0xE012: "error_core_peripherals_taken",
@@ -89,6 +95,8 @@ STAGES = {
 # The header still needs the strict length/truncated/reserved fields below.
 # Radio metadata0173 is NOT an ErrorText header despite carrying an error code.
 RUST_FAULTS = set(range(0xE000, 0xE100))
+SWEEP_A = (0x17D, 0x17E, 0x17F)
+SWEEP_B = (0x1A0, 0x1A1, 0x1A2)
 
 
 def code_label(code):
@@ -170,6 +178,15 @@ def parse_frame(raw):
                                      "complete_without_error": (a & 0xA00) == 0x200 and b == 0}
     elif code == 0x17C:
         result["decoded_details"] = {"render_bus_error": a, "remaining_bytes": b, "spi_status": c}
+    elif code in (SWEEP_A[0], SWEEP_B[0]):
+        result["decoded_details"] = {"start_10hz": a, "step_10hz": b, "bins": c >> 24,
+                                     "sequence": c & 0xFFFFFF}
+    elif code in (SWEEP_A[1], SWEEP_B[1]):
+        result["decoded_details"] = {"elapsed_ms": a, "bus_cycles": b,
+                                     "reads": c >> 16, "writes": c & 0xFFFF}
+    elif code in (SWEEP_A[2], SWEEP_B[2]):
+        result["decoded_details"] = {"sum_raw": a, "min_raw": b >> 16, "max_raw": b & 0xFFFF,
+                                     "strongest_bin": c >> 16, "fresh_count": c & 0xFFFF}
     elif code == 0x178:
         details = {
             kind: {"expected": bool(word & 1), "staged": bool(word & 2),
@@ -341,8 +358,9 @@ class StreamDecoder:
 
 def require_port(port_name, ports):
     matching = [port for port in ports if port.device == port_name]
-    if port_name != "COM20" or len(matching) != 1 or (matching[0].vid, matching[0].pid) != (0x1A86, 0x7523):
-        raise ValueError("Expected COM20 / CH340 VID1A86 PID7523")
+    if (port_name not in ALLOWED_PORTS or len(matching) != 1
+            or (matching[0].vid, matching[0].pid) != (0x1A86, 0x7523)):
+        raise ValueError("Expected COM20 or COM21 with CH340 VID1A86 PID7523")
     port = matching[0]
     return {"port": port_name, "vid": port.vid, "pid": port.pid,
             "description": port.description, "hwid": port.hwid}
@@ -523,7 +541,7 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--listen", action="store_true", help="Explicitly open RX-only COM capture")
     mode.add_argument("--decode", type=Path, help="Decode a saved local RX file without COM access")
-    parser.add_argument("--port", default="COM20")
+    parser.add_argument("--port", default=DEFAULT_PORT)
     parser.add_argument("--duration", type=float, default=30.0)
     parser.add_argument("--output", type=Path, required=True, help="New output directory; existing paths refused")
     args = parser.parse_args(argv)

@@ -74,6 +74,11 @@ enum Listen {
     Restoring { original: RxRequest },
 }
 
+#[inline]
+pub fn optimized_pass(completed: u32) -> bool {
+    cfg!(feature = "rf-thumb") && (!cfg!(feature = "rf-ab") || matches!(completed & 3, 1 | 2))
+}
+
 pub struct Scope {
     engine: compact::Engine,
     completed_plot: compact::Plot,
@@ -81,6 +86,8 @@ pub struct Scope {
     trigger_listens: bool,
     skipped_bin: Option<u8>,
     preferred_bin: Option<u8>,
+    #[cfg(feature = "rf-profile")]
+    interrupted_pass: u32,
     sweep_started_at: u32,
     qualified: Option<sequence::sweep::QualifiedRange>,
     original: Option<RxRequest>,
@@ -107,6 +114,8 @@ impl Scope {
             trigger_listens: false,
             skipped_bin: None,
             preferred_bin: None,
+            #[cfg(feature = "rf-profile")]
+            interrupted_pass: 0,
             sweep_started_at: 0,
             qualified: None,
             original: None,
@@ -149,6 +158,7 @@ impl Scope {
     }
 
     /// Snapshot the temporary demodulator when the engine accepts this bin.
+    #[inline(never)]
     pub fn listen_bin(&mut self, now: u32, bin: u8, modulation: SpectrumModulation) -> bool {
         if !self.can_accept_bin_action() {
             return false;
@@ -203,6 +213,7 @@ impl Scope {
         }
     }
     /// Only a confirmed restore to a selected bin can enter temporary listening.
+    #[inline(never)]
     pub fn begin_listen(&mut self, now: u32, automatic: bool) -> bool {
         let compact::State::Restored(compact::StopReason::Accepted { index }) = self.engine.state()
         else {
@@ -222,6 +233,7 @@ impl Scope {
 
     /// Use the ordinary RX observation of the accepted frequency. Throttle
     /// publication without adding RF transactions or changing the wide sweep.
+    #[inline(never)]
     pub fn observe_listen_rssi(&mut self, now: u32, frequency_10hz: u32, raw: u16) {
         let Some(Listen::Active {
             started,
@@ -258,6 +270,7 @@ impl Scope {
 
     /// Submit the original full RX plan once, then report completion exactly
     /// when the runtime is Receiving again.
+    #[inline(never)]
     pub fn end_listen<I: Io>(
         &mut self,
         radio: &mut Runtime<I>,
@@ -290,6 +303,10 @@ impl Scope {
     pub fn discard(&mut self) {
         self.engine = compact::Engine::new();
         self.completed_plot = compact::Plot::EMPTY;
+        #[cfg(feature = "rf-profile")]
+        {
+            self.interrupted_pass = 0;
+        }
         self.skipped_bin = None;
         self.preferred_bin = None;
         self.sweep_started_at = 0;
@@ -304,6 +321,17 @@ impl Scope {
     pub fn state(&self) -> compact::State {
         self.engine.state()
     }
+    /// Zero-based completed count chooses the next sweep. One ABBA block
+    /// cancels linear drift in the comparison without changing the RF grid.
+    pub fn optimized(&self) -> bool {
+        optimized_pass(self.completed_plot.sweep)
+    }
+
+    #[cfg(feature = "rf-profile")]
+    pub fn continuous_pass(&self) -> bool {
+        self.completed_plot.held_bin.is_none() && self.completed_plot.sweep != self.interrupted_pass
+    }
+
     pub fn plot(&self) -> &compact::Plot {
         self.engine.plot()
     }
@@ -382,6 +410,7 @@ impl Scope {
     }
 
     /// Prepare at the viewport center and retain the original receiver for EXIT.
+    #[inline(never)]
     pub fn start_panned_window<I: Io>(
         &mut self,
         radio: &Runtime<I>,
@@ -407,6 +436,10 @@ impl Scope {
             .start(now, config)
             .map_err(StartError::Protocol)?;
         self.completed_plot = compact::Plot::EMPTY;
+        #[cfg(feature = "rf-profile")]
+        {
+            self.interrupted_pass = 0;
+        }
         self.skipped_bin = None;
         self.preferred_bin = None;
         self.sweep_started_at = now;
@@ -425,6 +458,7 @@ impl Scope {
 
     /// Repeat the qualified grid after restoring the original RX plan. Keep
     /// the last complete plot visible until real samples replace it.
+    #[inline(never)]
     pub fn restart_held_window(&mut self, now: u32, bin: u8, skip: bool) -> Result<(), StartError> {
         let reason = if skip {
             compact::StopReason::Exit
@@ -443,6 +477,11 @@ impl Scope {
             .start(now, config)
             .map_err(StartError::Protocol)?;
         self.completed_plot.held_bin = None;
+        // A manual or automatic listen must break the current paired block.
+        #[cfg(feature = "rf-profile")]
+        {
+            self.interrupted_pass = self.completed_plot.sweep.wrapping_add(1).max(1);
+        }
         self.preferred_bin = (!skip).then_some(bin);
         if skip {
             self.skipped_bin = Some(bin);
@@ -475,6 +514,7 @@ impl Scope {
         }
     }
 
+    #[inline(never)]
     fn finish_plot(&mut self, now: u32) {
         let mut plot = *self.engine.plot();
         let len = self
@@ -573,6 +613,7 @@ impl Scope {
     /// Admit at most one following tune after a real RSSI read. A fresh input
     /// observation can defer it or request the original RX restore. Full RX
     /// plans advance through Runtime::tick. Sample `clock` after sync writes.
+    #[inline(never)]
     pub fn step_pass<I: Io>(
         &mut self,
         radio: &mut Runtime<I>,
@@ -643,6 +684,9 @@ impl Scope {
                     let started = clock();
                     if index == 0 {
                         self.sweep_started_at = started;
+                        radio.io.set_sweep_fast(self.optimized());
+                        #[cfg(feature = "rf-profile")]
+                        radio.io.reset_meter();
                     }
                     radio.sweep_tune(usize::from(index), started)?;
                     let completed_at = clock();
@@ -680,6 +724,14 @@ impl Scope {
                         };
                         if follows_sample {
                             match next_tune() {
+                                // Diagnostic records belong wholly between passes.
+                                // A fresh input check still takes precedence over UART.
+                                #[cfg(feature = "rf-profile")]
+                                NextTune::Quiet
+                                    if self.engine.state() == compact::State::SweepComplete =>
+                                {
+                                    break
+                                }
                                 NextTune::Quiet => self.event(clock(), compact::Event::Poll),
                                 NextTune::Yield => break,
                                 // Preserve a short contact that may open again

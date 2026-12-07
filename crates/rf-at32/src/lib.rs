@@ -3,7 +3,8 @@
 //! Experimental related-RT880 RF GPIO transport; hardware is explicitly opt-in.
 //! Default build contains only a register engine usable with host mocks.
 //! Constructors neither establish RF/PA inactivity nor initialize the RF chip.
-//! No RF delay implementation, TX-gate write, PLL, startup, or measured timing.
+//! `rf-thumb` adds bounded primary sweep timing for the 154 MHz core limit.
+//! No TX-gate write, PLL, startup, or measured timing.
 //! Atomic SCR/CLR writes change only owned output latches. GPIO configuration
 //! RMW requires serialization even against other owners of disjoint port pins.
 

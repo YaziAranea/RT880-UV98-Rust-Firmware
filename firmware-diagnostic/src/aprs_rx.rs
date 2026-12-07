@@ -59,6 +59,7 @@ impl Receiver {
 
     /// Release the shared modem on exit or retune. A failed probe is retried
     /// only on re-entry. Partial frames belong to exactly one tuned session.
+    #[inline(never)]
     pub fn service<B: Bus>(
         &mut self,
         modem: Option<&mut Modem<B>>,

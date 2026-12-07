@@ -111,6 +111,7 @@ impl<B: Bus> Beacon<B> {
     /// Keep terminal result visible briefly, then permit another explicit send.
     /// The caller supplies the fresh GPS fix and channel-squelch decisions.
     /// This method never starts a transmission.
+    #[inline(never)]
     pub fn refresh(&mut self, has_fix: bool, squelch_enabled: bool, now: u32) {
         if self.active() {
             return;
@@ -246,6 +247,7 @@ impl<B: Bus> Beacon<B> {
     /// call at least once per <6.67 ms byte; modem underflow aborts the packet.
     /// No busy wait, frame loop, hidden re-key or automatic retry is performed.
     #[allow(clippy::too_many_arguments)]
+    #[inline(never)]
     pub fn step<I: Io>(
         &mut self,
         radio: &mut Runtime<I>,

@@ -8,6 +8,9 @@ use uv98_board_pins::{RfControlPins, RfPrimaryPins, RfSecondaryPins};
 use uv98_receive::transport::{AudioControl, BoardControl};
 use uv98_rf_bus::{Bus, Delay, Direction, Pins, Profile};
 
+#[cfg(all(feature = "rf-thumb", target_arch = "arm", target_os = "none"))]
+mod thumb;
+
 struct Mmio<C> {
     _capability: C,
 }
@@ -107,7 +110,8 @@ impl PrimaryPins {
             engine: PinEngine::prepare(Mmio { _capability: pins }, Profile::A),
         }
     }
-    /// Bind the known profile without a caller-supplied A/B selector.
+    /// Bind the known profile without a caller-supplied A/B selector. Enabling
+    /// the optional sweep kernel requires a core clock no higher than 154 MHz.
     pub fn into_bus<D: Delay>(self, delay: D) -> Bus<Self, D> {
         Bus::new(self, delay, Profile::A)
     }
@@ -149,30 +153,49 @@ impl SecondaryPins {
     }
 }
 
-macro_rules! pins_impl {
-    ($name:ident) => {
-        impl Pins for $name {
-            type Error = PinError;
-            fn chip_select(&mut self, high: bool) -> Result<(), PinError> {
-                self.engine.chip_select(high)
-            }
-            fn clock(&mut self, high: bool) -> Result<(), PinError> {
-                self.engine.clock(high)
-            }
-            fn data_level(&mut self, high: bool) -> Result<(), PinError> {
-                self.engine.data_level(high)
-            }
-            fn data_direction(&mut self, direction: Direction) -> Result<(), PinError> {
-                self.engine.data_direction(direction)
-            }
-            fn read_data(&mut self) -> Result<bool, PinError> {
-                self.engine.read_data()
-            }
+macro_rules! pin_methods {
+    () => {
+        type Error = PinError;
+        fn chip_select(&mut self, high: bool) -> Result<(), PinError> {
+            self.engine.chip_select(high)
+        }
+        fn clock(&mut self, high: bool) -> Result<(), PinError> {
+            self.engine.clock(high)
+        }
+        fn data_level(&mut self, high: bool) -> Result<(), PinError> {
+            self.engine.data_level(high)
+        }
+        fn data_direction(&mut self, direction: Direction) -> Result<(), PinError> {
+            self.engine.data_direction(direction)
+        }
+        fn read_data(&mut self) -> Result<bool, PinError> {
+            self.engine.read_data()
         }
     };
 }
-pins_impl!(PrimaryPins);
-pins_impl!(SecondaryPins);
+impl Pins for PrimaryPins {
+    pin_methods!();
+
+    #[cfg(all(feature = "rf-thumb", target_arch = "arm", target_os = "none"))]
+    fn write_sweep_byte(&mut self, byte: u8, read_address: bool) -> Result<bool, PinError> {
+        self.engine.track_data_level(byte & 1 != 0)?;
+        // SAFETY: owns PF6/PC9, and DATA is output until this call returns.
+        unsafe { thumb::uv98_rf_thumb_write_byte(u32::from(byte), u32::from(read_address)) };
+        Ok(true)
+    }
+
+    #[cfg(all(feature = "rf-thumb", target_arch = "arm", target_os = "none"))]
+    fn read_sweep_word(&mut self) -> Result<Option<u16>, PinError> {
+        self.engine.check_data_input()?;
+        // SAFETY: owns PF6/PC9, and DATA stays input until this call returns.
+        let word = unsafe { thumb::uv98_rf_thumb_read_word() };
+        Ok(Some(word as u16))
+    }
+}
+
+impl Pins for SecondaryPins {
+    pin_methods!();
+}
 
 /// Owns PF0/PF8 only. PC15, PB11, PC4/5 and RF register33 are untouched.
 pub struct Control<G: Interlock> {

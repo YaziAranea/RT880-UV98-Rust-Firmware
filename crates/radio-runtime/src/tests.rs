@@ -13,6 +13,7 @@ enum Event {
     Hf(bool, bool),
 }
 struct Mock {
+    fast: bool,
     words: [u16; 128],
     events: Vec<Event>,
     fail_after: Option<usize>,
@@ -34,6 +35,7 @@ struct Mock {
 impl Mock {
     fn new() -> Self {
         Self {
+            fast: false,
             words: [0; 128],
             events: Vec::new(),
             fail_after: None,
@@ -66,6 +68,9 @@ impl Mock {
     }
 }
 impl Io for Mock {
+    fn set_sweep_fast(&mut self, enabled: bool) {
+        self.fast = enabled;
+    }
     type Error = &'static str;
     fn read(&mut self, r: u8) -> Result<u16, Self::Error> {
         let corrupt = self.flip_readback_msb_once == Some(r)
@@ -2077,6 +2082,12 @@ fn scope_skips_a_pending_peak_after_confirmed_original_restore() {
     scope.restart_held_window(now, 1, true).unwrap();
     measure_interleaved_window(&mut radio, &mut scope, &mut now, levels);
     assert_eq!(scope.completed_plot().held_bin, Some(3));
+    #[cfg(feature = "rf-profile")]
+    {
+        scope.set_trigger(None, false);
+        assert!(scope.completed_plot().held_bin.is_none());
+        assert!(!scope.continuous_pass());
+    }
 }
 
 #[test]
@@ -2688,4 +2699,82 @@ fn panned_spectrum_measures_new_center_but_exit_restores_original_receiver() {
         }
     }
     panic!("original receiver was not restored");
+}
+
+#[cfg(feature = "rf-ab")]
+#[test]
+fn paired_passes_keep_grid_readbacks_and_samples_then_disarm_on_error() {
+    use uv98_spectrum::{compact::State as SweepState, Window};
+    let (mut radio, mut now) = ready();
+    let original = rx();
+    let calibration = cal();
+    let window = Window::centered(original.frequency_10hz, 80 * 1250, 1250).unwrap();
+    let mut scope = scope::Scope::new();
+    scope
+        .start_window(&radio, &calibration, original, window, now)
+        .unwrap();
+    let mut trace = Vec::new();
+    let mut reference = Vec::new();
+    let mut n = 0;
+    let mut bin = 0;
+    for _ in 0..4000 {
+        now += 1;
+        radio.io.events.clear();
+        radio.io.words[0x67] = 33 + 3 * bin;
+        radio.tick(now, false).unwrap();
+        scope
+            .step_pass(&mut radio, &calibration, || now, || scope::NextTune::Quiet)
+            .unwrap();
+        if radio.state() != State::Sweeping {
+            assert!(!radio.io.fast);
+            continue;
+        }
+        assert_eq!(radio.io.fast, matches!(n % 4, 1 | 2));
+        for &event in &radio.io.events {
+            if matches!(event, Event::Read(_) | Event::Write(..)) {
+                if event == Event::Read(0x67) {
+                    bin += 1;
+                }
+                trace.push(event);
+            }
+        }
+        if n == 5 {
+            assert!(radio.io.fast);
+            radio.io.mismatch = Some(0x36);
+            assert!(radio.sweep_read_rssi(now + 5).is_err());
+            assert_eq!(radio.state(), State::Failed);
+            assert!(!radio.io.fast);
+            return;
+        }
+        if scope.state() != SweepState::SweepComplete {
+            continue;
+        }
+        n += 1;
+        let plot = scope.completed_plot();
+        assert_eq!(bin, 81);
+        assert_eq!(plot.sweep, n);
+        assert!(scope.continuous_pass());
+        assert_eq!(plot.elapsed_ms, 405);
+        for i in 0..81 {
+            assert!(plot.valid(i) && plot.fresh(i));
+            assert_eq!(plot.latest[i], 33 + 3 * i as u16);
+        }
+        if n == 1 {
+            // The initial preparation also happened in this foreground turn.
+            reference = trace[trace.len() - 81 * 18..].to_vec();
+        } else {
+            assert_eq!(trace.len(), 81 * 18);
+            assert_eq!(trace, reference);
+        }
+        assert_eq!(
+            reference
+                .iter()
+                .filter(|e| matches!(e, Event::Read(_)))
+                .count(),
+            81 * 11
+        );
+        trace.clear();
+        bin = 0;
+    }
+    panic!("paired sweep stalled");
 }

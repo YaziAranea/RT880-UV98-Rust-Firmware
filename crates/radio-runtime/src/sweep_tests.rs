@@ -380,3 +380,28 @@ fn sample_gate_pa_readback_and_backward_clock_fail_before_rssi() {
     assert_failed_off(&runtime);
     assert!(!runtime.io.events.contains(&Event::Read(0x67)));
 }
+
+#[test]
+fn render_budget_cannot_advance_the_post_write_clock_even_across_wrap() {
+    let (mut radio, range) = ready();
+    let t = u32::MAX - 2;
+    radio.sweep_enter(range, t - 3).unwrap();
+    radio.sweep_tune(0, t - 2).unwrap();
+    assert_eq!(radio.sweep_render_rows(t), None);
+    clear(&mut radio);
+    for (elapsed, limit) in [6, 4, 3, 1, 0, 0].into_iter().enumerate() {
+        let now = t.wrapping_add(elapsed as u32);
+        if elapsed != 0 {
+            assert_eq!(radio.sweep_render_rows(now), Some(limit));
+        }
+        let sample = radio.sweep_read_rssi(now).unwrap();
+        if elapsed < 5 {
+            assert_eq!(radio.sweep_render_rows(now), Some(limit));
+            assert_eq!(sample, None);
+            assert!(!radio.io.events.contains(&Event::Read(0x67)));
+        } else {
+            assert_eq!(sample.unwrap().index, 0);
+            assert_eq!(radio.sweep_render_rows(now), None);
+        }
+    }
+}

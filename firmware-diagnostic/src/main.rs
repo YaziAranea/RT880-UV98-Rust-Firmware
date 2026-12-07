@@ -317,6 +317,7 @@ fn feed() {
     require(unsafe { startup::feed_watchdog() }, 0xE001);
 }
 
+#[inline(never)]
 fn service_aprs_rx<N: Bus, L: DisplayBus, D: uv98_display::Delay>(
     app: &mut App<N, L, D>,
     receiver: &mut aprs_rx::Receiver,
@@ -409,10 +410,10 @@ fn tx_permitted<N: Bus, L: DisplayBus, D: uv98_display::Delay>(
         #[cfg(feature = "voice-keyer")]
         let operator = app.view_ref();
         #[cfg(not(feature = "voice-keyer"))]
-        let operator = &app.status().view;
+        let operator = app.view_ref();
         tx_policy::authorize_target(operator, target, profile, input).is_ok()
     } else {
-        tx_trial::permits(app.status().view, profile, input)
+        tx_trial::permits(*app.view_ref(), profile, input)
             && app
                 .snapshot()
                 .is_some_and(|s| s.index() == 1 && tx_trial::record_permitted(s.channel))
@@ -450,7 +451,7 @@ fn fresh_voice_digit(
     voice_digit(keys.scan_idle_or_full().ok(), adc)
 }
 
-#[cfg(not(feature = "pa5-audio"))]
+#[cfg(any(not(feature = "pa5-audio"), feature = "rf-profile"))]
 #[inline(never)]
 fn fresh_quiet_input(
     log: &mut TxLogger,
@@ -523,6 +524,7 @@ fn rf_preferences(settings: &[policy::Overrides; 2]) -> [u8; 2] {
 }
 
 #[cfg(not(feature = "pa5-audio"))]
+#[inline(never)]
 fn restore_menu<N: Bus, L: DisplayBus, D: uv98_display::Delay>(
     app: &mut App<N, L, D>,
     bytes: &uv98_settings_store::MenuBytes,
@@ -552,7 +554,7 @@ fn profile<N: Bus, L: DisplayBus, D: uv98_display::Delay>(
     settings: &[policy::Overrides; 2],
 ) -> Result<policy::Profile, policy::Error> {
     let cfg = radio_settings(app).ok_or(policy::Error::Settings)?;
-    let view = app.status().view;
+    let view = *app.view_ref();
     let index = if view.active_slot == Slot::A { 0 } else { 1 };
     policy::profile(view, app.selected_channel(), cfg, settings[index])
         .map(|profile| profile.with_rx_tone_override(app.rx_tone_override(view)))
@@ -566,7 +568,7 @@ fn profile_for_slot<N: Bus, L: DisplayBus, D: uv98_display::Delay>(
     settings: &[policy::Overrides; 2],
     slot: Slot,
 ) -> Result<(View, policy::Profile), policy::Error> {
-    let operator = app.status().view;
+    let operator = *app.view_ref();
     let (target, channel) = if operator.active_slot == slot {
         (operator, app.selected_channel())
     } else {
@@ -578,6 +580,7 @@ fn profile_for_slot<N: Bus, L: DisplayBus, D: uv98_display::Delay>(
     Ok((target, profile))
 }
 
+#[inline(never)]
 fn crossband_session<N: Bus, L: DisplayBus, D: uv98_display::Delay>(
     app: &App<N, L, D>,
     settings: &[policy::Overrides; 2],
@@ -622,6 +625,7 @@ fn crossband_status(session: &crossband::Session, relaying: bool) -> CrossbandPr
     }
 }
 
+#[inline(never)]
 fn probe_secondary_frequency<B: uv98_diag_quiesce::RegisterIo>(
     bus: &mut B,
     words: [u16; 2],
@@ -652,6 +656,7 @@ fn write_relay_register<B: uv98_diag_quiesce::RegisterIo>(
     Ok(true)
 }
 
+#[inline(never)]
 fn apply_secondary_plan<B: uv98_diag_quiesce::RegisterIo>(
     bus: &mut B,
     plan: &uv98_rf_sequence::Plan,
@@ -678,6 +683,7 @@ fn apply_secondary_plan<B: uv98_diag_quiesce::RegisterIo>(
     Ok(true)
 }
 
+#[inline(never)]
 fn stop_relay<A: uv98_diag_quiesce::RegisterIo, B: uv98_diag_quiesce::RegisterIo>(
     radio: &mut Runtime<uv98_radio_runtime::hardware::RadioIo<A>>,
     secondary: &mut B,
@@ -1378,6 +1384,8 @@ fn main() -> ! {
     let mut throughput_log = None;
     // Time page changes on the actual board. A newer page supersedes an
     // unfinished one. Send one record after the last LCD batch, while idle.
+    #[cfg(feature = "rf-profile")]
+    let mut sweep_reports = 12u8;
     let mut page_timing = None;
     let mut completed_page = None;
     #[cfg(feature = "lcd-profile")]
@@ -1419,7 +1427,7 @@ fn main() -> ! {
             uncertain_tx_since = None;
         }
         let matrix = raw.map(|(matrix, _)| matrix);
-        let view = app.status().view;
+        let view = *app.view_ref();
         #[cfg(feature = "voice-keyer")]
         let voice_session = tx_authorization.and_then(tx_policy::Authorization::voice_key);
         let tx_key = matrix.and_then(signaling::keypad).filter(|key| {
@@ -2308,7 +2316,7 @@ fn main() -> ! {
         if let Some(key) = update.pressed.filter(|_| {
             cfg!(feature = "verbose-runtime") && !beacon.active() && ui_log_len < ui_log.len()
         }) {
-            let v = app.status().view;
+            let v = *app.view_ref();
             // USART6 waits for all 47 bytes to finish. Queue the snapshot at
             // the event so key repeats do not stall the LCD pass or RF work.
             ui_log[ui_log_len] = [
@@ -2752,7 +2760,7 @@ fn main() -> ! {
                 Some(c) => c,
                 None => stop(0xE050),
             };
-            let view = app.status().view;
+            let view = app.view_ref();
             scope.set_trigger(
                 Some(u16::from(view.spectrum_trigger)),
                 view.spectrum_capture.listens(),
@@ -2779,6 +2787,35 @@ fn main() -> ! {
                 },
             );
             let completion = checked(&mut log, completion, 0xE05E);
+            #[cfg(feature = "rf-profile")]
+            if sweep_reports != 0
+                && scope.completed_plot().sweep != sweep_before_step
+                && scope.state() == spectrum::State::SweepComplete
+                && radio.state() == RfState::Sweeping
+                && !scope.listening()
+                && scope.continuous_pass()
+                && !side_activity
+                && log.frames_left().saturating_sub(log.fault_reserve_left()) >= 3
+                && !beacon.active()
+                && !relay_active
+                && !packet_rx.listening()
+                && raw == Some((0, false))
+                && ptt::side_idle(adc.raw)
+                && fresh_quiet_input(&mut log, &mut side, &mut keys)
+            {
+                if let Some(range) = scope.range() {
+                    let (base, records) = radio.sweep_meter().report(range, scope.completed_plot());
+                    if records.into_iter().enumerate().all(|(i, words)| {
+                        feed();
+                        log.emit(Frame::new(base + i as u32, words)).is_ok()
+                    }) {
+                        sweep_reports -= 1;
+                    } else {
+                        // A broken UART may have left a partial record.
+                        sweep_reports = 0;
+                    }
+                }
+            }
             if let scope::Completion::Restored { request, reason } = completion {
                 let intent = spectrum_intent.take();
                 last_signal = None;
@@ -3087,7 +3124,7 @@ fn main() -> ! {
             relay_session = None;
         }
         let operator_profile = profile(&app, &settings).ok();
-        let view = app.status().view;
+        let view = *app.view_ref();
         let mut css_view = view.rx_tone_search;
         if css_view.is_some_and(|search| {
             scanner.active()
@@ -3151,7 +3188,7 @@ fn main() -> ! {
             .or(watch_receive.map(|(_, rx)| rx))
             .or(operator_profile);
         let now = sample_time(&mut time);
-        let tuner_view = app.status().view;
+        let tuner_view = *app.view_ref();
         let tuner_open = tuner_view.screen == Screen::Shortwave;
         let tuner_mode = tuner_view.shortwave_mode;
         let frequency = tuner_view.shortwave_khz;
@@ -3651,7 +3688,7 @@ fn main() -> ! {
                 watch_rx = signal.audio_open.then_some(slot);
             }
         }
-        let view = app.status().view;
+        let view = *app.view_ref();
         if view.screen == Screen::Crossband {
             if upper || lower {
                 relay_session = None;
@@ -4220,6 +4257,27 @@ fn main() -> ! {
             }
         } else {
             (6, LCD_BATCH_ADMISSION_CYCLES)
+        };
+        // Fit one useful LCD window into the acknowledged RSSI dwell. Never
+        // borrow time from a due sample or expand a TX/input-sensitive budget.
+        let row_budget = if scope.optimized()
+            && scope.state() == spectrum::State::Settling
+            && radio.state() == RfState::Sweeping
+            && !beacon.active()
+            && !relay_active
+            && !aprs_open
+            && !upper
+            && !lower
+            && raw == Some((0, false))
+            && ptt::side_idle(adc.raw)
+        {
+            radio
+                .sweep_render_rows(sample_time(&mut time))
+                .unwrap_or(row_budget)
+        } else if scanner.active() && !scope.active() {
+            row_budget.min(scanner.render_limit(sample_time(&mut time), app.scan_cursor_held()))
+        } else {
+            row_budget
         };
         let check_idle_home_input = LOWER_PTT_ENABLED
             && matches!(row_budget, 16 | 32)

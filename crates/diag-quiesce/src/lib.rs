@@ -18,6 +18,8 @@ use uv98_rf_bus::{Bus, Delay, Pins, Profile};
 pub trait RegisterIo {
     type Error;
     fn profile(&self) -> Profile;
+    /// Optional primary RX-only timing selection. Inert on other transports.
+    fn set_sweep_fast(&mut self, _enabled: bool) {}
     fn read(&mut self, address: u8) -> Result<u16, Self::Error>;
     fn write(&mut self, address: u8, value: u16) -> Result<(), Self::Error>;
 }
@@ -25,6 +27,9 @@ impl<P: Pins, D: Delay> RegisterIo for Bus<P, D> {
     type Error = uv98_rf_bus::Error<P::Error>;
     fn profile(&self) -> Profile {
         Bus::profile(self)
+    }
+    fn set_sweep_fast(&mut self, enabled: bool) {
+        Bus::set_sweep_fast(self, enabled);
     }
     fn read(&mut self, address: u8) -> Result<u16, Self::Error> {
         Bus::read(self, address)
