@@ -59,6 +59,7 @@ class SweepCheckTests(unittest.TestCase):
         with patch.object(check.uart, "capture", side_effect=AssertionError("offline COM access")):
             rc, out, err = self.invoke("--decode", str(self.source))
         self.assertEqual(rc, 0)
+        self.assertIn("3 ABBA blocks, sweep IDs 1-12", out)
         self.assertIn("-27.27%", out)
         self.assertIn("-40.00%", out)
         self.assertIn("Mean RSSI +1.00 raw", out)
@@ -68,6 +69,8 @@ class SweepCheckTests(unittest.TestCase):
         self.assertEqual(report["status"], "verified")
         self.assertEqual(report["mode"], "offline_decode")
         self.assertEqual(report["complete_abba_blocks"], 3)
+        self.assertEqual(report["sequence"], {"first": 1, "last": 12, "count": 12,
+                                              "missing": [], "unexpected": []})
         self.assertEqual(report["warnings"], [])
         self.assertEqual(report["metrics"]["operations_per_bin"], {"reads": 11, "writes": 7})
         self.assertEqual(report["metrics"]["elapsed_ms"]["A"], 1100)
@@ -105,6 +108,33 @@ class SweepCheckTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual(self.read_report()["status"], "failed")
         self.assertIn("consecutive", err)
+
+    def test_rejects_shifted_twelve_sweep_captures_and_reports_why(self):
+        for first in (2, 5):
+            with self.subTest(first=first):
+                last = first + 11
+                self.output = self.root / f"shifted-{first}"
+                self.write_source(diagnostic_capture(range(first, last + 1)))
+                with patch.object(check.uart, "capture", side_effect=AssertionError("offline COM access")):
+                    rc, _, err = self.invoke("--decode", str(self.source))
+                self.assertEqual(rc, 1)
+                self.assertIn(f"expected consecutive sweep IDs 1-12 (observed first {first}, last {last}", err)
+                report = self.read_report()
+                self.assertEqual(report["status"], "failed")
+                self.assertEqual(report["reason"], "unexpected_sweep_sequence")
+                self.assertEqual(report["sequence"], {
+                    "first": first, "last": last, "count": 12,
+                    "missing": list(range(1, first)), "unexpected": list(range(13, last + 1)),
+                })
+
+    def test_deferred_skip_frame_explains_failure_without_counting_as_a_pass(self):
+        self.write_source(diagnostic_capture(range(2, 14)) + [frame(0x1A3, 1, 1 << 5, 0)])
+        rc, _, _ = self.invoke("--decode", str(self.source))
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.read_report()["sequence"]["missing"], [1])
+        output = (self.output / "records.jsonl").read_text(encoding="utf-8")
+        records = [json.loads(line) for line in output.splitlines()]
+        self.assertEqual(records[-1]["decoded_details"]["reasons"], ["cached_radio_input_busy"])
 
     def test_rejects_operation_mismatch(self):
         frames = diagnostic_capture()

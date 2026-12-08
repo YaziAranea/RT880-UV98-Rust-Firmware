@@ -463,6 +463,44 @@ fn fresh_quiet_input(
         && ptt::side_idle(checked(log, side.sample(), 0xE055).raw)
 }
 
+#[cfg(all(feature = "rf-ab-first-report", feature = "pa5-audio"))]
+compile_error!("rf-ab-first-report requires the normal quiet-receive report drain");
+
+// One foreground-only observation per diagnostic boot. Keep the state outside
+// the main loop frame; IRQs do not inspect it.
+#[cfg(feature = "rf-ab-first-report")]
+static FIRST_SWEEP_TRACE: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+#[cfg(feature = "rf-ab-first-report")]
+const FIRST_SWEEP_DONE: u8 = u8::MAX;
+
+#[cfg(feature = "rf-ab-first-report")]
+#[inline(never)]
+fn first_sweep_trace(reason: u8) {
+    use core::sync::atomic::Ordering::Relaxed;
+    if FIRST_SWEEP_TRACE.load(Relaxed) == 0 {
+        FIRST_SWEEP_TRACE.store(reason, Relaxed);
+    }
+}
+
+#[cfg(feature = "rf-ab-first-report")]
+#[inline(never)]
+fn first_sweep_trace_pending(log: &TxLogger) -> bool {
+    let reason = FIRST_SWEEP_TRACE.load(core::sync::atomic::Ordering::Relaxed);
+    reason != 0 && reason != FIRST_SWEEP_DONE && log.frames_left() > log.fault_reserve_left()
+}
+
+#[cfg(feature = "rf-ab-first-report")]
+#[inline(never)]
+fn drain_first_sweep_trace(log: &mut TxLogger) {
+    use core::sync::atomic::Ordering::Relaxed;
+    let reason = FIRST_SWEEP_TRACE.load(Relaxed);
+    // The shared drain may have been entered for a manual PTT report.
+    if reason != 0 && reason != FIRST_SWEEP_DONE && log.frames_left() > log.fault_reserve_left() {
+        let _ = log.emit(Frame::new(0x1A3, [1, u32::from(reason), 0]));
+        FIRST_SWEEP_TRACE.store(FIRST_SWEEP_DONE, Relaxed);
+    }
+}
+
 #[cfg(feature = "voice-keyer")]
 fn voice_authorized(
     authorization: Option<tx_policy::Authorization>,
@@ -2801,8 +2839,19 @@ fn main() -> ! {
                 && !packet_rx.listening()
                 && raw == Some((0, false))
                 && ptt::side_idle(adc.raw)
-                && fresh_quiet_input(&mut log, &mut side, &mut keys)
+                && {
+                    let quiet = fresh_quiet_input(&mut log, &mut side, &mut keys);
+                    #[cfg(feature = "rf-ab-first-report")]
+                    if !quiet && sweep_before_step == 0 {
+                        first_sweep_trace(1 << 6);
+                    }
+                    quiet
+                }
             {
+                #[cfg(feature = "rf-ab-first-report")]
+                if sweep_before_step == 0 {
+                    first_sweep_trace(FIRST_SWEEP_DONE);
+                }
                 if let Some(range) = scope.range() {
                     let (base, records) = radio.sweep_meter().report(range, scope.completed_plot());
                     if records.into_iter().enumerate().all(|(i, words)| {
@@ -2814,6 +2863,20 @@ fn main() -> ! {
                         // A broken UART may have left a partial record.
                         sweep_reports = 0;
                     }
+                }
+            } else {
+                #[cfg(feature = "rf-ab-first-report")]
+                if sweep_before_step == 0 && scope.completed_plot().sweep == 1 {
+                    // Only cached conditions after completion. The specific
+                    // fresh-input rejection, if recorded, takes precedence.
+                    let reason = if !scope.continuous_pass() {
+                        1 << 4
+                    } else if side_activity || raw != Some((0, false)) || !ptt::side_idle(adc.raw) {
+                        1 << 5
+                    } else {
+                        1 << 7
+                    };
+                    first_sweep_trace(reason);
                 }
             }
             if let scope::Completion::Restored { request, reason } = completion {
@@ -4331,8 +4394,12 @@ fn main() -> ! {
         let now = sample_time(&mut time);
         // Drain at most one manual TX report per pass, after servicing RX.
         #[cfg(not(feature = "pa5-audio"))]
-        if ptt_reports.pending()
-            && !reply_window.active()
+        if {
+            let pending = ptt_reports.pending();
+            #[cfg(feature = "rf-ab-first-report")]
+            let pending = pending || first_sweep_trace_pending(&log);
+            pending
+        } && !reply_window.active()
             && radio.state() == RfState::Receiving
             && app.view_ref().screen == Screen::Home
             && !drawn.pending
@@ -4352,6 +4419,10 @@ fn main() -> ! {
         {
             if let Some(report) = ptt_reports.pop() {
                 event(&mut log, 0x178, report);
+            } else {
+                // Reuse the original quiet-RX drain. PTT reports keep priority.
+                #[cfg(feature = "rf-ab-first-report")]
+                drain_first_sweep_trace(&mut log);
             }
         }
         if let Some((screen, start, first)) = &mut page_timing {

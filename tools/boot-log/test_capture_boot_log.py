@@ -68,6 +68,16 @@ def port_info(**changes):
 
 
 class DecoderTests(unittest.TestCase):
+    def test_deferred_first_sweep_skip_decodes_reasons_without_losing_unknown_bits(self):
+        mask = (1 << 4) | (1 << 5) | (1 << 6) | (1 << 31)
+        record = capture.parse_frame(frame(0x1A3, 1, mask, 0))
+        self.assertEqual(record["label"], "spectrum_first_sweep_skip")
+        self.assertEqual(record["decoded_details"], {
+            "sequence": 1, "reason_mask": mask,
+            "reasons": ["interrupted_pass", "cached_radio_input_busy", "fresh_radio_input_not_quiet"],
+            "unknown_reason_mask": 1 << 31, "reserved": 0,
+        })
+
     def test_sweep_telemetry_decodes_each_word_for_both_modes(self):
         payloads = [
             ((12_340_000, 1250, (81 << 24) | 0x12345),

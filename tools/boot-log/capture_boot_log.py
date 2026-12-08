@@ -55,6 +55,7 @@ STAGES = {
     0x17F: "spectrum_sweep_rssi",
     0x1A0: "spectrum_sweep_grid_b", 0x1A1: "spectrum_sweep_timing_b",
     0x1A2: "spectrum_sweep_rssi_b",
+    0x1A3: "spectrum_first_sweep_skip",
     0xE001: "error_watchdog_feed", 0xE002: "error_zero_constant",
     0xE00F: "error_early_quiesce", 0xE010: "error_initialize",
     0xE011: "error_mcu_peripherals_taken", 0xE012: "error_core_peripherals_taken",
@@ -97,6 +98,13 @@ STAGES = {
 RUST_FAULTS = set(range(0xE000, 0xE100))
 SWEEP_A = (0x17D, 0x17E, 0x17F)
 SWEEP_B = (0x1A0, 0x1A1, 0x1A2)
+# Bit order from the diagnostic-only rf-ab-first-report firmware path.
+FIRST_SWEEP_SKIP_REASONS = {
+    1 << 4: "interrupted_pass",
+    1 << 5: "cached_radio_input_busy",
+    1 << 6: "fresh_radio_input_not_quiet",
+    1 << 7: "other_report_guard",
+}
 
 
 def code_label(code):
@@ -187,6 +195,13 @@ def parse_frame(raw):
     elif code in (SWEEP_A[2], SWEEP_B[2]):
         result["decoded_details"] = {"sum_raw": a, "min_raw": b >> 16, "max_raw": b & 0xFFFF,
                                      "strongest_bin": c >> 16, "fresh_count": c & 0xFFFF}
+    elif code == 0x1A3:
+        result["decoded_details"] = {
+            "sequence": a, "reason_mask": b,
+            "reasons": [reason for bit, reason in FIRST_SWEEP_SKIP_REASONS.items() if b & bit],
+            "unknown_reason_mask": b & ~sum(FIRST_SWEEP_SKIP_REASONS),
+            "reserved": c,
+        }
     elif code == 0x178:
         details = {
             kind: {"expected": bool(word & 1), "staged": bool(word & 2),

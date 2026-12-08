@@ -237,7 +237,10 @@ def compare_separate(reference, candidate, include_frequencies=False):
 
 
 def compare_paired(path, include_frequencies=False):
-    sweeps = read_sweeps(path, "paired capture")
+    return compare_paired_sweeps(read_sweeps(path, "paired capture"), include_frequencies)
+
+
+def compare_paired_sweeps(sweeps, include_frequencies=False):
     grids = group_by_grid(sweeps)
     blocks_by_grid = complete_blocks(sweeps)
     if blocks_by_grid.keys() != grids.keys():

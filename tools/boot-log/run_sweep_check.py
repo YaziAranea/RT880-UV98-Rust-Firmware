@@ -6,17 +6,36 @@ from pathlib import Path
 import sys
 
 import capture_boot_log as uart
-from compare_sweeps import compare_paired
+from compare_sweeps import PAIRED_ORDER, compare_paired_sweeps, read_sweeps
 
 REQUIRED_BLOCKS = 3
+REQUIRED_SEQUENCES = tuple(range(1, REQUIRED_BLOCKS * len(PAIRED_ORDER) + 1))
 EXPECTED_OPERATIONS_PER_BIN = {"reads": 11, "writes": 7}
 REPORT_NAME = "sweep-check.json"
 
 
+class SweepSequenceError(ValueError):
+    def __init__(self, sequence):
+        self.sequence = sequence
+        super().__init__(
+            f"expected consecutive sweep IDs {REQUIRED_SEQUENCES[0]}-{REQUIRED_SEQUENCES[-1]} "
+            f"(observed first {sequence['first']}, last {sequence['last']}, "
+            f"count {sequence['count']}; missing {sequence['missing']}; "
+            f"unexpected {sequence['unexpected']})"
+        )
+
+
 def verify_run(records_path):
-    comparison = compare_paired(records_path)
-    if len(comparison["grids"]) != 1:
+    sweeps = read_sweeps(records_path, "paired capture")
+    observed = tuple(sweep.sequence for sweep in sweeps)
+    sequence = {"first": observed[0], "last": observed[-1], "count": len(observed),
+                "missing": sorted(set(REQUIRED_SEQUENCES) - set(observed)),
+                "unexpected": sorted(set(observed) - set(REQUIRED_SEQUENCES))}
+    if observed != REQUIRED_SEQUENCES:
+        raise SweepSequenceError(sequence)
+    if len({sweep.grid for sweep in sweeps}) != 1:
         raise ValueError("expected exactly one sweep grid")
+    comparison = compare_paired_sweeps(sweeps)
     grid, = comparison["grids"]
     a, b = grid["reference"], grid["candidate"]
     if grid["complete_abba_blocks"] != REQUIRED_BLOCKS or any(grid["excluded_pass_counts"].values()):
@@ -53,7 +72,8 @@ def verify_run(records_path):
         "rssi_max_delta_raw": delta["rssi_max_raw"],
         "operations_per_bin": operations_per_bin,
     }
-    return {"status": "verified", "complete_abba_blocks": REQUIRED_BLOCKS, "metrics": metrics,
+    return {"status": "verified", "sequence": sequence,
+            "complete_abba_blocks": REQUIRED_BLOCKS, "metrics": metrics,
             "warnings": warnings, "comparison": comparison}
 
 
@@ -80,6 +100,9 @@ def run(output, *, source=None, port=None, duration=uart.MAX_DURATION_SECONDS):
         if manifest["status"] != expected_status:
             raise ValueError(f"capture ended with status {manifest['status']}")
         result = verify_run(output / "records.jsonl")
+    except SweepSequenceError as error:
+        result = {"status": "failed", "reason": "unexpected_sweep_sequence",
+                  "sequence": error.sequence, "error": str(error)}
     except (ValueError, OSError) as error:
         result = {"status": "failed", "error": str(error)}
     report = {"schema": 1, "mode": mode, **result}
@@ -113,7 +136,9 @@ def main(argv=None):
 
     metrics = result["metrics"]
     elapsed, bus = metrics["elapsed_ms"], metrics["bus_us"]
-    print(f"3 ABBA blocks. Sweep {elapsed['A']:g} → {elapsed['B']:g} ms "
+    sequence = result["sequence"]
+    print(f"{result['complete_abba_blocks']} ABBA blocks, sweep IDs "
+          f"{sequence['first']}-{sequence['last']}. Sweep {elapsed['A']:g} → {elapsed['B']:g} ms "
           f"({elapsed['delta_percent']:+.2f}%). "
           f"Bus {bus['A']:g} → {bus['B']:g} µs ({bus['delta_percent']:+.2f}%). "
           f"Mean RSSI {metrics['rssi_mean_delta_raw']:+.2f} raw.")

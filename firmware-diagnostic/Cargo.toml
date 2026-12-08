@@ -21,6 +21,8 @@ rf-thumb = ["uv98-rf-at32/rf-thumb", "uv98-radio-runtime/rf-thumb"]
 rf-fast-sweep = ["rf-thumb", "uv98-rf-at32/rf-thumb-8us"]
 rf-profile = ["uv98-radio-runtime/rf-profile"]
 rf-ab = ["rf-profile", "rf-thumb", "uv98-radio-runtime/rf-ab"]
+# One deferred UART reason for a skipped first pass, excluded from release images.
+rf-ab-first-report = ["rf-ab"]
 lcd-bench = ["lcd-profile", "uv98-handheld-app/lcd-bench"]
 # Optional two-row SPI3 pipeline, independent of DWT telemetry.
 lcd-dma = ["uv98-lcd-at32/dma-pipeline"]
