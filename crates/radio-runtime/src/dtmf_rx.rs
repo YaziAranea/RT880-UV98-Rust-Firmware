@@ -18,7 +18,8 @@ pub(super) const DTMF_IRQ: u16 = 1 << 11;
 
 pub(super) struct Detected {
     pub(super) code: u8,
-    pub(super) carrier_before_ack: bool,
+    pub(super) status_before_ack: u16,
+    pub(super) decoder_valid: bool,
 }
 
 struct Baseline {

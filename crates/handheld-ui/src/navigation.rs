@@ -29,6 +29,8 @@ pub fn menu_item_rows(index: u8) -> (u16, u16) {
     (start, start + ITEM_PAINT_HEIGHT)
 }
 
+const SQUELCH_TITLE: &str = "\x1f1B3";
+
 pub(super) fn setting_title(setting: Setting) -> &'static str {
     match setting {
         Setting::BandPreset => "\x1f069",
@@ -45,6 +47,7 @@ pub(super) fn setting_title(setting: Setting) -> &'static str {
         Setting::Mode => "\x1f105",
         Setting::Power => "\x1f0A0",
         Setting::Monitor => "\x1f09F",
+        Setting::Squelch => SQUELCH_TITLE,
         Setting::Modulation => "\x1f104",
         Setting::Reverse => "\x1f102",
         Setting::ActiveSlot => "\x1f03F",
@@ -62,6 +65,7 @@ pub(super) fn setting_options(setting: Setting) -> &'static [&'static str] {
             "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29",
             "30", "31",
         ],
+        Setting::Squelch => &setting_options(Setting::MicrophoneGain)[..11],
         Setting::BandPreset => &[
             "VHF / 145.500",
             "UHF / 433.500",
@@ -110,6 +114,7 @@ pub(super) fn setting_geometry(setting: Setting) -> (u16, u16, u16) {
             | Setting::TxTone
             | Setting::GpsBaud
             | Setting::MicrophoneGain
+            | Setting::Squelch
             | Setting::TxTimeout
     ) {
         (100, 26, 22)
@@ -128,7 +133,7 @@ fn light_index(mode: LightMode) -> usize {
 pub(super) fn setting_uses_radio(setting: Option<Setting>) -> bool {
     matches!(
         setting,
-        Some(Setting::Power | Setting::Monitor | Setting::Modulation)
+        Some(Setting::Power | Setting::Monitor | Setting::Squelch | Setting::Modulation)
     )
 }
 
@@ -162,6 +167,7 @@ pub(super) fn current_setting_label(model: &Model<'_>, setting: Setting) -> &'st
             None => return UNKNOWN,
         },
         Setting::Monitor => usize::from(model.radio.monitor),
+        Setting::Squelch => usize::from(model.view.squelch),
         Setting::Modulation => usize::from(model.radio.modulation == Modulation::Am),
         Setting::Reverse => usize::from(model.view.reverse),
         Setting::ActiveSlot => usize::from(model.view.active_slot == Slot::B),
@@ -356,6 +362,7 @@ pub fn menu_label(item: MenuItem) -> &'static str {
         MenuItem::Shortcuts => "\x1f06D",
         MenuItem::Power => "\x1f0A1",
         MenuItem::Monitor => "\x1f09F",
+        MenuItem::Squelch => SQUELCH_TITLE,
         MenuItem::Modulation => "\x1f104",
         MenuItem::Zones => "\x1f080",
         MenuItem::ActiveSlot => "\x1f05B",
@@ -372,10 +379,10 @@ pub fn menu_label(item: MenuItem) -> &'static str {
 pub fn menu_group_label(group: MenuGroup) -> &'static str {
     match group {
         MenuGroup::Mode => "\x1f08B",
-        MenuGroup::Receive => "\x1f0F1",
+        MenuGroup::Receive => "\x1f0EF",
         MenuGroup::Scanning => "\x1f0EA",
         MenuGroup::Keys => "\x1f095",
-        MenuGroup::Navigation => "\x1f162",
+        MenuGroup::Transmit => "\x1f162",
         MenuGroup::System => "\x1f117",
     }
 }
@@ -475,7 +482,7 @@ pub(super) fn menu(row: u16, out: &mut Row<'_>, model: &Model<'_>, cache: &mut M
             Some(
                 MenuItem::Scan | MenuItem::ScanRange | MenuItem::ScanJournal | MenuItem::Spectrum,
             ) => Symbol::Scan,
-            Some(MenuItem::Monitor) => Symbol::Monitor,
+            Some(MenuItem::Monitor | MenuItem::Squelch) => Symbol::Monitor,
             Some(MenuItem::Power) => Symbol::Power,
             Some(MenuItem::Reverse) => Symbol::Reverse,
             Some(MenuItem::ActiveSlot) => {
@@ -535,6 +542,7 @@ pub fn shortcut_label(action: ShortcutAction) -> &'static str {
         ShortcutAction::Cb => cb_label(),
         ShortcutAction::RxToneSearch => menu_label(MenuItem::RxToneSearch),
         ShortcutAction::TxTone => menu_label(MenuItem::TxTone),
+        ShortcutAction::Squelch => SQUELCH_TITLE,
         #[cfg(feature = "voice-keyer")]
         ShortcutAction::VoiceCall => "\x1f18F",
     }

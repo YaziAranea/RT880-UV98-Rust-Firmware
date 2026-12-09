@@ -15,6 +15,8 @@ voice-keyer = ["dep:uv98-voice-clip", "uv98-radio-runtime/voice-keyer", "uv98-ha
 verbose-faults = []
 # Extra UART key/RX snapshots for diagnostic builds, not LCD data or faults.
 verbose-runtime = []
+# Count signaling decisions for an on-radio RX comparison; no signal payloads.
+rx-signaling-trace = ["uv98-radio-runtime/rx-signaling-trace"]
 # Standalone measurement build. No extra serial traffic in the release.
 lcd-profile = []
 # Accelerate only the primary RX spectrum sweep. No faster TX or boot bus.

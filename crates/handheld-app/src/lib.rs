@@ -583,6 +583,20 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
         self.status.view = self.controller.view();
         Some(rf)
     }
+    /// Apply one session-only global RX threshold. The configured NOR byte
+    /// remains unchanged and is used again after a normal restart.
+    pub fn apply_radio_squelch(&mut self, level: u8) -> Result<(), Error<N::Error, L::Error>> {
+        if self.status.state != State::Ready || level > 10 {
+            return Err(Error::State);
+        }
+        let cfg = self.config.as_mut().ok_or(Error::State)?;
+        if cfg.squelch != level {
+            cfg.squelch = level;
+            self.controller.set_radio_squelch(level);
+            self.redraw_ready()?;
+        }
+        Ok(())
+    }
     pub fn apply_microphone_gain(&mut self, gain: u8) {
         self.controller.apply_microphone_gain(gain);
         self.status.view = self.controller.view();
@@ -1840,6 +1854,7 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
             am_volume: [raw[12], raw[13]],
             squelch_delay: raw[14],
         });
+        self.controller.set_radio_squelch(raw[0]);
         Ok(())
     }
 
@@ -2319,14 +2334,16 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
                 self.pending_rows.mark(start, end);
             }
         }
-        if let Some((start, end)) = render::signaling_rows(screen) {
-            if self.radio.signaling_popup_damage(self.last_radio).is_some() {
-                if self.radio.state == render::RadioState::Receiving {
-                    // Small status strip, never a card overlay.
-                    self.mark_priority((start, end));
-                } else {
-                    // Removal stays queued; a real TX badge can preempt it.
-                    self.priority_rows.clear(start, end);
+        if self.radio.signaling_changed(&self.last_radio) {
+            let old = self.last_radio.signaling_rows(screen);
+            if let Some((start, end)) = old {
+                // Old ink remains queued; stop prioritizing the previous card.
+                self.priority_rows.clear(start, end);
+            }
+            if self.radio.state == render::RadioState::Receiving {
+                // New report first, or promptly restore the card on expiry.
+                if let Some(rows) = self.radio.signaling_rows(screen).or(old) {
+                    self.mark_priority(rows);
                 }
             }
         }
@@ -2566,7 +2583,7 @@ fn home_mr_changed_digits(mut old: u32, mut new: u32) -> u8 {
 /// and all controller/PTT events keep their normal immediate queuing semantics.
 fn radio_controls_equal(a: RadioView, b: RadioView) -> bool {
     a.state == b.state
-        && a.signaling_popup_damage(b).is_none()
+        && !a.signaling_changed(&b)
         && a.tx_slot == b.tx_slot
         && a.receiving_slot() == b.receiving_slot()
         && a.tx_trial == b.tx_trial

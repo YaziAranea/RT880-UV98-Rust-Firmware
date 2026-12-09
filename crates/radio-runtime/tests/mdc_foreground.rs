@@ -30,6 +30,7 @@ struct Chip {
     writes: Vec<(u8, u16)>,
     irq: u16,
     acknowledged_irq: u16,
+    rx_fifo: std::collections::VecDeque<u16>,
     transactions: usize,
 }
 
@@ -43,6 +44,7 @@ impl Bus {
             writes: Vec::new(),
             irq: 0,
             acknowledged_irq: 0,
+            rx_fifo: Default::default(),
             transactions: 0,
         })))
     }
@@ -72,6 +74,12 @@ impl Io for Bus {
         self.0.borrow_mut().transactions += 1;
         Ok(match register {
             0x02 => self.0.borrow().acknowledged_irq,
+            0x5f => self
+                .0
+                .borrow_mut()
+                .rx_fifo
+                .pop_front()
+                .expect("RX FIFO empty"),
             0x0c => self.reg(0x0c) | u16::from(self.0.borrow().irq != 0),
             _ => self.reg(register),
         })
@@ -1109,6 +1117,130 @@ fn post_tx_receive_burst_can_open_a_short_tone_qualified_reply() {
     }
     assert!(audible);
 }
+#[test]
+fn home_report_carries_only_qualified_dtmf_and_crc_checked_remote_name() {
+    use uv98_handheld_ui::render::{DtmfReception, NameReception, RadioState, RadioView};
+    use uv98_radio_runtime::Audio;
+    use uv98_rf_sequence::{Modulation, RxRequest};
+
+    let bus = Bus::new();
+    let mut radio = Runtime::new(bus.clone());
+    let cal = Calibration::parse(include_bytes!(
+        "../../calibration/tests/fixtures/uv98-plus-stock-1.16.bin"
+    ))
+    .unwrap();
+    let mut now = 0;
+    radio.cold_start(&cal, now).unwrap();
+    for _ in 0..300 {
+        now += 1;
+        radio.tick(now, false).unwrap();
+        if radio.state() == State::Off {
+            break;
+        }
+    }
+    assert!(radio.initialized());
+    let tone = 0x1000 | 770;
+    let rx = RxRequest {
+        frequency_10hz: 14_550_000,
+        width: Width::Wide,
+        level: 1,
+        tone,
+        tone_mode: 0,
+        option_nibble: 0,
+        squelch_delay: 0,
+        modulation: Modulation::Fm,
+    };
+    let audio = Audio {
+        modulation: Modulation::Fm,
+        gain: 30,
+        dac: 8,
+        squelch: 1,
+        monitor: false,
+        tone_required: true,
+    };
+    radio.receive(&cal, rx, now).unwrap();
+    for _ in 0..300 {
+        now += 1;
+        signaling::advance_receive(&mut radio, || Some(now)).unwrap();
+        if radio.state() == State::Receiving {
+            break;
+        }
+    }
+    assert_eq!(radio.state(), State::Receiving);
+    let slot = Slot::B;
+    for _ in 0..48 {
+        now += 1;
+        radio.tick(now, false).unwrap();
+        radio.observe_signaling_for_slot(audio, tone, slot).unwrap();
+    }
+    assert_eq!(bus.reg(0x3f) & 0x2800, 0x2800);
+    let mut report = RadioView {
+        state: RadioState::Receiving,
+        ..RadioView::OFF
+    };
+    // Coherent 77*# on B; no new symbol on stale/unrelated IRQ, closed
+    // carrier or blocked RX tone. Each new accepted IRQ refreshes the text.
+    for (status, cause, flags, expected) in [
+        (0x402, 0, 0x0700, ""),      // no event, plausibly speech
+        (0x402, 0x0080, 0x0700, ""), // unrelated IRQ; stale decoder nibble
+        (0x000, 0x0800, 0x0700, ""), // no carrier
+        (0x002, 0x0800, 0x0700, ""), // carrier with no matching tone
+        (0x402, 0x0800, 0x0700, "7"),
+        (0x402, 0, 0x0700, "7"), // held mark, no new IRQ
+        (0x402, 0x0800, 0x0700, "77"),
+        (0x402, 0x0800, 0x0e00, "77*"),
+        (0x402, 0x0800, 0x0f00, "77*#"),
+    ] {
+        {
+            let mut chip = bus.0.borrow_mut();
+            chip.registers[0x0c] = status;
+            chip.irq = cause;
+            chip.registers[0x0b] = flags;
+        }
+        now += 80;
+        radio.tick(now, false).unwrap();
+        radio.observe_signaling_for_slot(audio, tone, slot).unwrap();
+        signaling::report_reception(&radio, now, &mut report);
+        assert_eq!(report.visible_dtmf(), DtmfReception::new(slot, expected));
+        assert_eq!(report.radio_name, None);
+    }
+    let last_digit = now;
+    // A real stock-format payload, not a lookup against our own numeric ID.
+    // FSK completion at remote unkey must not depend on live RX audio or RSSI.
+    let remote = RadioName::from_payload(*b"R0ABC/P         ").unwrap();
+    for valid in [false, true] {
+        {
+            let mut chip = bus.0.borrow_mut();
+            chip.registers[0x0c] = 0;
+            chip.registers[0x0b] = if valid { 1 << 4 } else { 0 };
+            chip.irq = 1 << 13;
+            if valid {
+                chip.rx_fifo.extend(remote.fifo_words());
+            }
+        }
+        now += 10;
+        radio.tick(now, false).unwrap();
+        let signal = radio.observe_signaling_for_slot(audio, tone, slot).unwrap();
+        assert!(!signal.audio_open);
+        signaling::report_reception(&radio, now, &mut report);
+        assert_eq!(
+            report.radio_name,
+            valid.then_some(NameReception::new(slot, remote))
+        );
+        assert_eq!(report.visible_dtmf(), DtmfReception::new(slot, "77*#"));
+        if !valid {
+            now += 1;
+            radio.tick(now, false).unwrap();
+            radio.observe_signaling_for_slot(audio, tone, slot).unwrap(); // rearm FSK
+        }
+    }
+    signaling::report_reception(&radio, last_digit + 3000, &mut report);
+    assert_eq!(report.visible_dtmf(), None);
+    assert_eq!(report.radio_name, Some(NameReception::new(slot, remote)));
+    signaling::report_reception(&radio, now + 3000, &mut report);
+    assert_eq!(report.radio_name, None);
+}
+
 #[test]
 fn menu_end_ids_survive_power_cycle_and_emit_the_correct_frame_on_each_ptt() {
     use uv98_handheld_ui::controller::{menu_entries, menu_location, MenuEntry, MenuItem, Screen};

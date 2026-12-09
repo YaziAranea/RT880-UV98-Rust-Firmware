@@ -620,6 +620,7 @@ fn controller_damage(model: &Model<'_>, previous: Option<&View>, staged_home: bo
                 || old.scan != new.scan
                 || old.display_light != new.display_light
                 || old.key_light != new.key_light
+                || new.setting == Some(Setting::Squelch) && old.squelch != new.squelch
                 || new.setting == Some(Setting::Shift)
                     && (old.shift_index != new.shift_index
                         || shift_tx_preview(old) != shift_tx_preview(new))
@@ -732,8 +733,12 @@ pub fn radio_dirty_ranges(model: &Model<'_>, previous: RadioView) -> Result<Dirt
 fn radio_damage(model: &Model<'_>, previous: RadioView) -> DirtyRanges {
     let new = model.radio;
     let mut dirty = DirtyRanges::new();
-    if new.signaling_popup_damage(previous).is_some() {
-        if let Some((start, end)) = signaling_rows(model.view.screen) {
+    if new.signaling_changed(&previous) {
+        // A report can move between A and B without a carrier edge.
+        for (start, end) in [&previous, &new]
+            .into_iter()
+            .filter_map(|radio| radio.signaling_rows(model.view.screen))
+        {
             dirty.push(start, end);
         }
     }

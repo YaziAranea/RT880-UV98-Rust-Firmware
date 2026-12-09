@@ -47,6 +47,7 @@ fn action_name(action: ShortcutAction, lang: Language) -> &'static str {
             "TX tone · CTCSS (VFO)",
             "TX-Ton · CTCSS (VFO)"
         ),
+        Squelch => tr!(lang, "Шумоподавитель", "Squelch", "Rauschsperre"),
         _ => tr!(lang, "Голосовая фраза", "Voice clip", "Sprachclip"),
     }
 }
@@ -221,7 +222,7 @@ impl FirmwarePane {
             .and_then(|i| i.voice_config())
             .and_then(|v| v.key);
         let ready = !self.preview && !other_busy && !self.busy() && !self.has_voice_edits();
-        let can_prepare = ready
+        let can_prepare_source = ready
             && self
                 .image
                 .as_ref()
@@ -278,6 +279,12 @@ impl FirmwarePane {
                     ),
                 );
             }
+            let sql_unsupported = editor.draft.has_squelch_key()
+                && !self.image.as_ref().is_some_and(PreparedImage::supports_squelch_shortcut);
+            if sql_unsupported {
+                ui.colored_label(WARNING, firmware::operator_profile::squelch_target_error().as_str(lang));
+            }
+            let can_prepare = can_prepare_source && !sql_unsupported;
             ui.small(if can_prepare {
                 tr!(
                     lang,
@@ -384,6 +391,7 @@ fn editor_renders_both_tabs_in_every_language_without_arming() {
             let mut draft_with_keys = draft;
             draft_with_keys.bindings[0] = ShortcutAction::RxToneSearch;
             draft_with_keys.bindings[9] = ShortcutAction::TxTone;
+            draft_with_keys.bindings[2] = ShortcutAction::Squelch;
             pane.editor = Some(Editor {
                 source,
                 path: "test.uv98profile".into(),
@@ -412,6 +420,10 @@ fn editor_renders_both_tabs_in_every_language_without_arming() {
             let text = texts.join(" ");
             assert!(text.contains("R60-96"), "{text}");
             assert!(
+                text.contains(firmware::operator_profile::squelch_target_error().as_str(lang)),
+                "{text}"
+            );
+            assert!(
                 text.contains(tr!(
                     lang,
                     "Сохранить копию",
@@ -422,7 +434,9 @@ fn editor_renders_both_tabs_in_every_language_without_arming() {
             );
             if keys {
                 assert!(
-                    text.contains("CTCSS/DCS") && text.contains("CTCSS (VFO)"),
+                    text.contains("CTCSS/DCS")
+                        && text.contains("CTCSS (VFO)")
+                        && text.contains(action_name(ShortcutAction::Squelch, lang)),
                     "{text}"
                 );
             } else {

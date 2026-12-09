@@ -19,6 +19,37 @@ const JOURNAL_START: usize = (0x0803_f000 - APPLICATION_BASE) as usize;
 const JOURNAL_BYTES: usize = 2 * PAGE_SIZE;
 pub(super) const FILE_NAME: &str = "operator.uv98profile";
 
+// Target capability, separate from the unchanged V1 wire magic. An old V1
+// controller rejects the entire preferences menu on an unknown binding ID.
+const SQL_KEY_CAPABILITY: &[u8; 16] = b"UV98SQLKEY20V1\0\0";
+
+pub(super) fn has_squelch_shortcut_marker(bytes: &[u8]) -> bool {
+    let Ok(digest) = profile::digest_offset(bytes) else {
+        return false;
+    };
+    let Some(app) = bytes.get(profile::VECTOR_PREFIX_BYTES..JOURNAL_START) else {
+        return false;
+    };
+    let mut offsets = app
+        .windows(SQL_KEY_CAPABILITY.len())
+        .enumerate()
+        .filter_map(|(at, window)| {
+            (window == SQL_KEY_CAPABILITY).then_some(at + profile::VECTOR_PREFIX_BYTES)
+        });
+    offsets.next().is_some_and(|at| {
+        offsets.next().is_none()
+            && (at + SQL_KEY_CAPABILITY.len() <= digest - profile::MAGIC.len() || at >= digest + 32)
+    })
+}
+
+pub(crate) fn squelch_target_error() -> LocalizedText {
+    msg!(
+        "Выбранный BIN не поддерживает назначение «Шумоподавитель». Снимите это назначение в копии профиля или выберите совместимый BIN.",
+        "The selected BIN does not support the Squelch shortcut. Remove that assignment in a copy of the profile or select a compatible BIN.",
+        "Die gewählte BIN unterstützt den Rauschsperren-Kurzbefehl nicht. Die Belegung in einer Profilkopie entfernen oder eine kompatible BIN wählen."
+    )
+}
+
 pub struct OperatorProfile {
     bytes: [u8; BYTES],
     calibration: [u8; 32],
@@ -96,18 +127,26 @@ impl OperatorProfile {
     ) -> Result<(), LocalizedText> {
         require_supported(bytes)?;
         require_blank_journal(bytes)?;
+        self.check_shortcut_support(bytes)?;
+        bytes[JOURNAL_START..].copy_from_slice(&self.journal(calibration)?);
+        Ok(())
+    }
+
+    fn check_shortcut_support(&self, bytes: &[u8]) -> Result<(), LocalizedText> {
+        let edits = self.edits()?;
+        if edits.has_squelch_key() && !has_squelch_shortcut_marker(bytes) {
+            return Err(squelch_target_error());
+        }
         // R60-96 also exports V1 but rejects the entire menu on action IDs 18/19.
         // Match the embedded banner of the three released builds, never the filename.
         const OLD_BANNER: &[u8] = b"UV98 RUST\x1f04C R60-96";
-        if self.edits()?.has_tone_keys() && bytes.windows(OLD_BANNER.len()).any(|w| w == OLD_BANNER)
-        {
+        if edits.has_tone_keys() && bytes.windows(OLD_BANNER.len()).any(|w| w == OLD_BANNER) {
             return Err(msg!(
                 "R60-96 не принимает меню с клавишами поиска и выбора тона. Измените назначения или выберите R64.",
                 "R60-96 rejects menus with tone shortcuts. Reassign those keys or select R64.",
                 "R60-96 verwirft Menüs mit Ton-Kurzbefehlen. Tasten neu zuweisen oder R64 wählen."
             ));
         }
-        bytes[JOURNAL_START..].copy_from_slice(&self.journal(calibration)?);
         Ok(())
     }
 
@@ -117,6 +156,7 @@ impl OperatorProfile {
         calibration: &[u8],
     ) -> Result<(), LocalizedText> {
         require_supported(bytes)?;
+        self.check_shortcut_support(bytes)?;
         let journal = self.journal(calibration)?;
         if bytes[JOURNAL_START..] != journal {
             return Err(invalid());

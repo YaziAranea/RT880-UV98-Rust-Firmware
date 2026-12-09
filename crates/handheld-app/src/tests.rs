@@ -428,6 +428,27 @@ fn shortcut_search_applies_dcs_only_to_current_rx_without_touching_channel() {
 }
 
 #[test]
+fn onboard_squelch_applies_only_in_ram_and_leaves_calibration_and_profile_unchanged() {
+    let mut memory = Memory::new();
+    add_channel(&mut memory, 1, 43_350_000);
+    memory.bytes[0x20a4] = 1;
+    let original = memory.bytes.clone();
+    let mut app = app(memory, PRESERVED_CALIBRATION_SHA256);
+    app.start(0).unwrap();
+    assert_eq!(app.status().view.squelch, 1);
+    let prior_menu = app.menu_preferences([0; 2]);
+    assert!(app.apply_radio_squelch(11).is_err());
+    assert_eq!(app.radio_config().unwrap().squelch, 1);
+    for value in [0, 10, 2] {
+        app.apply_radio_squelch(value).unwrap();
+        assert_eq!(app.radio_config().unwrap().squelch, value);
+        assert_eq!(app.status().view.squelch, value);
+    }
+    assert_eq!(app.menu_preferences([0; 2]), prior_menu);
+    assert_eq!(app.nor.bytes, original);
+}
+
+#[test]
 fn rx_tone_search_applies_only_confirmed_rx_to_the_source_and_keeps_nor_unchanged() {
     use uv98_radio_runtime::policy;
     let mut memory = Memory::new();

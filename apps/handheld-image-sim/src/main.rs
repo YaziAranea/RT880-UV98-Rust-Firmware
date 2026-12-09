@@ -371,8 +371,13 @@ fn home(app: &mut SimApp, now: &mut u32) {
 }
 
 fn menu(app: &mut SimApp, now: &mut u32, item: MenuItem) {
-    let (group, index) = menu_location(item);
     home(app, now);
+    menu_from_home(app, now, item);
+}
+
+fn menu_from_home(app: &mut SimApp, now: &mut u32, item: MenuItem) {
+    let (group, index) = menu_location(item);
+    assert_eq!(app.status().view.screen, Screen::Home);
     tap(app, now, Key::Menu);
     assert_eq!(app.status().view.screen, Screen::Menu);
     assert_eq!(app.status().view.menu_group, None);
@@ -439,8 +444,24 @@ fn choose_setting(app: &mut SimApp, now: &mut u32, index: u8) {
 }
 
 fn confirm_setting(app: &mut SimApp, now: &mut u32) -> Option<Request> {
+    let draft = app.status().view;
     let request = tap_request(app, now, Key::Menu);
-    assert_eq!(app.status().view.screen, Screen::Menu);
+    let already_scanning = draft.setting == Some(Setting::Scan)
+        && draft.setting_index == 1
+        && matches!(
+            draft.scan,
+            ScanState::Requested | ScanState::Running | ScanState::Paused
+        );
+    let expected_screen = if already_scanning
+        || matches!(
+            request,
+            Some(Request::StartScan | Request::SetMonitor(true))
+        ) {
+        Screen::Home
+    } else {
+        Screen::Menu
+    };
+    assert_eq!(app.status().view.screen, expected_screen);
     assert_eq!(app.status().view.setting, None);
     request
 }
@@ -1713,7 +1734,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(app
         .acknowledge_scan_started()
         .expect("explicit fake nested-scan start acknowledgement"));
-    assert_eq!(tap_request(&mut app, &mut now, Key::Menu), None);
+    // Re-enter without Hold EXIT, which would stop the active scan.
+    menu_from_home(&mut app, &mut now, MenuItem::Scan);
     assert_eq!(app.status().view.screen, Screen::Setting);
     assert_eq!(app.status().view.setting, Some(Setting::Scan));
     choose_setting(&mut app, &mut now, 0);
@@ -1749,7 +1771,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(app
         .acknowledge_scan_started()
         .expect("synthetic restart for explicit stop choice"));
-    assert_eq!(tap_request(&mut app, &mut now, Key::Menu), None);
+    menu_from_home(&mut app, &mut now, MenuItem::Scan);
+    assert_eq!(app.status().view.setting, Some(Setting::Scan));
+    assert_eq!(app.status().view.scan, ScanState::Running);
     choose_setting(&mut app, &mut now, 0);
     assert_eq!(confirm_setting(&mut app, &mut now), Some(Request::StopScan));
     assert_eq!(app.status().view.scan, ScanState::Stopping);
@@ -1909,7 +1933,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Explicitly synthetic spectrum input exercises the same compact protocol
     // and App publication queue. These PNGs are not evidence of RF measurements.
     home(&mut app, &mut now);
-    menu(&mut app, &mut now, MenuItem::Power);
+    menu(&mut app, &mut now, MenuItem::Modulation);
     assert_eq!(tap_request(&mut app, &mut now, Key::Exit), None);
     assert_eq!(app.status().view.menu_group, Some(MenuGroup::Receive));
     frames.push(capture(

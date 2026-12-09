@@ -111,6 +111,11 @@ impl<I: Io> Runtime<I> {
                 (stable, RadioName::from_payload(payload), self.last_now)
             {
                 self.name_rx.latest = Some((name, now));
+                #[cfg(feature = "rx-signaling-trace")]
+                self.count_rx_signaling(5);
+            } else {
+                #[cfg(feature = "rx-signaling-trace")]
+                self.count_rx_signaling(6); // ambiguous FIFO or invalid payload
             }
         }
         // Disable before clearing the FIFO. The next observation services

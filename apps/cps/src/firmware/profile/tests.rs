@@ -676,3 +676,92 @@ pub(crate) fn with_setup_fixture(test: impl FnOnce(&Path, &Path, String)) {
         f.data["sections"][0]["sha256"].as_str().unwrap().to_owned(),
     );
 }
+
+/// Release rehearsal only: generate a matched synthetic profile from mock
+/// capture frames and a synthetic two-pass 4 MiB snapshot. No owner data.
+pub(crate) fn with_synthetic_update_profile(
+    test: impl FnOnce(&Path, &Path, &operator_profile::OperatorProfile),
+) {
+    let f = Fixture::new();
+    let calibration = fs::read(f.manifest.with_file_name("calibration.bin")).unwrap();
+    let captured = operator_profile::tests::capture_record(Sha256::digest(calibration).into());
+    let path = f.root.join("captured.uv98profile");
+    fs::write(&path, captured).unwrap();
+    let operator = operator_profile::OperatorProfile::read(&path).unwrap();
+    test(&f.root, &f.manifest, &operator);
+}
+
+#[test]
+fn sql_profile_requires_explicit_bin_capability_for_creation_and_reopen() {
+    use uv98_handheld_ui_state::controller::ShortcutAction;
+    let mut f = Fixture::new();
+    let erased = IMAGE_BYTES - 4096;
+    let marker = uv98_settings_store::operator_profile::MAGIC;
+    let capability = b"UV98SQLKEY20V1\0\0";
+    let mut source = f.source.bytes.clone();
+    source[erased..].fill(0xff);
+    source[1280..1280 + marker.len()].copy_from_slice(&marker);
+    f.rewrite_source(&source);
+    assert!(f.source.can_restore_operator_profile());
+    assert!(!f.source.supports_squelch_shortcut());
+
+    let calibration = fs::read(f.manifest.with_file_name("calibration.bin")).unwrap();
+    let digest: [u8; 32] = Sha256::digest(calibration).into();
+    let record_path = f.root.join("selection.uv98profile");
+    fs::write(
+        &record_path,
+        operator_profile::tests::capture_record(digest),
+    )
+    .unwrap();
+    let legacy = operator_profile::OperatorProfile::read(&record_path).unwrap();
+    let mut edits = legacy.edits().unwrap();
+    edits.bindings[9] = ShortcutAction::Squelch;
+    let sql = legacy.edited(edits).unwrap();
+
+    let old_target = f.root.join("old-incompatible");
+    let error = personalize_with_operator(&f.source, &f.manifest, &old_target, Some(&sql))
+        .err()
+        .expect("old V1 BIN must reject SQL");
+    assert_eq!(error, operator_profile::squelch_target_error());
+    assert!(!old_target.exists());
+    assert_eq!(fs::read(&f.source.path).unwrap(), source);
+    let legacy_output = personalize_with_operator(
+        &f.source,
+        &f.manifest,
+        &f.root.join("legacy"),
+        Some(&legacy),
+    )
+    .unwrap();
+    assert!(legacy_output.operator_profile_installed && legacy_output.revalidate().is_ok());
+
+    // A marker only in mutable bytes cannot make an older target compatible.
+    let mut outside = source.clone();
+    outside[1040..1040 + capability.len()].copy_from_slice(capability);
+    assert!(!operator_profile::has_squelch_shortcut_marker(&outside));
+    outside[1040..1040 + capability.len()].copy_from_slice(&source[1040..1040 + capability.len()]);
+    outside[erased..erased + capability.len()].copy_from_slice(capability);
+    assert!(!operator_profile::has_squelch_shortcut_marker(&outside));
+
+    let at = 1536;
+    source[at..at + capability.len()].copy_from_slice(capability);
+    f.rewrite_source(&source);
+    assert!(f.source.supports_squelch_shortcut());
+    let prepared =
+        personalize_with_operator(&f.source, &f.manifest, &f.root.join("sql"), Some(&sql)).unwrap();
+    let reloaded = prepare_selected(&prepared.path, None).unwrap();
+    assert!(reloaded.operator_profile_installed && reloaded.revalidate().is_ok());
+    let saved = operator_profile::OperatorProfile::read(
+        &prepared.path.with_file_name(operator_profile::FILE_NAME),
+    )
+    .unwrap();
+    assert_eq!(saved.edits().unwrap(), edits);
+
+    // Reopening a saved journal cannot bypass capability validation.
+    let mut stripped = reloaded.bytes.clone();
+    stripped[at..at + capability.len()].fill(0x33);
+    assert_eq!(
+        sql.remove_verified_journal(&mut stripped, &digest)
+            .unwrap_err(),
+        operator_profile::squelch_target_error()
+    );
+}

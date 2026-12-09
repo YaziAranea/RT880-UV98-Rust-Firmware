@@ -1,12 +1,25 @@
 //! Foreground ownership of operator tones, MDC1200 PTT ID and stock radio names.
 //! Does not start RF. Every tone is inside the existing calibrated TX session.
 use uv98_handheld_ui::controller::{Slot, View};
+use uv98_handheld_ui::render::{DtmfReception, NameReception, RadioView};
 use uv98_radio_runtime::mdc1200::{self, Action, Config, Input, Mode, Progress};
 use uv98_radio_runtime::{Fault, Io, Runtime, State};
 use uv98_signaling::mdc1200::Edge;
 use uv98_signaling::radio_name::RadioName;
 pub use uv98_signaling::tones::TxKey;
 use uv98_signaling::tones::{BkToneSession, ToneRegisters, TxTones};
+
+/// Forward validated RX events, not local PTT ID settings or the still-live
+/// squelch/slot indicator. A stock name frame may finish after carrier loss.
+#[inline(always)]
+pub fn report_reception<I: Io>(radio: &Runtime<I>, now: u32, report: &mut RadioView) {
+    report.dtmf = radio
+        .received_dtmf_slot()
+        .and_then(|slot| DtmfReception::new(slot, radio.received_dtmf(now)));
+    report.radio_name = radio
+        .received_radio_name(now)
+        .map(|(slot, name)| NameReception::new(slot, name));
+}
 
 pub fn mdc_config(view: &View, slot: Slot) -> Config {
     let settings = view.mdc_for_slot(slot);

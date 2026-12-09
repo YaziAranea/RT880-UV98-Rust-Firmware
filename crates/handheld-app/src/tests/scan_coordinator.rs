@@ -33,6 +33,21 @@ fn tick(app: &mut TestApp, scanner: &mut Scanner, now: u32, state: RadioState, o
 }
 
 #[test]
+fn start_scan_rejects_forced_open_audio_before_any_tune() {
+    for (sql, monitor) in [(0, false), (2, true)] {
+        let mut app = app(Memory::new(), PRESERVED_CALIBRATION_SHA256);
+        app.start(0).unwrap();
+        let mut scanner = Scanner::new();
+        app.apply_radio_squelch(sql).unwrap();
+        app.set_radio_view(RadioView { monitor, ..RadioView::OFF }).unwrap();
+        assert!(!start(&mut app, &mut scanner, 0));
+        assert_eq!(app.view_ref().scan, ScanState::Stopped);
+        assert_eq!(app.view_ref().notice, Notice::RadioUnavailable);
+        assert!(!scanner.active());
+    }
+}
+
+#[test]
 fn manual_fine_vfo_keys_reach_the_rx_plan_but_not_the_scan_grid() {
     use controller::{Mode, STEP_10HZ, VFO_FINE_100, VFO_FINE_50};
     use uv98_radio_runtime::policy;

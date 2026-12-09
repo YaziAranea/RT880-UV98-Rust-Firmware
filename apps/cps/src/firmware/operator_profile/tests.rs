@@ -227,3 +227,44 @@ fn voice_override_roundtrips_without_replacing_key_bindings() {
     d.voice = Some(Some(10));
     assert!(source.edited(d).is_err());
 }
+
+#[test]
+fn sql_shortcut_wire_id_roundtrips_without_admitting_reserved_ids() {
+    use uv98_handheld_ui_state::controller::ShortcutAction;
+    let mut ui = Controller::new(&[0; 128], DEFAULT_FREQUENCY_10HZ);
+    // Controller takes digits, while V1 stores keys 1 through 9, then 0.
+    // Assert literal wire offsets independently of the controller table.
+    assert!(ui.set_binding(1, ShortcutAction::RxToneSearch));
+    assert!(ui.set_binding(2, ShortcutAction::TxTone));
+    assert!(ui.set_binding(0, ShortcutAction::Squelch));
+    let menu = ui.menu_preferences([2, 6]);
+    assert_eq!([menu[21], menu[22], menu[30]], [18, 19, 20]);
+
+    let bytes = record([0x44; 32], Some(menu));
+    assert_eq!([bytes[93], bytes[94], bytes[102]], [18, 19, 20]);
+    let mut capture = Capture::new();
+    let parsed = wire(&bytes)
+        .concat()
+        .into_iter()
+        .find_map(|byte| capture.push(byte))
+        .unwrap()
+        .unwrap();
+    let original = parsed.edits().unwrap();
+    assert_eq!(parsed.bytes(), &bytes);
+    assert!(original.has_squelch_key());
+    assert_eq!(original.bindings[0], ShortcutAction::RxToneSearch);
+    assert_eq!(original.bindings[1], ShortcutAction::TxTone);
+    assert_eq!(original.bindings[9], ShortcutAction::Squelch);
+    let mut edited = original;
+    edited.trigger = 54;
+    let updated = parsed.edited(edited).unwrap();
+    assert_eq!(updated.edits().unwrap(), edited);
+    assert_eq!(updated.settings.menu.unwrap()[30], 20);
+
+    // Re-encode with a valid CRC; these must fail on the menu value itself.
+    for code in [17, 21, 255] {
+        let mut bad = menu;
+        bad[30] = code;
+        assert!(OperatorProfile::parse(record([0x44; 32], Some(bad))).is_err());
+    }
+}

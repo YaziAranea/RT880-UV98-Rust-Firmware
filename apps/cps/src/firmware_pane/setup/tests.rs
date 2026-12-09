@@ -369,3 +369,78 @@ fn wizard_final_ack_with_cleanup_error_offers_no_repeat_write() {
         assert!(!w.writer.finished && w.writer.error && !w.writer.armed);
     }
 }
+
+#[test]
+#[ignore = "requires UV98_CANDIDATE_BINS with three newer public template paths (RU, EN, DE)"]
+fn manual_candidate_update_to_fake_bootloader() {
+    let list = std::env::var_os("UV98_CANDIDATE_BINS").expect("set UV98_CANDIDATE_BINS");
+    let paths: Vec<_> = std::env::split_paths(&list).collect();
+    assert_eq!(paths.len(), Language::ALL.len(), "supply RU, EN, DE paths");
+    let require_sql = std::env::var("UV98_CANDIDATE_REQUIRE_SQL").as_deref() == Ok("1");
+    firmware::profile::tests::with_synthetic_update_profile(|root, manifest, operator| {
+        let sql = require_sql.then(|| {
+            let mut edits = operator.edits().unwrap();
+            edits.bindings[9] = uv98_handheld_ui_state::controller::ShortcutAction::Squelch;
+            operator.edited(edits).unwrap()
+        });
+        let mut hashes = std::collections::HashSet::new();
+        for (lang, path) in Language::ALL.into_iter().zip(paths) {
+            // Rehearse the new release, never silently substitute R64.
+            assert!(
+                original(&path, lang).is_err(),
+                "R64 wizard accepted {path:?}"
+            );
+            let mut pane = super::super::tests::pane_without_file_or_port();
+            pane.set_language(lang);
+            pane.load_image(path.clone());
+            let template = pane.image.as_ref().expect("compatible source BIN").clone();
+            assert!(
+                hashes.insert(template.sha256.clone()),
+                "duplicate source BIN"
+            );
+            assert!(template.can_restore_operator_profile());
+            if require_sql {
+                assert!(
+                    template.supports_squelch_shortcut(),
+                    "{path:?} lacks SQL capability"
+                );
+            }
+            assert!(pane.check_transfer_selection().is_err());
+            let personal = firmware::profile::personalize_with_operator(
+                &template,
+                manifest,
+                &root.join(lang.code()),
+                Some(sql.as_ref().unwrap_or(operator)),
+            )
+            .unwrap();
+            pane.load_image(personal.path.clone());
+            let target = pane.check_transfer_selection().unwrap();
+            assert!(target.operator_profile_installed && target.is_personal());
+            assert_ne!(target.sha256, template.sha256);
+            target.revalidate().unwrap();
+            if require_sql {
+                let profile = firmware::operator_profile::OperatorProfile::read(
+                    &personal.path.with_file_name("operator.uv98profile"),
+                )
+                .unwrap();
+                assert!(profile.edits().unwrap().has_squelch_key());
+            }
+            let mut final_ack = false;
+            let report = firmware::tests::write_setup_to_fake(
+                target.clone(),
+                &root.join(format!("log-{}", lang.code())),
+                false,
+                |p| {
+                    final_ack |= p.final_ack_received;
+                },
+            )
+            .unwrap();
+            assert!(final_ack);
+            assert_eq!(report.confirmed_blocks, report.total_blocks);
+            // The mock reconstructs and compares every byte against target.
+            assert_eq!(firmware::prepare(&path).unwrap().sha256, template.sha256);
+            println!("{}: {}  source rejected for direct write; synthetic profile reopened; {}/{} + final ACK (mock only)",
+                lang.code(), template.sha256, report.confirmed_blocks, report.total_blocks);
+        }
+    });
+}

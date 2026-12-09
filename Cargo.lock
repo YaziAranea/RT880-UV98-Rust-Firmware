@@ -2828,7 +2828,7 @@ version = "0.1.0"
 
 [[package]]
 name = "uv98-cps"
-version = "0.14.2"
+version = "0.14.4"
 dependencies = [
  "eframe",
  "encoding_rs",

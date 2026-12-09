@@ -36,18 +36,25 @@ impl FirmwarePane {
                 let _ = sender.send(result);
                 ctx.request_repaint();
             });
-        self.armed = false;
-        self.finished = false;
-        self.error = result.is_err();
         if let Err(error) = result {
+            self.armed = false;
+            self.error = true;
             self.message = error.to_string().into();
             return;
         }
-        self.operator_capture = Some(CaptureJob {
+        self.begin_operator_capture(CaptureJob {
             cancel,
             receiver,
             output,
         });
+    }
+
+    // A separate read must not turn a completed transfer into an apparent
+    // cleanup failure, or permit another erase without a new BIN choice.
+    fn begin_operator_capture(&mut self, job: CaptureJob) {
+        self.armed = false;
+        self.error = false;
+        self.operator_capture = Some(job);
         self.message = msg!(
             "Выключите рацию. Удерживая EXIT, включите её без PTT. Отпустите EXIT после сохранения профиля. Ожидание до 45 с.",
             "Turn off the radio. Hold EXIT and power it on with PTT released. Release EXIT once the profile is saved. Wait up to 45 s.",
@@ -107,5 +114,63 @@ impl FirmwarePane {
         {
             job.cancel.store(true, Ordering::Relaxed);
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn profile_capture_keeps_previous_transfer_success() {
+    for lang in Language::ALL {
+        let mut pane = super::tests::pane_without_file_or_port();
+        pane.set_language(lang);
+        let ctx = egui::Context::default();
+        let (send, receive) = mpsc::channel();
+        pane.receiver = Some(receive);
+        send.send(Event::Progress(Progress {
+            phase: LocalizedText::default(),
+            completed_blocks: 246,
+            total_blocks: 246,
+            destructive_started: true,
+            final_ack_received: true,
+        }))
+        .unwrap();
+        send.send(Event::Finished(Ok(FlashReport {
+            confirmed_blocks: 246,
+            total_blocks: 246,
+        })))
+        .unwrap();
+        pane.poll(&ctx);
+        assert!(pane.finished && pane.transfer_acknowledged());
+
+        let (send, receiver) = mpsc::channel();
+        pane.begin_operator_capture(CaptureJob {
+            cancel: Arc::new(AtomicBool::new(false)),
+            receiver,
+            output: "offline.uv98profile".into(),
+        });
+        assert!(pane.finished && pane.busy() && !pane.armed);
+        send.send(Ok(true)).unwrap();
+        pane.poll(&ctx);
+        assert!(pane.finished && pane.transfer_acknowledged());
+        assert!(!pane.error && !pane.busy() && !pane.armed);
+        assert!(pane.message.as_str(lang).contains("offline.uv98profile"));
+        assert!(pane.check_transfer_selection().is_err());
+
+        let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| pane.ui(ui, false));
+        frame.textures_delta.clear();
+        let mut texts = Vec::new();
+        for shape in &frame.shapes {
+            crate::ui_language_tests::collect_text(&shape.shape, &mut texts);
+        }
+        let correction = tr!(
+            lang,
+            "Не повторяйте запись",
+            "Do not reflash",
+            "Nicht wegen eines Abschlussfehlers"
+        );
+        assert!(
+            !texts.iter().any(|line| line.contains(correction)),
+            "{texts:?}"
+        );
     }
 }

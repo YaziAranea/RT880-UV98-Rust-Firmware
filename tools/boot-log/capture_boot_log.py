@@ -53,6 +53,7 @@ STAGES = {
     0x17B: "lcd_dma_preflight", 0x17C: "lcd_dma_render_error",
     0x17D: "spectrum_sweep_grid", 0x17E: "spectrum_sweep_timing",
     0x17F: "spectrum_sweep_rssi",
+    0x19C: "rx_signaling_counts",  # packed counters; contains no payload
     0x1A0: "spectrum_sweep_grid_b", 0x1A1: "spectrum_sweep_timing_b",
     0x1A2: "spectrum_sweep_rssi_b",
     0xE001: "error_watchdog_feed", 0xE002: "error_zero_constant",

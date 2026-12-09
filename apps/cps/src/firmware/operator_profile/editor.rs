@@ -24,6 +24,10 @@ impl ProfileEdits {
         })
     }
 
+    pub fn has_squelch_key(&self) -> bool {
+        self.bindings.contains(&ShortcutAction::Squelch)
+    }
+
     pub fn voice_key(&self, image_key: Option<u8>) -> Option<u8> {
         self.voice.unwrap_or(image_key)
     }

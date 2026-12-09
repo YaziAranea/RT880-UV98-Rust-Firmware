@@ -299,6 +299,7 @@ pub const fn tone_status(reg0c: u16, tone_raw: u16) -> u8 {
 /// Pending IRQbit0 is conservatively rejected until bounded ack+fresh read.
 /// Analog-only IRQ ack prefix1D990: read0B,write02=0,then reread0C once.
 /// This is not the omitted FSK FIFO service in the rest of1D990.
+#[cfg_attr(target_arch = "arm", inline(never))]
 pub const fn tone_matches(reg0c: u16, tone_raw: u16) -> bool {
     if tone_raw == 0 {
         return true;

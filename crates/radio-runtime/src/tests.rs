@@ -505,6 +505,49 @@ fn dtmf_irq_arriving_after_ack_does_not_replace_the_previous_digit() {
 }
 
 #[test]
+fn dtmf_pending_irq_preserves_qualified_css_digit_without_opening_audio() {
+    let (mut r, mut now) = dtmf_ready();
+    let tone = 0x1302;
+    r.io.words[0x0c] = 0x0402;
+    assert!(r.observe_dtmf(audio(), tone).unwrap().audio_open);
+
+    now += 1;
+    r.tick(now, false).unwrap();
+    r.io.words[0x0c] = 0x0403;
+    r.io.words[0x0b] = 0x0100;
+    r.io.pending_irq_cause = dtmf_rx::DTMF_IRQ;
+    r.io.dtmf_after_ack = Some(2);
+    let result = r.observe_dtmf(audio(), tone).unwrap();
+    assert!(!result.audio_open, "do not loosen the audio gate");
+    assert_eq!(r.received_dtmf(now), "1");
+
+    now += 1;
+    r.tick(now, false).unwrap();
+    assert!(r.observe_dtmf(audio(), tone).unwrap().audio_open);
+    assert_eq!(r.received_dtmf(now), "12");
+
+    now += 1;
+    r.tick(now, false).unwrap();
+    // A CSS loss bit still disqualifies a latched digit with carrier present.
+    r.io.words[0x0c] = 0x1403;
+    r.io.words[0x0b] = 0x0300;
+    r.io.pending_irq_cause = dtmf_rx::DTMF_IRQ;
+    r.io.dtmf_after_ack = Some(4);
+    assert!(!r.observe_dtmf(audio(), tone).unwrap().audio_open);
+    assert_eq!(r.received_dtmf(now), "12");
+    assert!(!r.observe_dtmf(audio(), tone).unwrap().audio_open);
+    assert_eq!(r.received_dtmf(now), "12");
+
+    #[cfg(feature = "rx-signaling-trace")]
+    {
+        assert!(r.take_rx_signaling_activity());
+        assert!(!r.take_rx_signaling_activity());
+        assert_eq!(r.take_rx_signaling_counts(), Some([0x0002_0002, 0]));
+        assert_eq!(r.take_rx_signaling_counts(), None);
+    }
+}
+
+#[test]
 fn dtmf_rx_requires_the_dtmf_irq_cause_and_repeats_distinct_digits() {
     let (mut r, mut now) = dtmf_ready();
     for (status, cause, decoder, text) in [
@@ -545,6 +588,32 @@ fn dtmf_rx_requires_the_dtmf_irq_cause_and_repeats_distinct_digits() {
     let timeout = uv98_signaling::dtmf_rx::DISPLAY_MS;
     assert_eq!(r.received_dtmf(now + timeout - 1), "11#");
     assert_eq!(r.received_dtmf(now + timeout), "");
+}
+
+#[test]
+fn dtmf_validated_edge_accepts_real_hardware_events_without_bypassing_css() {
+    let (mut r, mut now) = dtmf_ready();
+    let mut run = |audio, raw_tone, reg0c, code, cause, drop_after, expected: &str| {
+        now += 1;
+        r.tick(now, false).unwrap();
+        r.io.words[0x0c] = reg0c;
+        r.io.words[0x0b] = code;
+        r.io.pending_irq_cause = cause;
+        r.io.drop_carrier_on_ack = drop_after;
+        r.observe_dtmf(audio, raw_tone).unwrap();
+        assert_eq!(r.received_dtmf(now), expected);
+    };
+    let unlocked = Audio { squelch: 0, ..audio() };
+    let monitor = Audio { monitor: true, ..audio() };
+    let dtmf = dtmf_rx::DTMF_IRQ;
+    run(audio(), 0, 1, 0x1700, dtmf, false, "");
+    run(unlocked, 0, 1, 0x0700, dtmf, false, "");
+    run(unlocked, 0, 1, 0x1700, 0x0040, false, "");
+    run(unlocked, 0, 1, 0x1700, dtmf, false, "7");
+    run(monitor, 0, 1, 0x1700, dtmf, false, "77");
+    run(monitor, 0x1302, 1, 0x1800, dtmf, false, "77");
+    run(audio(), 0x1302, 3, 0x1800, dtmf, true, "77");
+    run(audio(), 0x1302, 0x0403, 0x1e00, dtmf, true, "77*");
 }
 
 #[test]

@@ -61,6 +61,12 @@ impl Scanner {
         now: u32,
     ) -> Result<Action, UiError<N, L>> {
         let view = app.view_ref();
+        // Software-open audio is not evidence of a station. Do not tune or
+        // pause the scheduler on the first channel under MON or SQL=0.
+        if view.squelch == 0 || app.radio_view().monitor {
+            app.reject_radio_request(Request::StartScan)?;
+            return Ok(Action::None);
+        }
         self.zone_order = app
             .scan_zone_priority()
             .map(|priority| scan::ZoneOrder::new(priority, view.channel));

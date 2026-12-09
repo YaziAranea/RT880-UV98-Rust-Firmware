@@ -548,7 +548,7 @@ fn incoming_name_interrupts_pending_paint_and_yields_to_tx_badge() {
     };
     app.set_radio_view(received).unwrap();
     assert_eq!(app.render_radio, received);
-    let (popup_first, _) = render::NAME_POPUP_PRIORITY_ROWS;
+    let (popup_first, _) = render::home_caller_rows(Slot::B);
     assert_eq!(app.render_step(4).unwrap().rows, 4);
     assert_eq!(
         windows.borrow().last(),

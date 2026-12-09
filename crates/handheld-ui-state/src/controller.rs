@@ -298,6 +298,7 @@ pub enum Setting {
     NameRoger,
     MicrophoneGain,
     TxTimeout,
+    Squelch,
 }
 
 impl Setting {
@@ -308,6 +309,8 @@ impl Setting {
     pub const fn choice_count(self) -> u8 {
         if matches!(self, Self::MicrophoneGain) {
             32
+        } else if matches!(self, Self::Squelch) {
+            11
         } else if matches!(self, Self::GpsBaud) {
             10
         } else if matches!(self, Self::BandPreset) {
@@ -372,10 +375,11 @@ pub enum MenuItem {
     AprsRx,
     ScanRange,
     ScanJournal,
+    Squelch,
 }
 
 /// Full catalog for tooling. The visible menu uses `menu_entries`.
-pub const MENU_ITEMS: [MenuItem; 40] = [
+pub const MENU_ITEMS: [MenuItem; 41] = [
     MenuItem::Mode,
     MenuItem::Modulation,
     MenuItem::Channels,
@@ -416,6 +420,7 @@ pub const MENU_ITEMS: [MenuItem; 40] = [
     MenuItem::AprsRx,
     MenuItem::ScanRange,
     MenuItem::ScanJournal,
+    MenuItem::Squelch,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -425,7 +430,7 @@ pub enum MenuGroup {
     Scanning,
     Keys,
     System,
-    Navigation,
+    Transmit,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuEntry {
@@ -433,69 +438,70 @@ pub enum MenuEntry {
     Group(MenuGroup),
 }
 
+#[inline(never)]
 pub const fn menu_entries(group: Option<MenuGroup>) -> &'static [MenuEntry] {
     use MenuEntry::{Group, Item};
     match group {
         None => &[
-            Item(MenuItem::Modulation),
+            Item(MenuItem::Squelch),
             Group(MenuGroup::Mode),
             Group(MenuGroup::Receive),
+            Group(MenuGroup::Transmit),
             Group(MenuGroup::Scanning),
             Group(MenuGroup::Keys),
             Group(MenuGroup::System),
-            Group(MenuGroup::Navigation),
         ],
         Some(MenuGroup::Mode) => &[
+            Item(MenuItem::Channels),
+            Item(MenuItem::Mode),
+            Item(MenuItem::Step),
+            Item(MenuItem::Zones),
+            Item(MenuItem::ActiveSlot),
             Item(MenuItem::BandPreset),
             Item(MenuItem::Cb),
-            Item(MenuItem::Mode),
-            Item(MenuItem::ActiveSlot),
-            Item(MenuItem::Channels),
-            Item(MenuItem::Zones),
             Item(MenuItem::ChannelDetails),
+            Item(MenuItem::Reverse),
         ],
         Some(MenuGroup::Receive) => &[
             Item(MenuItem::Modulation),
             Item(MenuItem::Monitor),
+            Item(MenuItem::RxToneSearch),
+            Item(MenuItem::Shortwave),
+        ],
+        Some(MenuGroup::Transmit) => &[
             Item(MenuItem::Power),
-            Item(MenuItem::Reverse),
-            Item(MenuItem::Step),
             Item(MenuItem::Shift),
             Item(MenuItem::TxTone),
+            Item(MenuItem::TxTimeout),
+            Item(MenuItem::MicrophoneGain),
+            Item(MenuItem::Dtmf),
+            Item(MenuItem::DtmfMemory),
+            Item(MenuItem::Mdc),
+            Item(MenuItem::RadioName),
+            Item(MenuItem::NameRoger),
         ],
         Some(MenuGroup::Scanning) => &[
             Item(MenuItem::Scan),
             Item(MenuItem::Spectrum),
-            Item(MenuItem::Shortwave),
-            Item(MenuItem::ScanPriority),
-            Item(MenuItem::RxToneSearch),
             Item(MenuItem::ScanRange),
             Item(MenuItem::ScanJournal),
+            Item(MenuItem::ScanPriority),
         ],
         Some(MenuGroup::Keys) => &[
             Item(MenuItem::Shortcuts),
             Item(MenuItem::SideKeys),
             Item(MenuItem::TopKey),
             Item(MenuItem::BottomKey),
-            Item(MenuItem::DtmfMemory),
-            Item(MenuItem::TxTimeout),
         ],
-        Some(MenuGroup::Navigation) => &[
+        Some(MenuGroup::System) => &[
             Item(MenuItem::Gps),
             Item(MenuItem::GpsEnable),
             Item(MenuItem::GpsBaud),
             Item(MenuItem::Aprs),
             Item(MenuItem::AprsRx),
-            Item(MenuItem::Mdc),
-        ],
-        Some(MenuGroup::System) => &[
             Item(MenuItem::DisplayLight),
             Item(MenuItem::KeyLight),
             Item(MenuItem::About),
-            Item(MenuItem::Dtmf),
-            Item(MenuItem::RadioName),
-            Item(MenuItem::NameRoger),
-            Item(MenuItem::MicrophoneGain),
         ],
     }
 }
@@ -508,7 +514,7 @@ const MENU_LOCATIONS: [(Option<MenuGroup>, u8); MENU_ITEMS.len()] = {
         Some(MenuGroup::Scanning),
         Some(MenuGroup::Keys),
         Some(MenuGroup::System),
-        Some(MenuGroup::Navigation),
+        Some(MenuGroup::Transmit),
     ];
     let mut locations = [(None, u8::MAX); MENU_ITEMS.len()];
     let mut group_index = 0;
@@ -519,9 +525,8 @@ const MENU_LOCATIONS: [(Option<MenuGroup>, u8); MENU_ITEMS.len()] = {
         while index < entries.len() {
             if let MenuEntry::Item(item) = entries[index] {
                 let slot = item as usize;
-                if locations[slot].1 == u8::MAX {
-                    locations[slot] = (group, index as u8);
-                }
+                assert!(locations[slot].1 == u8::MAX, "duplicate menu item");
+                locations[slot] = (group, index as u8);
             }
             index += 1;
         }
@@ -538,7 +543,7 @@ const MENU_LOCATIONS: [(Option<MenuGroup>, u8); MENU_ITEMS.len()] = {
     locations
 };
 
-/// Stable path for simulations/CPS. FM/AM uses its direct root entry.
+/// Return the unique physical menu path for simulations and CPS.
 pub fn menu_location(item: MenuItem) -> (Option<MenuGroup>, u8) {
     MENU_LOCATIONS[item as usize]
 }
@@ -656,9 +661,10 @@ pub enum ShortcutAction {
     // ID 17 stays reserved for the optional voice override in every build.
     RxToneSearch = 18,
     TxTone,
+    Squelch = 20,
 }
 
-pub const SHORTCUT_ACTIONS: [ShortcutAction; 19 + cfg!(feature = "voice-keyer") as usize] = [
+pub const SHORTCUT_ACTIONS: [ShortcutAction; 20 + cfg!(feature = "voice-keyer") as usize] = [
     ShortcutAction::None,
     ShortcutAction::Power,
     ShortcutAction::Monitor,
@@ -680,6 +686,7 @@ pub const SHORTCUT_ACTIONS: [ShortcutAction; 19 + cfg!(feature = "voice-keyer") 
     ShortcutAction::VoiceCall,
     ShortcutAction::RxToneSearch,
     ShortcutAction::TxTone,
+    ShortcutAction::Squelch,
 ];
 
 /// Indices 0..8 retain digits 1..9; index 9 is digit 0.
@@ -727,6 +734,7 @@ pub enum Request {
     CycleModulation,
     SetPower(u8),
     SetMonitor(bool),
+    SetSquelch(u8),
     SetModulation {
         am: bool,
     },
@@ -1040,6 +1048,8 @@ pub struct View {
     pub name_roger_enabled: bool,
     /// BK4819 microphone sensitivity code, 0..31. Zero is minimum, not mute.
     pub microphone_gain: u8,
+    /// Last effective ordinary receiver level (0 = open), not the draft.
+    pub squelch: u8,
     pub tx_timeout: TxTimeout,
     pub tx_extended_timeout: Option<ExtendedTxTimeout>,
     pub radio_name_draft: Option<Editor<NAME_BYTES>>,
@@ -1390,6 +1400,7 @@ impl Controller {
                 radio_name: None,
                 name_roger_enabled: false,
                 microphone_gain: 16,
+                squelch: 0,
                 tx_timeout: TxTimeout::default(),
                 tx_extended_timeout: None,
                 radio_name_draft: None,
@@ -1680,6 +1691,12 @@ impl Controller {
         self.radio_am = am;
     }
 
+    /// Seed from the stock profile or acknowledge an accepted RAM override.
+    /// Runtime updates never change an editor draft the operator is moving.
+    pub fn set_radio_squelch(&mut self, level: u8) {
+        self.view.squelch = level.min(10);
+    }
+
     /// Accept only a decoded, non-empty tone for the same source that started
     /// the active search. `None` returns the display to its waiting state.
     pub fn set_rx_tone_search_result(&mut self, result_raw: Option<u16>) -> bool {
@@ -1828,6 +1845,7 @@ impl Controller {
             Setting::Mode => u8::from(self.view.mode == Mode::Vfo),
             Setting::Power => self.radio_power.unwrap_or(0),
             Setting::Monitor => u8::from(self.radio_monitor),
+            Setting::Squelch => self.view.squelch,
             Setting::Modulation => {
                 u8::from(self.selected_cb().map_or(self.radio_am, CbChannel::is_am))
             }
@@ -1937,7 +1955,12 @@ impl Controller {
             }
             Setting::Monitor => {
                 self.queue_request(Request::SetMonitor(selected != 0));
+                if selected != 0 {
+                    self.view.screen = Screen::Home;
+                    return;
+                }
             }
+            Setting::Squelch => self.queue_request(Request::SetSquelch(selected)),
             Setting::Modulation => {
                 if let Some(mut cb) = self.selected_cb() {
                     cb.am = selected != 0;
@@ -1959,10 +1982,18 @@ impl Controller {
             }
             Setting::ActiveSlot => self.switch_slot(if selected == 0 { Slot::A } else { Slot::B }),
             Setting::Scan => {
-                if selected == 0 && self.view.scan.accepts_cursor() {
-                    self.request_scan_stop();
-                } else if selected != 0 && self.view.scan == ScanState::Stopped {
-                    self.toggle_scan(bitmap);
+                if selected == 0 {
+                    if self.view.scan.accepts_cursor() {
+                        self.request_scan_stop();
+                    }
+                } else {
+                    if self.view.scan == ScanState::Stopped {
+                        self.toggle_scan(bitmap);
+                    }
+                    if self.view.scan.accepts_cursor() {
+                        self.view.screen = Screen::Home;
+                        return;
+                    }
                 }
             }
             Setting::ScanPriority => {
@@ -3380,6 +3411,7 @@ impl Controller {
             ShortcutAction::VoiceCall => {}
             ShortcutAction::Power => self.queue_request(Request::CyclePower),
             ShortcutAction::Monitor => self.queue_request(Request::ToggleMonitor),
+            ShortcutAction::Squelch => self.open_setting(Setting::Squelch),
             ShortcutAction::Modulation => {
                 if let Some(mut cb) = self.selected_cb() {
                     cb.am = !cb.am;
@@ -4169,6 +4201,7 @@ impl Controller {
                     MenuItem::Shortcuts => self.view.screen = Screen::Shortcuts,
                     MenuItem::Power => self.open_setting(Setting::Power),
                     MenuItem::Monitor => self.open_setting(Setting::Monitor),
+                    MenuItem::Squelch => self.open_setting(Setting::Squelch),
                     MenuItem::Modulation => self.open_setting(Setting::Modulation),
                     MenuItem::Zones => self.open_zones(),
                     MenuItem::ActiveSlot => self.open_setting(Setting::ActiveSlot),
@@ -4759,6 +4792,11 @@ mod tests {
 
     fn choose_menu(ui: &mut Controller, item: MenuItem, bitmap: &[u8; 128]) -> Change {
         ui.handle(InputEvent::Hold(Key::Exit), bitmap);
+        choose_menu_from_home(ui, item, bitmap)
+    }
+
+    fn choose_menu_from_home(ui: &mut Controller, item: MenuItem, bitmap: &[u8; 128]) -> Change {
+        assert_eq!(ui.view.screen, Screen::Home);
         press(ui, Key::Menu, bitmap);
         let (group, index) = menu_location(item);
         if let Some(group) = group {
@@ -5113,13 +5151,59 @@ mod tests {
     }
 
     #[test]
+    fn field_menu_cold_boot_and_submenu_exit_find_sql_and_fm_am() {
+        let bitmap = catalog(&[0]);
+        let mut ui = Controller::new(&bitmap, DEFAULT_FREQUENCY_10HZ);
+        ui.set_radio_squelch(5);
+        let original = ui.positions();
+        assert_eq!(press(&mut ui, Key::Menu, &bitmap).request, None);
+        assert_eq!(press(&mut ui, Key::Menu, &bitmap).request, None);
+        assert_eq!(
+            (ui.view.setting, ui.view.setting_index),
+            (Some(Setting::Squelch), 5)
+        );
+        assert_eq!(press(&mut ui, Key::Exit, &bitmap).request, None);
+        assert_eq!((ui.view.menu_group, ui.view.menu_index), (None, 0));
+        for _ in 0..2 {
+            assert_eq!(press(&mut ui, Key::Down, &bitmap).request, None);
+        }
+        assert_eq!(press(&mut ui, Key::Menu, &bitmap).request, None);
+        assert_eq!(
+            (ui.view.menu_group, ui.view.menu_index),
+            (Some(MenuGroup::Receive), 0)
+        );
+        assert_eq!(press(&mut ui, Key::Menu, &bitmap).request, None);
+        assert_eq!(ui.view.setting, Some(Setting::Modulation));
+        assert_eq!(press(&mut ui, Key::Down, &bitmap).request, None);
+        assert_eq!(
+            press(&mut ui, Key::Menu, &bitmap).request,
+            Some(Request::SetModulation { am: true })
+        );
+        press(&mut ui, Key::Exit, &bitmap);
+        assert_eq!((ui.view.menu_group, ui.view.menu_index), (None, 2));
+        for _ in 0..2 {
+            press(&mut ui, Key::Up, &bitmap);
+        }
+        assert_eq!(press(&mut ui, Key::Menu, &bitmap).request, None);
+        assert_eq!(
+            (ui.view.setting, ui.view.setting_index),
+            (Some(Setting::Squelch), 5)
+        );
+        assert_eq!(
+            ui.positions(),
+            original,
+            "browsing and requesting RF choices never retune either slot"
+        );
+    }
+
+    #[test]
     fn tx_timeout_defaults_to_thirty_and_commits_only_on_menu() {
         let bitmap = catalog(&[0]);
         let mut ui = Controller::new(&bitmap, DEFAULT_FREQUENCY_10HZ);
         assert_eq!(ui.view.tx_timeout, TxTimeout::Seconds30);
         assert_eq!(
             menu_location(MenuItem::TxTimeout),
-            (Some(MenuGroup::Keys), 5)
+            (Some(MenuGroup::Transmit), 3)
         );
         assert_eq!(
             choose_menu(&mut ui, MenuItem::TxTimeout, &bitmap).request,
@@ -5225,6 +5309,89 @@ mod tests {
         assert_eq!(ui.view.microphone_gain, 0);
         ui.apply_microphone_gain(255);
         assert_eq!(ui.view.microphone_gain, 0);
+    }
+
+    #[test]
+    fn squelch_menu_keeps_draft_separate_and_applies_only_on_confirm() {
+        let bitmap = catalog(&[0]);
+        let mut ui = Controller::new(&bitmap, DEFAULT_FREQUENCY_10HZ);
+        assert_eq!(menu_location(MenuItem::Squelch), (None, 0));
+        assert_eq!(Setting::Squelch.choice_count(), 11);
+        ui.set_radio_squelch(10);
+        let before = ui.menu_preferences([0, 0]);
+        assert_eq!(
+            choose_menu(&mut ui, MenuItem::Squelch, &bitmap).request,
+            None
+        );
+        assert_eq!(
+            (ui.view.setting, ui.view.setting_index),
+            (Some(Setting::Squelch), 10)
+        );
+        assert_eq!(press(&mut ui, Key::Down, &bitmap).request, None);
+        assert_eq!((ui.view.squelch, ui.view.setting_index), (10, 0));
+        assert_eq!(press(&mut ui, Key::Exit, &bitmap).request, None);
+        assert_eq!((ui.view.screen, ui.view.squelch), (Screen::Menu, 10));
+
+        press(&mut ui, Key::Menu, &bitmap);
+        assert_eq!(press(&mut ui, Key::Down, &bitmap).request, None);
+        ui.set_radio_squelch(7);
+        assert_eq!((ui.view.squelch, ui.view.setting_index), (7, 0));
+        assert_eq!(
+            press(&mut ui, Key::Menu, &bitmap).request,
+            Some(Request::SetSquelch(0))
+        );
+        assert_eq!((ui.view.screen, ui.view.squelch), (Screen::Menu, 7));
+        ui.set_radio_squelch(0);
+        assert_eq!(
+            ui.menu_preferences([0, 0]),
+            before,
+            "no SQL level in the journal"
+        );
+        press(&mut ui, Key::Menu, &bitmap);
+        assert_eq!(press(&mut ui, Key::Up, &bitmap).request, None);
+        assert_eq!(
+            press(&mut ui, Key::Menu, &bitmap).request,
+            Some(Request::SetSquelch(10))
+        );
+    }
+
+    #[test]
+    fn squelch_assigns_a_long_digit_and_round_trips_the_stable_action_id() {
+        let bitmap = catalog(&[0]);
+        let mut ui = Controller::new(&bitmap, DEFAULT_FREQUENCY_10HZ);
+        assert_eq!(ShortcutAction::RxToneSearch as u8, 18);
+        assert_eq!(ShortcutAction::TxTone as u8, 19);
+        assert_eq!(ShortcutAction::Squelch as u8, 20);
+        choose_menu(&mut ui, MenuItem::Shortcuts, &bitmap);
+        press(&mut ui, Key::Digit2, &bitmap);
+        for _ in 0..SHORTCUT_ACTIONS.len() {
+            if SHORTCUT_ACTIONS[ui.view.binding_action_index as usize] == ShortcutAction::Squelch {
+                break;
+            }
+            press(&mut ui, Key::Down, &bitmap);
+        }
+        press(&mut ui, Key::Menu, &bitmap);
+        let bytes = ui.menu_preferences([0, 0]);
+        let mut ui = Controller::new(&bitmap, DEFAULT_FREQUENCY_10HZ);
+        assert!(ui.restore_menu_preferences(&bytes).is_some());
+        assert_eq!(ui.binding(2), Some(ShortcutAction::Squelch));
+        ui.set_radio_squelch(4);
+        let hold = InputEvent::Hold(Key::Digit2);
+        assert_eq!(ui.handle(hold, &bitmap).request, None);
+        assert_eq!(
+            (ui.view.screen, ui.view.setting_index),
+            (Screen::Setting, 4)
+        );
+        assert_eq!(ui.view.entry, None);
+        assert_eq!(press(&mut ui, Key::Exit, &bitmap).request, None);
+        assert_eq!(ui.view.screen, Screen::Home);
+        assert_eq!(ui.handle(hold, &bitmap).request, None);
+        press(&mut ui, Key::Down, &bitmap);
+        assert_eq!(
+            press(&mut ui, Key::Menu, &bitmap).request,
+            Some(Request::SetSquelch(5))
+        );
+        assert_eq!(ui.view.screen, Screen::Home);
     }
 
     #[test]
@@ -5717,12 +5884,20 @@ mod tests {
     #[test]
     fn categories_retain_every_item_and_exit_returns_through_the_selected_parent() {
         let bitmap = catalog(&[0]);
-        assert_eq!(menu_entries(None)[0], MenuEntry::Item(MenuItem::Modulation));
+        assert_eq!(menu_entries(None)[0], MenuEntry::Item(MenuItem::Squelch));
+        assert_eq!(
+            menu_entries(None).len(),
+            7,
+            "all root entries fit on one LCD page"
+        );
         for &item in &MENU_ITEMS {
             let mut ui = Controller::new(&bitmap, DEFAULT_FREQUENCY_10HZ);
             let original = ui.context(Slot::A);
             let (group, index) = menu_location(item);
-            assert!(menu_entries(group).len() <= 7);
+            assert!(
+                menu_entries(group).len() <= 14,
+                "a category takes at most two pages"
+            );
             choose_menu(&mut ui, item, &bitmap);
             assert_eq!(ui.context(Slot::A), original);
             assert_ne!(ui.view.screen, Screen::Menu);
@@ -6255,7 +6430,11 @@ mod tests {
                 ShortcutAction::VoiceCall,
             );
         }
-        for action in [ShortcutAction::RxToneSearch, ShortcutAction::TxTone] {
+        for action in [
+            ShortcutAction::RxToneSearch,
+            ShortcutAction::TxTone,
+            ShortcutAction::Squelch,
+        ] {
             press(&mut ui, Key::Down, &bitmap);
             assert_eq!(
                 SHORTCUT_ACTIONS[ui.view.binding_action_index as usize],
@@ -6792,13 +6971,14 @@ mod tests {
         assert_eq!(
             menu_entries(Some(MenuGroup::System)),
             &[
+                Item(MenuItem::Gps),
+                Item(MenuItem::GpsEnable),
+                Item(MenuItem::GpsBaud),
+                Item(MenuItem::Aprs),
+                Item(MenuItem::AprsRx),
                 Item(MenuItem::DisplayLight),
                 Item(MenuItem::KeyLight),
                 Item(MenuItem::About),
-                Item(MenuItem::Dtmf),
-                Item(MenuItem::RadioName),
-                Item(MenuItem::NameRoger),
-                Item(MenuItem::MicrophoneGain),
             ]
         );
     }
@@ -6905,13 +7085,15 @@ mod tests {
             press(&mut ui, Key::Menu, &bitmap).request,
             Some(Request::StartScan)
         );
+        assert_eq!(ui.view.screen, Screen::Home);
         assert!(ui.acknowledge_scan_started());
-        assert_eq!(ui.view.screen, Screen::Menu);
-        assert_eq!(press(&mut ui, Key::Down, &bitmap).request, None); // Browse Shortcuts.
-        assert_eq!(press(&mut ui, Key::Up, &bitmap).request, None);
-        assert_eq!(press(&mut ui, Key::Menu, &bitmap).request, None);
+        assert_eq!(
+            choose_menu_from_home(&mut ui, MenuItem::Scan, &bitmap).request,
+            None
+        );
         assert_eq!(ui.view.setting_index, 1);
         assert_eq!(press(&mut ui, Key::Up, &bitmap).request, None);
+        assert_eq!(ui.view.scan, ScanState::Running);
         let cancel = press(&mut ui, Key::Exit, &bitmap);
         assert_eq!(cancel.request, Some(Request::StopScan));
         assert!(cancel.cancel_temporary);
@@ -6924,11 +7106,13 @@ mod tests {
             press(&mut ui, Key::Menu, &bitmap).request,
             Some(Request::StartScan)
         );
+        assert_eq!(ui.view.screen, Screen::Home);
         assert!(ui.acknowledge_scan_started());
-        press(&mut ui, Key::Menu, &bitmap);
+        choose_menu_from_home(&mut ui, MenuItem::Scan, &bitmap);
         assert_eq!(ui.view.setting_index, 1);
         assert_eq!(press(&mut ui, Key::Menu, &bitmap).request, None); // Already running.
-        press(&mut ui, Key::Menu, &bitmap);
+        assert_eq!(ui.view.screen, Screen::Home);
+        choose_menu_from_home(&mut ui, MenuItem::Scan, &bitmap);
         press(&mut ui, Key::Up, &bitmap);
         assert_eq!(
             press(&mut ui, Key::Menu, &bitmap).request,
@@ -6936,8 +7120,43 @@ mod tests {
         );
         press(&mut ui, Key::Menu, &bitmap);
         assert_eq!(press(&mut ui, Key::Menu, &bitmap).request, None); // Stop already pending.
+        assert_eq!(ui.view.screen, Screen::Menu);
         ui.acknowledge_scan_stopped();
         assert_eq!(ui.view.scan, ScanState::Stopped);
+    }
+
+    #[test]
+    fn unavailable_scan_and_monitor_off_keep_the_menu_context() {
+        let bitmap = [0; 128];
+        let mut ui = Controller::new(&bitmap, DEFAULT_FREQUENCY_10HZ);
+        ui.view.mode = Mode::Channel;
+        choose_menu(&mut ui, MenuItem::Scan, &bitmap);
+        press(&mut ui, Key::Down, &bitmap);
+        assert_eq!(press(&mut ui, Key::Menu, &bitmap).request, None);
+        assert_eq!(
+            (ui.view.screen, ui.view.notice, ui.view.scan),
+            (Screen::Menu, Notice::NoChannels, ScanState::Stopped)
+        );
+
+        choose_menu(&mut ui, MenuItem::Monitor, &bitmap);
+        press(&mut ui, Key::Down, &bitmap);
+        let monitor = press(&mut ui, Key::Menu, &bitmap);
+        assert_eq!(monitor.request, Some(Request::SetMonitor(true)));
+        assert!(!monitor.cancel_temporary);
+        assert_eq!(ui.view.screen, Screen::Home);
+        assert!(
+            !ui.radio_monitor,
+            "the runtime has not acknowledged Monitor On"
+        );
+        ui.set_radio_choices(None, true, false);
+        choose_menu_from_home(&mut ui, MenuItem::Monitor, &bitmap);
+        assert_eq!(ui.view.setting_index, 1);
+        press(&mut ui, Key::Up, &bitmap);
+        assert_eq!(
+            press(&mut ui, Key::Menu, &bitmap).request,
+            Some(Request::SetMonitor(false))
+        );
+        assert_eq!(ui.view.screen, Screen::Menu);
     }
 
     #[test]
@@ -7098,7 +7317,6 @@ mod tests {
     fn lighting_choices_are_global_drafts_and_only_runtime_ack_changes_confirmed_modes() {
         let bitmap = catalog(&[0, 2]);
         let mut ui = Controller::new(&bitmap, DEFAULT_FREQUENCY_10HZ);
-        assert_eq!(menu_entries(None)[0], MenuEntry::Item(MenuItem::Modulation));
         assert_eq!(ui.binding(8), Some(ShortcutAction::Keys));
         assert_eq!(
             LIGHT_MODES.map(LightMode::timeout_ms),

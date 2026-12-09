@@ -467,8 +467,8 @@ mod tests {
         assert_eq!(pane.voice.config, Some(stored));
         pane.load_image(missing);
         assert!(pane.error);
-        assert_eq!(pane.selected_path.as_ref(), Some(&path));
-        assert_eq!(pane.voice.config, Some(stored));
+        assert!(pane.image.is_none() && pane.selected_path.is_none());
+        assert!(pane.voice.config.is_none());
         pane.load_image(other.clone());
         assert_eq!(pane.selected_path, Some(other));
         assert_eq!(pane.voice.config, Some(stored));

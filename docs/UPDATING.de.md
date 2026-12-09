@@ -10,6 +10,8 @@ Für den Wechsel von R63 auf R64 das Bedienprofil exportieren und die personalis
 
 Das [R64-Komplettpaket für Windows (ZIP)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r64/R64-RT880-UV98.zip) herunterladen und entpacken. `UV98-CPS.exe` starten und `libunwind.dll` im selben Ordner belassen. Das geprüfte vollständige 4-MiB-NOR-Abbild desselben Funkgeräts mit `manifest.json` und die passende Werks-BIN zur Wiederherstellung bereithalten.
 
+**Update auf eine andere Rust-Version?** Der Erstinstallationsassistent in CPS 0.14.2 prüft nur die drei R64-Vorlagen anhand ihrer SHA-256-Werte. Ist Rust bereits installiert und unterstützt die neue Version diese CPS, den Assistenten überspringen. SHA-256 der gewählten RU/EN/DE-Vorlage mit der Prüfsumme des neuen Releases vergleichen und in den Schritten 1–4 dessen BIN statt R64 verwenden. Bedienprofil und vollständige Sicherung müssen von diesem Funkgerät stammen. Die Vorlage nie direkt schreiben: Um Einstellungen zu behalten, die persönliche BIN mit eingebettetem Bedienprofil verwenden. Bei unbestätigter Versions- oder Platinenkompatibilität nicht schreiben.
+
 ## Bedienprofil exportieren und neues Image schreiben
 
 1. Änderungen im Menü abschließen. Zum Speichern der A/B-Positionen das Funkgerät mindestens eine Sekunde auf der Hauptanzeige lassen, ohne Suchlauf, Signalempfang oder Tastendruck.

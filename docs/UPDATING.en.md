@@ -10,6 +10,8 @@ To try R64 from R63, export your settings and write a personalized R64 BIN. Use 
 
 Download and extract the [complete R64 package for Windows (ZIP)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r64/R64-RT880-UV98.zip). Open `UV98-CPS.exe` with `libunwind.dll` beside it. Have your own radio’s verified full 4 MiB NOR snapshot with `manifest.json` and compatible stock recovery BIN ready.
 
+**Updating to a different Rust release?** The first-install wizard in CPS 0.14.2 pins only the three R64 template hashes. If Rust is already installed and the new release supports this CPS, skip the wizard. Check the chosen RU/EN/DE template’s SHA-256 against that release, then follow steps 1–4 below using its BIN instead of R64. The operator profile and full backup must belong to this radio. Never write the raw template: to keep settings, write the personal BIN with the operator profile included. Stop before writing if release or board compatibility is unconfirmed.
+
 ## Export the profile and write the new image
 
 1. Finish any menu edits. To save the A/B positions, leave the radio on the home screen for at least one second with no scanning, incoming signal or key presses.

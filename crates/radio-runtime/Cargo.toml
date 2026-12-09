@@ -6,6 +6,7 @@ publish = false
 
 [features]
 bk-dsb-lab = []
+rx-signaling-trace = []
 rf-profile = []
 rf-thumb = []
 rf-ab = ["rf-profile", "rf-thumb"]

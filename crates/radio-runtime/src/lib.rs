@@ -219,6 +219,10 @@ pub struct Runtime<I: Io> {
     signaling_baseline: Option<(u16, u16)>,
     dtmf_rx: dtmf_rx::Receiver,
     name_rx: radio_name::Receiver,
+    #[cfg(feature = "rx-signaling-trace")]
+    rx_trace: [u8; 8],
+    #[cfg(feature = "rx-signaling-trace")]
+    rx_trace_activity: bool,
     mdc_modem: Option<mdc1200::Modem>,
 }
 
@@ -252,6 +256,10 @@ impl<I: Io> Runtime<I> {
             signaling_baseline: None,
             dtmf_rx: dtmf_rx::Receiver::default(),
             name_rx: radio_name::Receiver::default(),
+            #[cfg(feature = "rx-signaling-trace")]
+            rx_trace: [0; 8],
+            #[cfg(feature = "rx-signaling-trace")]
+            rx_trace_activity: false,
             mdc_modem: None,
         }
     }
@@ -985,6 +993,26 @@ impl<I: Io> Runtime<I> {
         self.signal_at(audio, tone_detected, status)
     }
 
+    /// Diagnostic counts only; no decoded digits, names, or frequencies.
+    #[cfg(feature = "rx-signaling-trace")]
+    pub fn take_rx_signaling_counts(&mut self) -> Option<[u32; 2]> {
+        (self.rx_trace != [0; 8]).then(|| {
+            let [a, b, c, d, e, f, g, h] = core::mem::take(&mut self.rx_trace);
+            [u32::from_le_bytes([a, b, c, d]), u32::from_le_bytes([e, f, g, h])]
+        })
+    }
+
+    #[cfg(feature = "rx-signaling-trace")]
+    pub fn take_rx_signaling_activity(&mut self) -> bool {
+        core::mem::take(&mut self.rx_trace_activity)
+    }
+
+    #[cfg(feature = "rx-signaling-trace")]
+    fn count_rx_signaling(&mut self, index: usize) {
+        self.rx_trace_activity = true;
+        self.rx_trace[index] = self.rx_trace[index].saturating_add(1);
+    }
+
     fn receive_status(
         &mut self,
         capture_dtmf: bool,
@@ -1014,7 +1042,7 @@ impl<I: Io> Runtime<I> {
             } else {
                 0
             };
-            let carrier_before_ack = status & 2 != 0;
+            let status_before_ack = status;
             status = self.read(0x0c)?;
             if dtmf_found {
                 // If another IRQ is already pending, leave its live digit
@@ -1024,14 +1052,25 @@ impl<I: Io> Runtime<I> {
                 } else {
                     flags_after
                 };
+                #[cfg(feature = "rx-signaling-trace")]
+                if flags & 0x1000 != 0 {
+                    self.count_rx_signaling(7);
+                }
                 detected.dtmf = Some(dtmf_rx::Detected {
                     code: ((flags >> 8) & 0xf) as u8,
-                    carrier_before_ack,
+                    status_before_ack,
+                    decoder_valid: flags & 0x1000 != 0,
                 });
             }
             // A new pending IRQ can make the post-ACK flags belong to a
             // newer packet. Neither ambiguous sample qualifies a frame.
             if fsk_finished {
+                #[cfg(feature = "rx-signaling-trace")]
+                if status & 1 != 0 {
+                    self.count_rx_signaling(4); // another pending IRQ
+                } else if flags_before & flags_after & radio_name::CRC_PASS == 0 {
+                    self.count_rx_signaling(3); // CRC snapshot rejected
+                }
                 detected.name_crc =
                     Some(status & 1 == 0 && flags_before & flags_after & radio_name::CRC_PASS != 0);
             }
@@ -1093,11 +1132,38 @@ impl<I: Io> Runtime<I> {
                 if let Some(symbol) = detected.dtmf {
                     // The last digit may arrive just before carrier loss.
                     // Require a fresh carrier sample even if audio was open.
+                    let pre_carrier = symbol.status_before_ack & 2 != 0;
                     let qualified = if status & 2 != 0 {
                         result.audio_open
+                            || (status & 1 != 0
+                                && previously_open
+                                && !audio.monitor
+                                && pre_carrier
+                                // Preserve the qualified carrier's digit when a new
+                                // pending IRQ makes normal audio conservative. Never
+                                // bypass the actual CSS status/loss bits.
+                                && sequence::tone_matches(status & !1, raw_tone))
                     } else {
-                        previously_open && symbol.carrier_before_ack
+                        // Select a real qualification snapshot, never infer
+                        // CSS from the earlier open speaker.
+                        let edge = pre_carrier && (previously_open || symbol.decoder_valid);
+                        (edge
+                            || (symbol.decoder_valid
+                                && (audio.squelch == 0 || audio.monitor)
+                                && result.audio_open))
+                            && sequence::tone_matches(
+                                if edge { symbol.status_before_ack & !1 } else { status },
+                                raw_tone,
+                            )
                     };
+                    #[cfg(feature = "rx-signaling-trace")]
+                    self.count_rx_signaling(if qualified {
+                        0
+                    } else if status & 2 == 0 {
+                        1
+                    } else {
+                        2
+                    });
                     if qualified {
                         self.dtmf_rx.text.push(symbol.code, now);
                     }

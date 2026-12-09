@@ -124,11 +124,24 @@ fn check_stock(path: &Path) -> Result<(), LocalizedText> {
 }
 fn original(path: &Path, lang: Language) -> Result<PreparedImage, LocalizedText> {
     let image = firmware::prepare(path)?;
+    if let Some(actual) = Language::ALL
+        .into_iter()
+        .find(|l| image.sha256 == R64[l.index()])
+    {
+        if actual != lang {
+            return Err(msgf!(
+                "Это шаблон R64 для языка {}. Выбран язык {}. Смените язык или выберите соответствующий BIN.",
+                "This R64 template is for {}. The selected language is {}. Change the language or choose the matching BIN.",
+                "Diese R64-Vorlage ist für {}. Ausgewählt ist {}. Sprache wechseln oder passende BIN wählen.",
+                actual.autonym(), lang.autonym()
+            ));
+        }
+    }
     if image.sha256 != R64[lang.index()] || !image.is_personalization_source() {
         return Err(msg!(
-            "Выберите исходный BIN R64 нужного языка из полного комплекта.",
-            "Choose the original R64 BIN for the selected language from the full kit.",
-            "Die ursprüngliche R64-BIN für die gewählte Sprache aus dem Komplettpaket auswählen."
+            "SHA-256 не совпал с исходным шаблоном R64 выбранного языка. Для другого выпуска используйте его инструкции, не подменяйте BIN в мастере.",
+            "Not the pinned R64 template for this language. Follow the other release’s instructions instead of replacing the wizard BIN.",
+            "Keine geprüfte R64-Vorlage für diese Sprache. Bei einer anderen Version deren Anleitung verwenden, nicht die BIN des Assistenten ersetzen."
         ));
     }
     Ok(image)
@@ -476,9 +489,9 @@ impl Wizard {
             "Is the radio running stock firmware?",
             "Läuft noch die Werksfirmware?"
         ));
-        ui.label(tr!(l,"Этот мастер нужен только для перехода с заводской прошивки. Уже установлена Rust? Закройте мастер и сохраните профиль на вкладке «Прошивка».",
-            "Use this wizard only when switching from stock firmware. Already running Rust? Close the wizard and save your profile on the Firmware tab.",
-            "Nur für den Wechsel von der Werksfirmware. Rust bereits installiert? Assistent schließen und Profil unter Firmware sichern."));
+        ui.label(tr!(l,"Мастер только для первой установки R64 со стока. Если уже установлена Rust, закройте мастер: на вкладке «Прошивка» сохраните профиль и выберите шаблон нужного выпуска и языка.",
+            "This wizard only installs R64 from stock. Already running Rust? Close it, save your profile on the Firmware tab and select the template for the release and language you want.",
+            "Nur für die Erstinstallation von R64 ab Werksfirmware. Rust bereits installiert? Assistent schließen, unter Firmware das Profil sichern und die Vorlage der gewünschten Version und Sprache wählen."));
         ui.colored_label(WARNING,tr!(l,"Название модели не гарантирует совместимость. Сверьте ревизию платы с производителем. Если не уверены, остановитесь. Неверный образ может вывести рацию из строя.",
             "The model name alone is insufficient. Confirm the board revision with the manufacturer. If unsure, stop. An incompatible image can disable the radio.",
             "Die Modellbezeichnung allein reicht nicht. Platinenrevision beim Hersteller prüfen. Im Zweifel abbrechen. Ein falsches Image kann das Gerät unbrauchbar machen."));

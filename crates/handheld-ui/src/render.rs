@@ -25,16 +25,7 @@ use crate::meter::{receive_segments, transmit_segments, SEGMENTS as METER_SEGMEN
 
 #[path = "signaling_popup.rs"]
 mod signaling_popup;
-pub use signaling_popup::{DtmfReception, NameReception};
-pub const NAME_POPUP_PRIORITY_ROWS: (u16, u16) = signaling_popup::ROWS;
-
-pub const fn signaling_rows(screen: Screen) -> Option<(u16, u16)> {
-    match screen {
-        Screen::Home => Some(signaling_popup::ROWS),
-        Screen::Spectrum | Screen::Shortwave | Screen::Crossband => None,
-        _ => Some((28, 48)),
-    }
-}
+pub use signaling_popup::{home_caller_rows, DtmfReception, NameReception};
 
 #[path = "damage.rs"]
 mod damage;
@@ -203,17 +194,27 @@ impl RadioView {
         }
     }
 
-    fn signaling_popup(self) -> Option<signaling_popup::Reception> {
+    fn signaling_popup(&self) -> Option<signaling_popup::Reception<'_>> {
         if self.state != RadioState::Receiving {
             return None;
         }
-        self.radio_name
-            .map(signaling_popup::Reception::Name)
-            .or_else(|| self.visible_dtmf().map(signaling_popup::Reception::Dtmf))
+        match &self.radio_name {
+            Some(name) => Some(signaling_popup::Reception::Name(name)),
+            None => self.dtmf.as_ref().map(signaling_popup::Reception::Dtmf),
+        }
     }
 
-    pub fn signaling_popup_damage(self, previous: Self) -> Option<(u16, u16)> {
-        (self.signaling_popup() != previous.signaling_popup()).then_some(signaling_popup::ROWS)
+    pub fn signaling_changed(&self, previous: &Self) -> bool {
+        self.signaling_popup() != previous.signaling_popup()
+    }
+
+    pub fn signaling_rows(&self, screen: Screen) -> Option<(u16, u16)> {
+        let report = self.signaling_popup()?;
+        match screen {
+            Screen::Home => Some(home_caller_rows(report.slot())),
+            Screen::Spectrum | Screen::Shortwave | Screen::Crossband => None,
+            _ => Some((28, 48)),
+        }
     }
 
     pub fn receiving_slot(self) -> Option<Slot> {
@@ -992,10 +993,6 @@ fn home_header(row: u16, out: &mut Row<'_>, model: &Model<'_>) {
     if let Some(label) = notice_label(model.view.display_notice()) {
         rect(row, out, 0, 17, WIDTH, 10, color::WARNING_BACKGROUND);
         centered(row, out, 18, 1, label, color::WARNING);
-    } else if (signaling_popup::ROWS.0..signaling_popup::ROWS.1).contains(&row) {
-        if let Some(report) = model.radio.signaling_popup() {
-            signaling_popup::paint(row, out, 18, report);
-        }
     }
     if model.view.locked {
         rect(row, out, 146, 1, 20, 16, color::WARNING);
@@ -1070,11 +1067,10 @@ fn radio_banner(row: u16, out: &mut Row<'_>, model: &Model<'_>) {
     };
     rect(row, out, 0, 28, width, 20, background);
     if model.view.screen != Screen::Home
-        && signaling_rows(model.view.screen).is_some()
-        && model.radio.state == RadioState::Receiving
+        && !matches!(model.view.screen, Screen::Spectrum | Screen::Crossband)
     {
         if let Some(report) = model.radio.signaling_popup() {
-            signaling_popup::paint(row, out, 34, report);
+            signaling_popup::paint_compact(row, out, report);
             return;
         }
     }
@@ -2419,6 +2415,13 @@ fn slot_card(row: u16, out: &mut Row<'_>, model: &Model<'_>, slot: Slot) {
         text(row, out, 195, start + 5, 1, label, ink);
     }
     let entry = if active { model.view.entry } else { None };
+    let (caller_start, caller_end) = home_caller_rows(slot);
+    if entry.is_none() && (caller_start..caller_end).contains(&row) {
+        if let Some(report) = model.radio.signaling_popup().filter(|r| r.slot() == slot) {
+            signaling_popup::paint_home(row, out, caller_start, report);
+            return;
+        }
+    }
     let name_y = top + HOME_NAME_Y;
     if (name_y..name_y + 14).contains(&row) {
         let decoded = channel_name(content.name);
@@ -4000,6 +4003,7 @@ mod tests {
             radio_name: None,
             name_roger_enabled: false,
             microphone_gain: 16,
+            squelch: 0,
             tx_timeout: crate::controller::TxTimeout::default(),
             tx_extended_timeout: None,
             radio_name_draft: None,
@@ -4134,6 +4138,50 @@ mod tests {
             shortwave_scope: None,
             spectrum_error: SpectrumError::None,
             lower_side_mapped: false,
+        }
+    }
+
+    #[test]
+    fn field_menu_draws_the_actual_cold_boot_key_path() {
+        use crate::controller::{Controller, DEFAULT_FREQUENCY_10HZ};
+        use crate::input::InputEvent;
+        let bitmap = [0; 128];
+        let target = std::env::var_os("RT880_FIELD_MENU_GALLERY");
+        for (lang, code) in [
+            (Language::Russian, "ru"),
+            (Language::English, "en"),
+            (Language::German, "de"),
+        ] {
+            let mut controller = Controller::new(&bitmap, DEFAULT_FREQUENCY_10HZ);
+            controller.set_radio_squelch(1);
+            let mut m = model(Screen::Home);
+            for step in ["menu", "sql"] {
+                assert!(controller.handle(InputEvent::Short(Key::Menu), &bitmap).request.is_none());
+                m.view = controller.view();
+                m.view.language = lang;
+                assert_eq!(m.view.screen, if step == "menu" { Screen::Menu } else { Screen::Setting });
+                if step == "sql" {
+                    assert_eq!(m.view.setting, Some(Setting::Squelch));
+                    assert_eq!(m.view.setting_index, 1);
+                }
+                if let Some(dir) = &target {
+                    let dir = std::path::PathBuf::from(dir);
+                    std::fs::create_dir_all(&dir).unwrap();
+                    let mut ppm = std::format!("P6\n{WIDTH} {HEIGHT}\n255\n").into_bytes();
+                    for y in 0..HEIGHT {
+                        let mut pixels = [0; WIDTH];
+                        render_row(y, &mut pixels, &m).unwrap();
+                        for p in pixels {
+                            // The portrait panel is in BGR565 order.
+                            let r = ((p & 31) * 255 / 31) as u8;
+                            let g = (((p >> 5) & 63) * 255 / 63) as u8;
+                            let b = (((p >> 11) & 31) * 255 / 31) as u8;
+                            ppm.extend_from_slice(&[r, g, b]);
+                        }
+                    }
+                    std::fs::write(dir.join(std::format!("{code}-{step}.ppm")), ppm).unwrap();
+                }
+            }
         }
     }
 
@@ -4354,6 +4402,51 @@ mod tests {
                 setting_options(Setting::TxTimeout)[2]
             );
             compare_incremental(before, after);
+        }
+    }
+
+    #[test]
+    fn squelch_editor_localizes_and_keeps_confirmed_value_visible_during_edit() {
+        let options = setting_options(Setting::Squelch);
+        assert_eq!(
+            options,
+            &["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
+        );
+        for (language, title) in [
+            (
+                Language::Russian,
+                "SQL / \u{428}\u{423}\u{41c}\u{41e}\u{414}\u{410}\u{412}",
+            ),
+            (Language::English, "SQUELCH (SQL)"),
+            (Language::German, "RAUSCHSPERRE"),
+        ] {
+            for label in [
+                setting_title(Setting::Squelch),
+                menu_label(MenuItem::Squelch),
+                shortcut_label(ShortcutAction::Squelch),
+            ] {
+                assert_eq!(locale::resolve(label, language).as_str(), title);
+                assert!(localized_width(label, 2, language) <= WIDTH - 48);
+            }
+            let mut before = model(Screen::Setting);
+            before.view.language = language;
+            before.view.setting = Some(Setting::Squelch);
+            before.view.squelch = 6;
+            before.view.setting_index = 6;
+            before.radio.state = RadioState::Receiving;
+            let mut after = before;
+            after.view.setting_index = 10;
+            assert_eq!(current_setting_label(&after, Setting::Squelch), "6");
+            compare_incremental(before, after);
+            compare_incremental(after, before);
+            let mut confirmed = after;
+            confirmed.view.squelch = 10;
+            assert_eq!(current_setting_label(&confirmed, Setting::Squelch), "10");
+            assert_eq!(compare_incremental(after, confirmed), WIDTH * 7);
+            let mut off = confirmed;
+            off.radio.state = RadioState::Starting;
+            assert_eq!(current_setting_label(&off, Setting::Squelch), "\x1f0B6");
+            compare_radio_incremental(confirmed, off);
         }
     }
 
@@ -4725,10 +4818,11 @@ mod tests {
         Screen::Shortwave,
     ];
 
-    const ALL_GROUPS: [Option<MenuGroup>; 6] = [
+    const ALL_GROUPS: [Option<MenuGroup>; 7] = [
         None,
         Some(MenuGroup::Mode),
         Some(MenuGroup::Receive),
+        Some(MenuGroup::Transmit),
         Some(MenuGroup::Scanning),
         Some(MenuGroup::Keys),
         Some(MenuGroup::System),
@@ -5916,7 +6010,8 @@ mod tests {
             for y in 0..HEIGHT {
                 render_row(y, &mut before, &reference).unwrap();
                 render_row(y, &mut after, &shown).unwrap();
-                if !((17..27).contains(&y) && tag != "warning") {
+                let (first, end) = home_caller_rows(Slot::B);
+                if !(first..end).contains(&y) {
                     assert_eq!(
                         before, after,
                         "{tag} altered the frequency, meter, or battery on row {y}"
@@ -5928,6 +6023,14 @@ mod tests {
         if let Some(output) = env::var_os("RT880_HOME_GALLERY") {
             let output = std::path::PathBuf::from(output);
             fs::create_dir_all(&output).unwrap();
+            let mut callsign = rx;
+            let payload = *b"R9OMS\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff";
+            callsign.radio.radio_name = Some(NameReception::new(
+                Slot::B,
+                uv98_signaling::radio_name::RadioName::from_payload(payload).unwrap(),
+            ));
+            let mut keys = rx;
+            keys.radio.dtmf = DtmfReception::new(Slot::A, "*007#");
             for (label, model) in [
                 ("01-idle-ru-long-name", idle),
                 ("02-focus-a-rx-b", rx),
@@ -5935,6 +6038,8 @@ mod tests {
                 ("04-name-b", name),
                 ("05-simulated-tx-b", tx),
                 ("06-low-battery-and-warning", warning),
+                ("07-callsign-b", callsign),
+                ("08-dtmf-a", keys),
             ] {
                 let mut ppm = std::format!("P6\n{WIDTH} {HEIGHT}\n255\n").into_bytes();
                 for y in 0..HEIGHT {
@@ -5970,6 +6075,66 @@ mod tests {
     }
 
     #[test]
+    fn large_home_caller_glyphs_are_complete_in_every_locale_on_each_slot() {
+        use uv98_signaling::radio_name::RadioName;
+        for (language, name_label) in [
+            (
+                Language::Russian,
+                "\u{418}\u{41c}\u{42f} \u{41f}\u{420}\u{418}\u{41d}\u{42f}\u{422}\u{41e}",
+            ),
+            (Language::English, "NAME RECEIVED"),
+            (Language::German, "NAME EMPFANGEN"),
+        ] {
+            for (slot, suffix) in [(Slot::A, "A"), (Slot::B, "B")] {
+                let (start, end) = home_caller_rows(slot);
+                assert_eq!(end, home_frequency_rows(slot).0);
+                // A full-width long ID is still twice the old status-strip
+                // size. Short callsigns and keypad sequences get 3x.
+                for (is_name, value, scale) in [
+                    (true, "R9OMS", 3),
+                    (true, "ABCDEFGHIJKLMNOP", 2),
+                    (false, "*007#", 3),
+                    (false, "1234567890ABCD*#", 2),
+                ] {
+                    let mut received = model(Screen::Home);
+                    received.view.language = language;
+                    received.radio.state = RadioState::Receiving;
+                    if is_name {
+                        let mut payload = [0xff; 16];
+                        payload[..value.len()].copy_from_slice(value.as_bytes());
+                        received.radio.radio_name = Some(NameReception::new(
+                            slot,
+                            RadioName::from_payload(payload).unwrap(),
+                        ));
+                    } else {
+                        received.radio.dtmf = DtmfReception::new(slot, value);
+                    }
+                    let caption =
+                        std::format!("{} {suffix}", if is_name { name_label } else { "DTMF" });
+                    let mut rendered = [0; WIDTH];
+                    let mut expected = [0; WIDTH];
+                    for y in start..end {
+                        render_row(y, &mut rendered, &received).unwrap();
+                        expected.fill(color::PANEL);
+                        let mut out = Row {
+                            pixels: &mut expected,
+                            language,
+                        };
+                        raw_text(y, &mut out, 18, start, 1, &caption, color::ACCENT);
+                        let value_y = if scale == 3 { start + 7 } else { start + 10 };
+                        raw_text(y, &mut out, 18, value_y, scale, value, color::RX_OUTLINE);
+                        assert_eq!(
+                            &rendered[18..228],
+                            &expected[18..228],
+                            "{language:?} {value} {suffix} row {y}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn name_popup_updates_only_its_rows_and_yields_to_tx() {
         use uv98_signaling::radio_name::RadioName;
 
@@ -5979,12 +6144,14 @@ mod tests {
         let name = RadioName::from_payload(*b"QRST UVWXYZ 0123").unwrap();
         let mut shown = dtmf;
         shown.radio.radio_name = Some(NameReception::new(Slot::B, name));
-        assert_eq!(compare_radio_incremental(dtmf, shown), WIDTH * 10);
+        let (first, end) = home_caller_rows(Slot::B);
+        let one_card = WIDTH * usize::from(end - first);
+        assert_eq!(compare_radio_incremental(dtmf, shown), one_card * 2);
 
         let mut changed_slot = shown;
         changed_slot.radio.radio_name = Some(NameReception::new(Slot::A, name));
-        assert_eq!(compare_radio_incremental(shown, changed_slot), WIDTH * 10);
-        assert_eq!(compare_radio_incremental(changed_slot, dtmf), WIDTH * 10);
+        assert_eq!(compare_radio_incremental(shown, changed_slot), one_card * 2);
+        assert_eq!(compare_radio_incremental(changed_slot, dtmf), one_card);
 
         let mut tx = shown;
         tx.radio.state = RadioState::Transmitting;
@@ -5996,12 +6163,12 @@ mod tests {
     #[test]
     fn dtmf_popup_changes_and_tx_removal_match_a_complete_frame() {
         for screen in [Screen::Home, Screen::Menu, Screen::Keys] {
-            let (top, bottom) = signaling_rows(screen).unwrap();
-            let expected_pixels = WIDTH * usize::from(bottom - top);
             let mut before = model(screen);
             before.radio.state = RadioState::Receiving;
             let mut shown = before;
             shown.radio.dtmf = DtmfReception::new(Slot::B, "0011ABCD*#");
+            let (top, bottom) = shown.radio.signaling_rows(screen).unwrap();
+            let expected_pixels = WIDTH * usize::from(bottom - top);
             assert_eq!(compare_radio_incremental(before, shown), expected_pixels);
             let mut changed = shown;
             changed.radio.dtmf = DtmfReception::new(Slot::B, "0011ABCD*#22");
@@ -6133,12 +6300,17 @@ mod tests {
     }
 
     #[test]
-    fn menu_groups_keep_cursor_updates_small_and_fm_am_direct() {
-        assert_eq!(menu_entries(None)[0], MenuEntry::Item(MenuItem::Modulation));
+    fn menu_groups_keep_cursor_updates_small_and_sql_direct() {
+        assert_eq!(menu_entries(None)[0], MenuEntry::Item(MenuItem::Squelch));
+        assert_eq!(
+            menu_entries(Some(MenuGroup::Receive))[0],
+            MenuEntry::Item(MenuItem::Modulation)
+        );
         for group in [
             None,
             Some(MenuGroup::Mode),
             Some(MenuGroup::Receive),
+            Some(MenuGroup::Transmit),
             Some(MenuGroup::Scanning),
             Some(MenuGroup::Keys),
             Some(MenuGroup::System),
@@ -6368,7 +6540,7 @@ mod tests {
 
     #[test]
     fn shift_editor_previews_the_active_b_draft_before_commit() {
-        use crate::controller::Controller;
+        use crate::controller::{menu_location, Controller};
         use crate::input::InputEvent;
 
         let bitmap = [0; 128];
@@ -6379,11 +6551,14 @@ mod tests {
             controller.view()
         };
         press(Key::Up);
-        press(Key::Menu);
-        press(Key::Down);
-        press(Key::Down);
-        press(Key::Menu);
-        for _ in 0..5 {
+        let (group, index) = menu_location(MenuItem::Shift);
+        let group = group.unwrap();
+        let mut menu = press(Key::Menu);
+        while menu_entries(None)[usize::from(menu.menu_index)] != MenuEntry::Group(group) {
+            menu = press(Key::Down);
+        }
+        assert_eq!(press(Key::Menu).menu_group, Some(group));
+        for _ in 0..index {
             press(Key::Down);
         }
         let simplex = press(Key::Menu);
@@ -6495,6 +6670,22 @@ mod tests {
     }
 
     #[test]
+    fn scanning_group_label_names_both_tools_and_leaves_room_for_the_arrow() {
+        for (language, title) in [
+            (
+                Language::Russian,
+                "\u{421}\u{41a}\u{410}\u{41d} / \u{421}\u{41f}\u{415}\u{41a}\u{422}\u{420}",
+            ),
+            (Language::English, "SCAN/SPECTRUM"),
+            (Language::German, "SCAN/SPEKTRUM"),
+        ] {
+            let label = menu_group_label(MenuGroup::Scanning);
+            assert_eq!(locale::resolve(label, language).as_str(), title);
+            assert!(localized_width(label, 2, language) <= 170);
+        }
+    }
+
+    #[test]
     fn languages_redraw_the_complete_screen_and_keep_menu_labels_inside_the_panel() {
         for language in [Language::Russian, Language::English, Language::German] {
             for item in MENU_ITEMS {
@@ -6508,6 +6699,7 @@ mod tests {
             for group in [
                 MenuGroup::Mode,
                 MenuGroup::Receive,
+                MenuGroup::Transmit,
                 MenuGroup::Scanning,
                 MenuGroup::Keys,
                 MenuGroup::System,
@@ -6550,6 +6742,7 @@ mod tests {
         for group in [
             MenuGroup::Mode,
             MenuGroup::Receive,
+            MenuGroup::Transmit,
             MenuGroup::Scanning,
             MenuGroup::Keys,
             MenuGroup::System,

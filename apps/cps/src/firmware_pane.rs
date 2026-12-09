@@ -126,22 +126,26 @@ impl FirmwarePane {
             self.message = Self::voice_draft_notice();
             return;
         }
+        // A rejected replacement must not silently leave the old BIN armed
+        // or eligible for a new write. Unsaved voice edits are handled above.
+        self.selected_path = None;
+        self.image = None;
+        self.voice = Default::default();
+        self.finished = false;
+        self.progress = None;
+        self.session_dir = None;
+        self.log.clear();
         match firmware::prepare(&path) {
-            Ok(image) => {
-                self.finished = false;
-                self.progress = None;
-                self.session_dir = None;
-                self.log.clear();
-                self.set_prepared(image);
-            }
+            Ok(image) => self.set_prepared(image),
             Err(error) => {
                 self.error = true;
                 self.message = LocalizedText::from_fn(|lang| {
                     trf!(
                         lang,
-                        "Образ не допущен к записи: {error}",
-                        "Image rejected for writing: {error}",
-                        "Image wurde zum Schreiben abgelehnt: {error}",
+                        "Не выбран ни один BIN. Не удалось открыть {path}: {error}",
+                        "No BIN selected. Could not load {path}: {error}",
+                        "Keine BIN ausgewählt. {path} konnte nicht geladen werden: {error}",
+                        path = path.display(),
                         error = error.as_str(lang)
                     )
                 });
@@ -230,6 +234,20 @@ impl FirmwarePane {
     ) -> bool {
         let lang = self.language;
         self.armed = false;
+        if let Some(profile) = &operator {
+            let check = profile.edits().and_then(|edits| {
+                if edits.has_squelch_key() && !source.supports_squelch_shortcut() {
+                    Err(firmware::operator_profile::squelch_target_error())
+                } else {
+                    Ok(())
+                }
+            });
+            if let Err(error) = check {
+                self.error = true;
+                self.message = error;
+                return false;
+            }
+        }
         let Some(manifest) = rfd::FileDialog::new()
             .set_title(tr!(
                 lang,
@@ -414,6 +432,36 @@ impl FirmwarePane {
         }
     }
 
+    fn transfer_acknowledged(&self) -> bool {
+        self.finished || self.progress.as_ref().is_some_and(|p| p.final_ack_received)
+    }
+
+    fn template_notice() -> LocalizedText {
+        msg!(
+            "Это исходный шаблон, не файл для записи. Подготовьте личный BIN по снимку этой рации. Для переноса настроек выберите «Подготовить образ с профилем настроек…».",
+            "This BIN is a template, not a write target. Prepare a personal BIN using this radio’s backup. To carry settings over, choose “Prepare an image with operator settings…”.",
+            "Diese BIN ist eine Vorlage und nicht direkt schreibbar. Persönliche BIN mit der Sicherung dieses Geräts erstellen. Für die Übernahme der Einstellungen „Image mit Bedienprofil vorbereiten…“ wählen."
+        )
+    }
+
+    fn check_transfer_selection(&self) -> Result<&PreparedImage, LocalizedText> {
+        if self.transfer_acknowledged() {
+            return Err(msg!(
+                "Передача уже подтверждена. Проверьте запуск рации. Для отдельной операции заново выберите BIN.",
+                "Transfer already acknowledged. Check radio startup. Select a BIN again for a separate operation.",
+                "Übertragung bereits bestätigt. Gerätestart prüfen. Für einen neuen Vorgang die BIN erneut auswählen."
+            ));
+        }
+        let image = self
+            .image
+            .as_ref()
+            .ok_or_else(|| msg!("BIN не выбран", "No BIN selected", "Keine BIN ausgewählt"))?;
+        if !image.is_write_target() {
+            return Err(Self::template_notice());
+        }
+        Ok(image)
+    }
+
     fn start(&mut self, ctx: &egui::Context, other_busy: bool) -> Result<(), LocalizedText> {
         if self.preview {
             return Err(msg!(
@@ -439,10 +487,7 @@ impl FirmwarePane {
                 "Bestätigen Sie zuerst, dass der Bootloader bereit ist."
             ));
         }
-        let image = self
-            .image
-            .clone()
-            .ok_or_else(|| msg!("BIN не выбран", "No BIN selected", "Keine BIN ausgewählt"))?;
+        let image = self.check_transfer_selection()?.clone();
         let port = self.port.trim().to_string();
         if port.is_empty() {
             return Err(msg!(
@@ -567,6 +612,15 @@ impl FirmwarePane {
                 if let Some(image) = &self.image {
                     ui.monospace(format!("SHA256  {}", image.sha256));
                     ui.small(image.provenance_label(lang));
+                    if !image.is_write_target() {
+                        ui.colored_label(WARNING, Self::template_notice().as_str(lang));
+                    } else if image.is_personal() && !image.operator_profile_installed {
+                        ui.colored_label(WARNING, tr!(lang,
+                            "Профиль настроек не включён. При обновлении настройки из журнала рации не перенесутся.",
+                            "No operator profile included. Updating with this BIN will not carry over settings from the radio’s journal.",
+                            "Kein Bedienprofil enthalten. Beim Update mit dieser BIN werden die Einstellungen des Gerätejournals nicht übernommen."
+                        ));
+                    }
                 }
                 ui.add_space(5.0);
                 if self.image.as_ref().is_some_and(|image| image.can_add_voice() || image.voice_config().is_some()) {
@@ -705,7 +759,7 @@ impl FirmwarePane {
                     ui.colored_label(WARNING, warning);
                 }
                 ui.add_enabled(
-                    !self.has_voice_edits(),
+                    !self.preview && !self.has_voice_edits() && self.check_transfer_selection().is_ok(),
                     egui::Checkbox::new(&mut self.armed,
                     tr!(
                         lang,
@@ -736,7 +790,7 @@ impl FirmwarePane {
             ui.add_space(8.0);
             if ui
                 .add_enabled(
-                    self.image.is_some()
+                    self.check_transfer_selection().is_ok()
                         && !self.has_voice_edits()
                         && self.armed
                         && !self.port.trim().is_empty()
@@ -821,6 +875,12 @@ impl FirmwarePane {
                 "Подтверждения загрузчика означают завершение передачи файла. Запуск, экран и радиосвязь проверяются на самой рации.",
                 "Bootloader acknowledgements confirm file transfer. Check boot, display, and radio operation on the device.",
                 "Die Bootloader-Bestätigungen belegen die Dateiübertragung. Prüfen Sie Start, Display und Funkbetrieb am Gerät.",
+            ));
+        } else if self.transfer_acknowledged() && !self.busy() {
+            ui.colored_label(WARNING, tr!(lang,
+                "Загрузчик подтвердил передачу. Сохраните журнал и проверьте обычный запуск рации. Не повторяйте запись из-за ошибки завершения.",
+                "The bootloader acknowledged the transfer. Keep the log and check normal startup. Do not reflash because of a cleanup error.",
+                "Der Bootloader hat die Übertragung bestätigt. Protokoll aufbewahren und normalen Gerätestart prüfen. Nicht wegen eines Abschlussfehlers erneut schreiben."
             ));
         } else if self.error && self.session_dir.is_some() {
             if self
@@ -924,6 +984,106 @@ mod tests {
             error: false,
             finished: false,
             log: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn manual_file_selection_blocks_templates_and_clears_a_rejected_target() {
+        firmware::profile::tests::with_setup_fixture(|root, manifest, _| {
+            let ctx = egui::Context::default();
+            let mut pane = pane_without_file_or_port();
+            pane.load_image(root.join("source.bin"));
+            let template = pane.image.as_ref().unwrap().clone();
+            assert!(template.is_personalization_source() && !template.is_write_target());
+            // Deliberately bypass the disabled button and imitate a stale armed
+            // state: not even the worker or its log directory may be created.
+            pane.armed = true;
+            pane.port = "OFFLINE-TEST".into();
+            let err = pane.start(&ctx, false).unwrap_err();
+            for l in Language::ALL {
+                assert_eq!(err.as_str(l), FirmwarePane::template_notice().as_str(l));
+            }
+            assert!(!pane.busy() && pane.session_dir.is_none());
+            let personal =
+                firmware::profile::personalize(&template, manifest, &root.join("personal"))
+                    .unwrap();
+            pane.load_image(personal.path.clone());
+            assert_eq!(
+                pane.check_transfer_selection().unwrap().sha256,
+                personal.sha256
+            );
+            assert!(!pane.armed);
+
+            // Losing the sidecar must not fall back to the last valid target.
+            pane.armed = true;
+            std::fs::write(personal.path.with_file_name("catalog.json"), b"{}").unwrap();
+            pane.load_image(personal.path);
+            assert!(pane.error && !pane.armed);
+            assert!(pane.selected_path.is_none() && pane.image.is_none());
+            assert!(pane.check_transfer_selection().is_err());
+            pane.armed = true;
+            assert!(pane.start(&ctx, false).is_err());
+            assert!(!pane.busy() && pane.session_dir.is_none());
+        });
+    }
+
+    #[test]
+    fn manual_final_ack_cleanup_error_blocks_retry_and_renders_startup_advice() {
+        for lang in Language::ALL {
+            let mut pane = pane_without_file_or_port();
+            pane.set_language(lang);
+            pane.session_dir = Some("test-log".into());
+            let (tx, rx) = mpsc::channel();
+            pane.receiver = Some(rx);
+            tx.send(Event::Progress(Progress {
+                phase: LocalizedText::default(),
+                completed_blocks: 246,
+                total_blocks: 246,
+                destructive_started: true,
+                final_ack_received: true,
+            }))
+            .unwrap();
+            tx.send(Event::Finished(Err(msg!("Журнал", "Log", "Protokoll"))))
+                .unwrap();
+            let ctx = egui::Context::default();
+            pane.poll(&ctx);
+            assert!(!pane.busy() && pane.error && !pane.armed && !pane.finished);
+            pane.armed = true;
+            assert!(pane
+                .start(&ctx, false)
+                .unwrap_err()
+                .as_str(Language::English)
+                .contains("already acknowledged"));
+            assert!(!pane.busy());
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1200., 3200.),
+                    )),
+                    ..Default::default()
+                },
+                |ui| pane.ui(ui, false),
+            );
+            output.textures_delta.clear();
+            let mut text = Vec::new();
+            for shape in &output.shapes {
+                crate::ui_language_tests::collect_text(&shape.shape, &mut text);
+            }
+            let warning = tr!(
+                lang,
+                "Не повторяйте запись",
+                "Do not reflash",
+                "Nicht wegen eines Abschlussfehlers"
+            );
+            let retry = tr!(
+                lang,
+                "Для повторной записи",
+                "To try again",
+                "für einen weiteren Versuch"
+            );
+            assert!(text.iter().any(|line| line.contains(warning)), "{text:?}");
+            assert!(!text.iter().any(|line| line.contains(retry)), "{text:?}");
         }
     }
 

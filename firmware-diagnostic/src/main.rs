@@ -171,6 +171,10 @@ pub static UV98_RELEASE_POLICY: [u32; 4] = [
     },
 ];
 
+// CPS can distinguish templates that can safely restore the new long key.
+#[used]
+static UV98_SQL_KEY_20: [u8; 16] = *b"UV98SQLKEY20V1\0\0";
+
 // Optional debugger observation, NOT a requirement for ordinary cable updates.
 // Written only after .bss initialization. Early ASM never touches this word.
 #[no_mangle]
@@ -1281,6 +1285,8 @@ fn main() -> ! {
         None => stop(0xE050),
     };
     checked(&mut log, radio.cold_start(&calibration, now), 0xE054);
+    // A volatile read roots the complete marker in the linked image.
+    unsafe { core::ptr::read_volatile(core::ptr::addr_of!(UV98_SQL_KEY_20).cast::<u8>()) };
     // Volatile load retains this linked, inspectable release-policy record.
     let release_policy =
         unsafe { core::ptr::read_volatile(core::ptr::addr_of!(UV98_RELEASE_POLICY)) };
@@ -1370,6 +1376,10 @@ fn main() -> ! {
     #[cfg(feature = "voice-keyer")]
     let mut reply_hold = voice_keyer_logic::ReplyHold::default();
     let mut signal_at = now;
+    #[cfg(feature = "rx-signaling-trace")]
+    let mut rx_trace_quiet_at: Option<u32> = None;
+    #[cfg(feature = "rx-signaling-trace")]
+    let mut rx_trace_carrier = false;
     let mut meter_floor = uv98_handheld_ui::meter::NoiseFloor::default();
     let mut meter_receive = None;
     let mut ui_rssi_at = now;
@@ -2539,6 +2549,7 @@ fn main() -> ! {
                 request,
                 Request::SetPower(_)
                     | Request::SetMonitor(_)
+                    | Request::SetSquelch(_)
                     | Request::SetModulation { .. }
                     | Request::StartSpectrum
                     | Request::RestartSpectrum
@@ -2876,6 +2887,11 @@ fn main() -> ! {
                 }
                 Request::SetPower(power) => settings[index].power = power,
                 Request::SetMonitor(enabled) => settings[index].monitor = enabled,
+                Request::SetSquelch(level) => {
+                    if !radio.tx_active_or_starting() && !beacon.active() && !relay_active {
+                        checked(&mut log, app.apply_radio_squelch(level), 0xE032);
+                    }
+                }
                 Request::SetModulation { am } => {
                     settings[index].modulation =
                         Some(if am { Modulation::Am } else { Modulation::Fm })
@@ -3887,6 +3903,27 @@ fn main() -> ! {
                 lab_status = status;
             }
         }
+        // Flush after a quiet interval, never while processing signal symbols.
+        #[cfg(feature = "rx-signaling-trace")]
+        {
+            let activity = radio.take_rx_signaling_activity();
+            let fresh_rx = radio.state() == RfState::Receiving
+                && now.wrapping_sub(signal_at) < 100;
+            let carrier = last_signal.is_some_and(|signal| signal.status_0c & 2 != 0);
+            if fresh_rx && carrier {
+                rx_trace_carrier = true;
+            }
+            if activity || !fresh_rx || carrier {
+                rx_trace_quiet_at = None;
+            } else if now.wrapping_sub(*rx_trace_quiet_at.get_or_insert(now)) >= 350 {
+                let counts = radio.take_rx_signaling_counts();
+                if rx_trace_carrier || counts.is_some() {
+                    let [dtmf, name] = counts.unwrap_or_default();
+                    event(&mut log, 0x19c, [dtmf, name, u32::from(rx_trace_carrier)]);
+                    rx_trace_carrier = false;
+                }
+            }
+        }
         let mut watch_rx = None;
         if let (Some((slot, receive)), Some(watch), Some(signal)) =
             (watch_receive, dual_watch.as_mut(), last_signal)
@@ -4313,12 +4350,7 @@ fn main() -> ! {
                 None
             };
             if !scope.active() && !tuner_open && !crossband_open {
-                report.dtmf = radio.received_dtmf_slot().and_then(|slot| {
-                    uv98_handheld_ui::render::DtmfReception::new(slot, radio.received_dtmf(now))
-                });
-                report.radio_name = radio
-                    .received_radio_name(now)
-                    .map(|(slot, name)| uv98_handheld_ui::render::NameReception::new(slot, name));
+                signaling::report_reception(&radio, now, &mut report);
             }
             if watch_receive.is_some() && watch_rx.is_none() {
                 report.rssi = None;

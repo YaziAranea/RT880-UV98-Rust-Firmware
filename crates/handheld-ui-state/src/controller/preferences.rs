@@ -302,7 +302,7 @@ mod tests {
         ui.view.step_draft = Some(1);
         ui.view.mdc_draft = Some(MdcDraft::Timing(2));
         assert_eq!(ui.menu_preferences([0, 0]), original);
-        for code in [17, 20, 255] {
+        for code in [17, 21, u8::MAX] {
             let mut bad = original;
             bad[DIGITS + 9] = code;
             assert_eq!(ui.restore_menu_preferences(&bad), None);

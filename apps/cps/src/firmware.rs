@@ -55,12 +55,14 @@ pub struct PreparedImage {
     bytes: Vec<u8>,
     voice_layout: Option<voice::Layout>,
     operator_profile_capable: bool,
+    squelch_shortcut_capable: bool,
     pub operator_profile_installed: bool,
     tx_sha256: String,
     provenance: Provenance,
 }
 impl PreparedImage {
     fn new(path: &Path, bytes: Vec<u8>, provenance: Provenance) -> Self {
+        let operator_profile_capable = operator_profile::require_supported(&bytes).is_ok();
         Self {
             path: path.to_path_buf(),
             label: path
@@ -71,7 +73,9 @@ impl PreparedImage {
             sha256: hash(&bytes),
             bytes_len: bytes.len(),
             voice_layout: voice::layout(&bytes),
-            operator_profile_capable: operator_profile::require_supported(&bytes).is_ok(),
+            operator_profile_capable,
+            squelch_shortcut_capable: operator_profile_capable
+                && operator_profile::has_squelch_shortcut_marker(&bytes),
             operator_profile_installed: false,
             tx_sha256: wire_hash(&bytes),
             bytes,
@@ -145,8 +149,25 @@ impl PreparedImage {
         )
     }
 
+    /// A catalog match or a valid application layout identifies an input for
+    /// personalization, not a write-ready image for the attached radio.
+    pub fn is_write_target(&self) -> bool {
+        matches!(
+            self.provenance,
+            Provenance::Stock | Provenance::Personal { .. }
+        )
+    }
+
+    pub fn is_personal(&self) -> bool {
+        matches!(self.provenance, Provenance::Personal { .. })
+    }
+
     pub fn can_restore_operator_profile(&self) -> bool {
         self.operator_profile_capable && self.is_personalization_source()
+    }
+
+    pub fn supports_squelch_shortcut(&self) -> bool {
+        self.squelch_shortcut_capable && self.can_restore_operator_profile()
     }
 
     // Read the selected file again. Validation uses these exact bytes and the
