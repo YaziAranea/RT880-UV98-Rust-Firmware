@@ -730,8 +730,10 @@ pub fn radio_dirty_ranges(model: &Model<'_>, previous: RadioView) -> Result<Dirt
 fn radio_damage(model: &Model<'_>, previous: RadioView) -> DirtyRanges {
     let new = model.radio;
     let mut dirty = DirtyRanges::new();
-    if let Some((start, end)) = new.signaling_popup_damage(previous) {
-        dirty.push(start, end);
+    if new.signaling_popup_damage(previous).is_some() {
+        if let Some((start, end)) = signaling_rows(model.view.screen) {
+            dirty.push(start, end);
+        }
     }
     let (banner_start, banner_end) = radio_banner_rows(model.view.screen);
     let view = &model.view;
@@ -752,6 +754,8 @@ fn radio_damage(model: &Model<'_>, previous: RadioView) -> DirtyRanges {
             }
             if (previous.receiving_slot() == Some(slot)) != (new.receiving_slot() == Some(slot)) {
                 dirty.home_outline_edges |= if slot == Slot::A { 0x0f } else { 0xf0 };
+                let (start, end) = home_ptt_badge_rows(slot);
+                dirty.push(start, end);
             }
             if view.active_slot == slot
                 && view.entry.is_some()

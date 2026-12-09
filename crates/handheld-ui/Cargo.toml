@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 [features]
+bk-dsb-lab = []
 pa5-audio = []
 voice-keyer = ["uv98-handheld-ui-state/voice-keyer"]
 locale-ru = ["uv98-handheld-ui-state/locale-ru"]

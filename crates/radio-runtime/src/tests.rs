@@ -2778,3 +2778,384 @@ fn paired_passes_keep_grid_readbacks_and_samples_then_disarm_on_error() {
     }
     panic!("paired sweep stalled");
 }
+
+#[cfg(feature = "bk-dsb-lab")]
+mod bk_dsb {
+    use super::*;
+    use crate::bk_dsb_lab::{Action, Controls, Mode};
+    use uv98_keys::Key;
+
+    fn audio() -> Audio {
+        Audio {
+            modulation: Modulation::Am,
+            gain: 40,
+            dac: 8,
+            squelch: 3,
+            monitor: false,
+            tone_required: true,
+        }
+    }
+
+    fn baseline(radio: &mut Runtime<Mock>) {
+        radio.io.words[0x47] = 0x6740;
+        radio.io.words[0x48] = 0xb124;
+        radio.io.words[0x3d] = 0x4924;
+        radio.io.words[0x73] = 0xbe25;
+    }
+
+    fn no_tx(events: &[Event]) {
+        assert!(
+            events.iter().all(|event| match event {
+                Event::Write(0x30, word) => matches!(*word, 0 | 0x0200 | 0xbff1),
+                Event::Write(0x33, word) => word & 0x000c == 0,
+                Event::Write(0x36, word) => *word == 0x007f,
+                Event::Hf(_, true) | Event::Indicators(_, true) => false,
+                _ => true,
+            }),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn same_stock_rx_executor_only_changes_afc_before_link_start() {
+        let mut reference = Vec::new();
+        for mode in [None, Some(Mode::Af4), Some(Mode::Af5)] {
+            let (mut radio, mut now) = ready();
+            baseline(&mut radio);
+            if let Some(mode) = mode {
+                radio.inhibit_bk_dsb_tx();
+                radio.start_bk_dsb(mode, rx().frequency_10hz).unwrap();
+                assert_eq!(radio.state(), State::Off);
+                assert!(radio.io.muted);
+            } else {
+                radio.stop().unwrap();
+            }
+            radio.io.events.clear();
+            radio.receive(&cal(), rx(), now).unwrap();
+            pump(&mut radio, &mut now, false);
+            no_tx(&radio.io.events);
+            let mut normalized = Vec::new();
+            let mut seen_afc = false;
+            for &event in &radio.io.events {
+                match event {
+                    Event::Read(_) => {}
+                    Event::Write(0x73, word) => {
+                        assert!(!seen_afc);
+                        seen_afc = true;
+                        assert_eq!(word, 0xbe25 | if mode.is_some() { 0x10 } else { 0 });
+                        normalized.push(Event::Write(0x73, 0xbe25));
+                    }
+                    Event::Write(0x30, 0xbff1) => {
+                        assert!(seen_afc);
+                        normalized.push(event);
+                    }
+                    Event::Write(0x3d, _) => panic!("IF written during normal tune"),
+                    _ => normalized.push(event),
+                }
+            }
+            assert!(seen_afc);
+            if mode.is_some() {
+                assert_eq!(normalized, reference);
+            } else {
+                reference = normalized;
+            }
+        }
+    }
+
+    #[test]
+    fn two_candidates_confirm_and_restore_then_normal_rx_works() {
+        let (mut radio, mut now) = ready();
+        radio.inhibit_bk_dsb_tx();
+        baseline(&mut radio);
+        radio.io.events.clear();
+        for (mode, if_word, af) in [
+            (Mode::Af4, 0x4924, 0x6440),
+            (Mode::Af5, 0, 0x6540),
+            (Mode::Af4, 0x4924, 0x6440),
+        ] {
+            radio.io.events.clear();
+            radio.start_bk_dsb(mode, rx().frequency_10hz).unwrap();
+            assert_eq!(radio.state(), State::Off);
+            radio.receive(&cal(), rx(), now).unwrap();
+            pump(&mut radio, &mut now, false);
+            assert_eq!(radio.state(), State::Receiving);
+            assert_eq!(radio.io.words[0x3d], if_word);
+            assert_eq!(radio.io.words[0x73], 0xbe35);
+            assert!(radio.io.muted);
+            assert_eq!(radio.io.words[0x47], 0x6040);
+            let start = radio
+                .io
+                .events
+                .iter()
+                .position(|e| *e == Event::Write(0x30, 0xbff1))
+                .unwrap();
+            if mode == Mode::Af5 {
+                let if_at = radio
+                    .io
+                    .events
+                    .iter()
+                    .position(|e| *e == Event::Write(0x3d, if_word))
+                    .unwrap();
+                let tune_at = radio
+                    .io
+                    .events
+                    .iter()
+                    .position(|e| matches!(e, Event::Write(0x38, _)))
+                    .unwrap();
+                assert!(if_at < tune_at && tune_at < start);
+            }
+            assert!(radio.io.events[..start].contains(&Event::Write(0x73, 0xbe35)));
+            assert!(radio.observe_bk_dsb(audio()).unwrap().audio_open);
+            assert!(!radio.io.muted);
+            assert_eq!(radio.io.words[0x47], af);
+            let completed = radio.io.events.len();
+            radio.start_bk_dsb(mode, rx().frequency_10hz).unwrap();
+            assert_eq!(radio.io.events.len(), completed, "idempotent selection");
+            no_tx(&radio.io.events);
+        }
+        radio.io.events.clear();
+        radio.stop_bk_dsb().unwrap();
+        assert_eq!(radio.bk_dsb_mode(), None);
+        assert_eq!(radio.state(), State::Off);
+        assert!(radio.io.muted);
+        assert_eq!(radio.io.words[0x3d], 0x4924);
+        assert_eq!(radio.io.words[0x73], 0xbe25);
+        assert_eq!(radio.io.words[0x48], 0xb124);
+        assert_eq!(radio.io.words[0x47], 0x6740);
+        no_tx(&radio.io.events);
+
+        radio.io.events.clear();
+        radio.receive(&cal(), rx(), now).unwrap();
+        pump(&mut radio, &mut now, false);
+        radio
+            .observe(
+                Audio {
+                    modulation: Modulation::Fm,
+                    monitor: true,
+                    ..audio()
+                },
+                0,
+            )
+            .unwrap();
+        assert_eq!(radio.io.words[0x47], 0x6140);
+        assert!(!radio
+            .io
+            .events
+            .iter()
+            .any(|e| matches!(e, Event::Write(0x3d, _))));
+        no_tx(&radio.io.events);
+    }
+
+    #[test]
+    fn guarded_keys_never_enter_with_ptt_or_competing_rf_owner() {
+        let enabled = Controls {
+            on_lab_page: true,
+            owned: true,
+            rf_ready: true,
+            input_released: true,
+            key: Some(Key::Digit4),
+        };
+        assert_eq!(enabled.action(None), Action::Start(Mode::Af4));
+        assert_eq!(enabled.action(Some(Mode::Af4)), Action::Keep);
+        assert_eq!(
+            Controls {
+                key: Some(Key::Digit5),
+                ..enabled
+            }
+            .action(Some(Mode::Af4)),
+            Action::Start(Mode::Af5)
+        );
+        for controls in [
+            Controls {
+                input_released: false,
+                ..enabled
+            },
+            Controls {
+                owned: false,
+                ..enabled
+            },
+            Controls {
+                rf_ready: false,
+                ..enabled
+            },
+        ] {
+            assert_eq!(controls.action(None), Action::Blocked);
+        }
+        for controls in [
+            Controls {
+                input_released: false,
+                key: Some(Key::Ptt),
+                ..enabled
+            },
+            Controls {
+                input_released: false,
+                key: Some(Key::Aux16),
+                ..enabled
+            },
+            Controls {
+                owned: false,
+                ..enabled
+            },
+            Controls {
+                on_lab_page: false,
+                ..enabled
+            },
+            Controls {
+                key: Some(Key::Exit),
+                ..enabled
+            },
+            Controls {
+                key: Some(Key::Digit0),
+                ..enabled
+            },
+        ] {
+            assert_eq!(controls.action(Some(Mode::Af5)), Action::Stop);
+        }
+        assert_eq!(
+            Controls {
+                on_lab_page: false,
+                ..enabled
+            }
+            .action(None),
+            Action::Keep
+        );
+    }
+
+    #[test]
+    fn ordinary_tx_works_until_lab_is_explicitly_entered() {
+        let (mut radio, mut now) = ready();
+        radio.io.events.clear();
+        assert!(!radio.service_bk_dsb_tx(now, false, true, false));
+        assert!(radio.start_bk_dsb(Mode::Af4, rx().frequency_10hz).is_err());
+        assert!(
+            radio.io.events.is_empty(),
+            "not enabled in ordinary runtime"
+        );
+        radio.transmit(&cal(), tx(), now, true).unwrap();
+        pump(&mut radio, &mut now, true);
+        assert_eq!(radio.state(), State::Transmitting);
+        radio.synchronize_indicators().unwrap();
+        assert!(radio.io.events.contains(&Event::Indicators(false, true)));
+    }
+
+    #[test]
+    fn lab_ptt_cancel_requires_home_rx_clean_release_and_a_fresh_press() {
+        for mode in [Mode::Af4, Mode::Af5] {
+            for before_confirmation in [false, true] {
+                let (mut radio, mut now) = ready();
+                baseline(&mut radio);
+                radio.io.events.clear();
+                assert!(radio.service_bk_dsb_tx(now, true, false, true));
+                assert!(radio.transmit(&cal(), tx(), now, true).is_err());
+                assert!(radio.io.events.is_empty());
+                radio.start_bk_dsb(mode, rx().frequency_10hz).unwrap();
+                radio.receive(&cal(), rx(), now).unwrap();
+                if before_confirmation {
+                    now += 1;
+                    radio.tick(now, false).unwrap();
+                    assert_eq!(radio.state(), State::Configuring);
+                } else {
+                    pump(&mut radio, &mut now, false);
+                    assert!(radio.observe_bk_dsb(audio()).unwrap().audio_open);
+                }
+                assert!(radio.transmit(&cal(), tx(), now, true).is_err());
+                radio.stop_bk_dsb().unwrap();
+                assert_eq!(radio.state(), State::Off);
+                assert!(radio.io.muted);
+                assert_eq!(radio.io.words[0x3d], 0x4924);
+                // Home alone is not a successful stock restore.
+                now += 32;
+                assert!(radio.service_bk_dsb_tx(now, false, true, true));
+                assert!(radio.transmit(&cal(), tx(), now, true).is_err());
+
+                radio.receive(&cal(), rx(), now).unwrap();
+                pump(&mut radio, &mut now, false);
+                assert_eq!(radio.state(), State::Receiving);
+                assert!(radio.service_bk_dsb_tx(now, false, false, true));
+                assert!(radio.service_bk_dsb_tx(now + 1, false, true, false));
+                assert!(radio.service_bk_dsb_tx(now + 2, false, true, true));
+                assert!(radio.service_bk_dsb_tx(now + 17, false, true, true));
+                // An ambiguous/matrix-active sample breaks the release streak.
+                assert!(radio.service_bk_dsb_tx(now + 18, false, true, false));
+                assert!(radio.service_bk_dsb_tx(now + 19, false, true, true));
+                assert!(radio.service_bk_dsb_tx(now + 34, false, true, true));
+                assert!(radio.transmit(&cal(), tx(), now + 34, true).is_err());
+                no_tx(&radio.io.events);
+
+                let mut physical = ptt::Guard::new();
+                let released = ptt::Input {
+                    upper: false,
+                    lower: false,
+                    clean: true,
+                };
+                let renewed = ptt::Input {
+                    upper: before_confirmation,
+                    lower: !before_confirmation,
+                    clean: true,
+                };
+                assert!(!physical.arm(renewed));
+                assert!(!radio.service_bk_dsb_tx(now + 35, false, true, true));
+                assert!(!physical.observe(released, false));
+                assert!(!physical.observe(renewed, false), "hold alone is not TX");
+                assert!(physical.arm(renewed), "a new debounced edge owns TX");
+                now += 36;
+                radio.transmit(&cal(), tx(), now, true).unwrap();
+                pump(&mut radio, &mut now, true);
+                assert_eq!(radio.state(), State::Transmitting);
+            }
+        }
+    }
+
+    #[test]
+    fn shared_tx_gates_fail_closed_while_interlocked() {
+        for route in 1..=5 {
+            let (mut radio, _) = ready();
+            radio.inhibit_bk_dsb_tx();
+            radio.io.events.clear();
+            assert!(radio.gates(route).unwrap_err().cleanup_attempted);
+            assert!(radio.bk_dsb_tx_blocked());
+            assert!(radio.io.muted);
+            no_tx(&radio.io.events);
+        }
+    }
+
+    #[test]
+    fn failed_if_readback_and_wrong_audio_owner_fail_closed() {
+        for bad_if in [false, true] {
+            let (mut radio, mut now) = ready();
+            radio.inhibit_bk_dsb_tx();
+            baseline(&mut radio);
+            radio.io.events.clear();
+            if bad_if {
+                radio.io.flip_readback_msb_once = Some(0x3d);
+                let failure = radio
+                    .start_bk_dsb(Mode::Af5, rx().frequency_10hz)
+                    .unwrap_err();
+                assert!(matches!(
+                    failure.reason,
+                    Error::Readback { register: 0x3d, .. }
+                ));
+                assert!(failure.cleanup_attempted);
+                assert_eq!(failure.cleanup_failures, 0);
+            } else {
+                radio.start_bk_dsb(Mode::Af5, rx().frequency_10hz).unwrap();
+                radio.receive(&cal(), rx(), now).unwrap();
+                pump(&mut radio, &mut now, false);
+                assert!(radio.observe_bk_dsb(audio()).unwrap().audio_open);
+                assert!(radio.observe(audio(), 0).unwrap_err().cleanup_attempted);
+            }
+            assert_eq!(radio.state(), State::Failed);
+            assert_eq!(radio.bk_dsb_mode(), None);
+            assert!(radio.service_bk_dsb_tx(now + 100, false, true, true));
+            assert!(radio.service_bk_dsb_tx(now + 116, false, true, true));
+            assert!(radio.transmit(&cal(), tx(), now + 116, true).is_err());
+            assert_eq!(radio.io.words[0x30], 0);
+            assert_eq!(radio.io.words[0x47], 0x6040);
+            assert_eq!(radio.io.words[0x3d], 0x4924);
+            assert_eq!(radio.io.words[0x73], 0xbe25);
+            assert_eq!(radio.io.words[0x48], 0xb124);
+            assert!(radio.io.muted);
+            no_tx(&radio.io.events);
+        }
+    }
+}

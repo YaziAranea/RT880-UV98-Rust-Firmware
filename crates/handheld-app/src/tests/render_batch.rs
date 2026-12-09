@@ -618,7 +618,7 @@ fn interrupted_outline_and_tx_updates_converge_after_navigation() {
     assert_eq!(app.pending_outlines.count_ones(), 4);
     assert_eq!(app.render_batch(1, || true).unwrap().rows, 1);
     assert_eq!(writes.get() - before, 11 + 232 * 2);
-    assert_eq!(capture.borrow().pixels[b_top + 4], 0x07e0);
+    assert_eq!(capture.borrow().pixels[b_top + 4], 0x5de9);
 
     app.set_radio_view(RadioView {
         state: render::RadioState::Transmitting,
@@ -645,8 +645,8 @@ fn interrupted_outline_and_tx_updates_converge_after_navigation() {
     assert_eq!(app.status().view.active_slot, Slot::A);
     assert_eq!(app.nor.reads, reads);
     assert_eq!(capture.borrow().pixels[..28 * render::WIDTH], header);
-    assert_eq!(capture.borrow().pixels[b_top + 4], 0x07e0);
-    assert_ne!(capture.borrow().pixels[28 * render::WIDTH + 4], 0x07e0);
+    assert_eq!(capture.borrow().pixels[b_top + 4], 0x5de9);
+    assert_ne!(capture.borrow().pixels[28 * render::WIDTH + 4], 0x5de9);
     for slot in [Slot::A, Slot::B] {
         let popup = RadioView {
             rx_slot: Some(slot),

@@ -7,6 +7,8 @@
 use uv98_calibration::Calibration;
 use uv98_rf_sequence::{self as sequence, Modulation, Plan, RxRequest, Step, TxRequest};
 
+#[cfg(feature = "bk-dsb-lab")]
+pub mod bk_dsb_lab;
 pub mod capabilities;
 pub mod crossband;
 mod dtmf_rx;
@@ -182,6 +184,10 @@ pub struct Runtime<I: Io> {
     finishing: bool,
     tx_timer: Option<TxTimer>,
     audio_open: bool,
+    #[cfg(feature = "bk-dsb-lab")]
+    bk_dsb_lab: Option<bk_dsb_lab::Lab>,
+    #[cfg(feature = "bk-dsb-lab")]
+    bk_dsb_tx: bk_dsb_lab::TxInterlock,
     am_agc: sequence::am_agc::State,
     am_gain_word: Option<u16>,
     am_gain_at: Option<u32>,
@@ -210,6 +216,10 @@ impl<I: Io> Runtime<I> {
             finishing: false,
             tx_timer: None,
             audio_open: false,
+            #[cfg(feature = "bk-dsb-lab")]
+            bk_dsb_lab: None,
+            #[cfg(feature = "bk-dsb-lab")]
+            bk_dsb_tx: bk_dsb_lab::TxInterlock::default(),
             am_agc: sequence::am_agc::State::new(),
             am_gain_word: None,
             am_gain_at: None,
@@ -336,6 +346,12 @@ impl<I: Io> Runtime<I> {
         } else {
             self.indicator_state = Some((false, false));
         }
+        #[cfg(feature = "bk-dsb-lab")]
+        if let Some(lab) = self.bk_dsb_lab.take() {
+            if !lab.restore_muted(&mut self.io) {
+                errors |= 1 << 7;
+            }
+        }
         if self.cleanup_mdc() {
             // Bit7 groups independent modulation cleanup requests.
             errors |= 1 << 7;
@@ -403,9 +419,24 @@ impl<I: Io> Runtime<I> {
     fn write(&mut self, reg: u8, word: u16) -> Result<(), Fault<I::Error>> {
         let result = self.io.write(reg, word);
         self.io_result(result)?;
-        if matches!(reg, 0x30 | 0x33 | 0x36 | 0x38 | 0x39) {
+        let verify = matches!(reg, 0x30 | 0x33 | 0x36 | 0x38 | 0x39);
+        #[cfg(feature = "bk-dsb-lab")]
+        let mask = if verify {
+            u16::MAX
+        } else if self.bk_dsb_lab.is_some() {
+            bk_dsb_lab::readback_mask(reg)
+        } else {
+            0
+        };
+        #[cfg(feature = "bk-dsb-lab")]
+        let verify = mask != 0;
+        if verify {
             let actual = self.read(reg)?;
-            if actual != word {
+            #[cfg(feature = "bk-dsb-lab")]
+            let mismatch = (actual ^ word) & mask != 0;
+            #[cfg(not(feature = "bk-dsb-lab"))]
+            let mismatch = actual != word;
+            if mismatch {
                 return Err(self.fail(Error::Readback {
                     register: reg,
                     expected: word,
@@ -490,6 +521,10 @@ impl<I: Io> Runtime<I> {
         self.io_result(switched)
     }
     fn gates(&mut self, route: u8) -> Result<(), Fault<I::Error>> {
+        #[cfg(feature = "bk-dsb-lab")]
+        if route != 0 && self.bk_dsb_tx_blocked() {
+            return Err(self.fail(Error::State));
+        }
         let result = self.io.hf_gates(false, false);
         self.io_result(result)?;
         let mut word = self.read(0x33)? & 0xfff3;
@@ -505,6 +540,18 @@ impl<I: Io> Runtime<I> {
         self.write(0x33, word)
     }
     fn start(&mut self, plan: Plan, target: Target, now: u32) -> Result<(), Fault<I::Error>> {
+        #[cfg(feature = "bk-dsb-lab")]
+        if target == Target::Transmit && self.bk_dsb_tx_blocked() {
+            return Err(if self.tx_active_or_starting() {
+                self.fail(Error::State)
+            } else {
+                Fault {
+                    reason: Error::State,
+                    cleanup_attempted: false,
+                    cleanup_failures: 0,
+                }
+            });
+        }
         if matches!(
             self.state,
             State::Failed | State::Configuring | State::Transmitting | State::Sweeping
@@ -561,6 +608,13 @@ impl<I: Io> Runtime<I> {
     ) -> Result<(), Fault<I::Error>> {
         if !self.initialized {
             return Err(self.reject(Error::NotInitialized));
+        }
+        #[cfg(feature = "bk-dsb-lab")]
+        if self
+            .bk_dsb_lab
+            .is_some_and(|lab| tone_search || lab.frequency_10hz != request.frequency_10hz)
+        {
+            return Err(self.fail(Error::State));
         }
         let plan = if tone_search {
             sequence::receive_tone_search(calibration, request)
@@ -754,6 +808,13 @@ impl<I: Io> Runtime<I> {
                         value,
                     } => {
                         let old = self.read(register)?;
+                        #[cfg(feature = "bk-dsb-lab")]
+                        let value = if register == bk_dsb_lab::REG_AFC && self.bk_dsb_lab.is_some()
+                        {
+                            value | bk_dsb_lab::AFC_DISABLE
+                        } else {
+                            value
+                        };
                         self.write(register, (old & keep_mask) | value)?;
                     }
                     Step::DelayMs(delay) => self.wait = Some((now, u32::from(delay))),
@@ -804,6 +865,10 @@ impl<I: Io> Runtime<I> {
         audio: Audio,
         tone_detected: Option<bool>,
     ) -> Result<Signal, Fault<I::Error>> {
+        #[cfg(feature = "bk-dsb-lab")]
+        if self.bk_dsb_lab.is_some() {
+            return Err(self.fail(Error::State));
+        }
         if self.state == State::Receiving {
             self.stop_rx_signaling()?;
         }
@@ -890,6 +955,10 @@ impl<I: Io> Runtime<I> {
     ) -> Result<Signal, Fault<I::Error>> {
         if self.state != State::Receiving {
             return Err(self.reject(Error::State));
+        }
+        #[cfg(feature = "bk-dsb-lab")]
+        if self.bk_dsb_lab.is_some() {
+            return Err(self.fail(Error::State));
         }
         if !name {
             self.stop_name_rx()?;
@@ -990,7 +1059,10 @@ impl<I: Io> Runtime<I> {
             let result = self.io.mute(true);
             self.io_result(result)?;
             if open {
-                self.write(0x47, sequence::audio_mode_word(audio.modulation))?;
+                let af = sequence::audio_mode_word(audio.modulation);
+                #[cfg(feature = "bk-dsb-lab")]
+                let af = self.bk_dsb_mode().map_or(af, bk_dsb_lab::Mode::af_word);
+                self.write(0x47, af)?;
                 let reg1 = self.read(1)?;
                 self.write(
                     0x48,

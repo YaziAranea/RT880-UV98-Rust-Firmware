@@ -1,13 +1,9 @@
 //! A temporary, nonmodal report of signaling decoded by the radio backend.
-use super::{color, fitting_scale, rect, text, Row, Slot};
+use super::{color, text, Row, Slot, Text};
+use core::fmt::Write;
 use uv98_signaling::radio_name::RadioName;
 
-pub(super) const COLUMNS: (u16, u16) = (17, 223);
-pub(super) const ROWS: (u16, u16) = (132, 190);
-const VALUE_ROW: u16 = 160;
-const MAX_VALUE_SCALE: u16 = 2;
-// Prioritize text and its background without overlapping either TX badge.
-pub(super) const NAME_PRIORITY_ROWS: (u16, u16) = (ROWS.0, VALUE_ROW + 7 * MAX_VALUE_SCALE);
+pub(super) const ROWS: (u16, u16) = (17, 27);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DtmfReception {
@@ -57,20 +53,10 @@ pub(super) enum Reception {
     Name(NameReception),
 }
 
-pub(super) fn paint(row: u16, out: &mut Row<'_>, report: Reception) {
-    if !(ROWS.0..ROWS.1).contains(&row) {
+pub(super) fn paint(row: u16, out: &mut Row<'_>, y: u16, report: Reception) {
+    if !(y..y + 7).contains(&row) {
         return;
     }
-    rect(row, out, 17, ROWS.0, 206, ROWS.1 - ROWS.0, color::ACCENT);
-    rect(
-        row,
-        out,
-        19,
-        ROWS.0 + 2,
-        202,
-        ROWS.1 - ROWS.0 - 4,
-        color::PANEL,
-    );
     let (label, value) = match &report {
         Reception::Dtmf(dtmf) => (
             match dtmf.slot {
@@ -87,9 +73,9 @@ pub(super) fn paint(row: u16, out: &mut Row<'_>, report: Reception) {
             name.name.as_str(),
         ),
     };
-    text(row, out, 26, 140, 1, label, color::ACCENT);
-    let scale = fitting_scale(value, MAX_VALUE_SCALE, 190);
-    text(row, out, 26, VALUE_ROW, scale, value, color::TEXT);
+    let mut line = Text::new();
+    let _ = write!(line, "{label}: {value}");
+    text(row, out, 12, y, 1, line.as_str(), color::TEXT);
 }
 
 #[cfg(test)]

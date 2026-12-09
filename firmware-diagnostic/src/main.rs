@@ -66,6 +66,8 @@ use uv98_handheld_ui::{
     render::{Modulation as UiModulation, RadioRoute, RadioState, RadioView, SpectrumState},
 };
 use uv98_nor_read::Bus;
+#[cfg(feature = "bk-dsb-lab")]
+use uv98_radio_runtime::bk_dsb_lab;
 use uv98_radio_runtime::{
     crossband, lighting, policy, ptt, scope, spectrum_flow, tone_search, tx_policy, tx_trial,
     Runtime, State as RfState, TxTimer,
@@ -84,6 +86,8 @@ compile_error!("Select exactly one TX profile");
 compile_error!("PA5 capture is an RX-only diagnostic; TX profiles are incompatible");
 #[cfg(all(feature = "voice-keyer", not(feature = "channel-tx")))]
 compile_error!("voice-keyer requires the explicit channel-tx profile");
+#[cfg(all(feature = "bk-dsb-lab", feature = "pa5-audio"))]
+compile_error!("BK DSB LAB and PA5 audio use different About screens");
 const LIVE_TX: bool = cfg!(any(feature = "upper-exo-tx-trial", feature = "channel-tx"));
 const LIVE_RELAY: bool = cfg!(feature = "channel-tx");
 const LOWER_PTT_ENABLED: bool = cfg!(feature = "channel-tx");
@@ -1307,6 +1311,10 @@ fn main() -> ! {
     #[cfg(not(feature = "pa5-audio"))]
     let mut menu_changed = false;
     let mut current = None;
+    #[cfg(feature = "bk-dsb-lab")]
+    let mut lab_status = render::BkDsbLabStatus::Reference;
+    #[cfg(feature = "bk-dsb-lab")]
+    let mut lab_blocked = false;
     let mut scanner = scan_flow::Scanner::new();
     let mut scope = scope::Scope::new();
     // Set only by an explicit span/step change while a sweep is active. The
@@ -1464,7 +1472,53 @@ fn main() -> ! {
                 | Screen::DtmfMemory
                 | Screen::AprsRx
         ) || tuner_repower_at.is_some();
-        let tx_context_blocked = scanner.active() || scope.active() || receive_tool_blocks_tx;
+        #[cfg(feature = "bk-dsb-lab")]
+        let lab_tx_blocked = {
+            let ordinary_home_rx = radio.bk_dsb_tx_blocked()
+                && view.screen == Screen::Home
+                && view.entry.is_none()
+                && !view.locked
+                && view.scan == ScanState::Stopped
+                && !scanner.active()
+                && !scope.active()
+                && !css_receive
+                && !beacon.active()
+                && !reply_window.active()
+                && !relay_active
+                && second_rx.is_none()
+                && tuner_session.is_none()
+                && !receive_tool_blocks_tx
+                && current.and_then(|p: policy::Profile| p.receive).is_some();
+            let clean_release = raw == Some((0, false))
+                && !view.ptt_down
+                && view.ptt_slot.is_none()
+                && uncertain_tx_since.is_none()
+                && ptt::side_idle(adc.raw);
+            radio.service_bk_dsb_tx(
+                input_at,
+                view.screen == Screen::About,
+                ordinary_home_rx,
+                clean_release,
+            )
+        };
+        #[cfg(not(feature = "bk-dsb-lab"))]
+        let lab_tx_blocked = false;
+        let tx_context_blocked =
+            lab_tx_blocked || scanner.active() || scope.active() || receive_tool_blocks_tx;
+        if lab_tx_blocked {
+            ptt_guard.disarm();
+        }
+        #[cfg(feature = "bk-dsb-lab")]
+        if radio.bk_dsb_mode().is_some()
+            && (upper
+                || ptt::lower_pressed(adc.raw)
+                || matches!(key_sample, Err(uv98_keyscan_at32::Error::UnstablePtt)))
+        {
+            checked(&mut log, radio.stop_bk_dsb(), 0xE05B);
+            lab_blocked = true;
+            current = None;
+            last_signal = None;
+        }
         let physical_source_held = ptt_guard.observe(raw_ptt, tx_context_blocked);
         if gps_configuration != (view.gps_enabled, view.gps_baud) {
             gps.configure(view.gps_enabled, view.gps_baud);
@@ -1499,6 +1553,7 @@ fn main() -> ! {
         let tx_timer = tx_slot.and(radio.tx_timer());
         // Stop on raw release/chord/source handoff before UI/NOR work.
         let physical_held = LIVE_TX
+            && !lab_tx_blocked
             && physical_source_held
             && tx_slot.is_some()
             && tx_slot == view.ptt_slot
@@ -1548,6 +1603,7 @@ fn main() -> ! {
         // An automatic session belongs to the operator-selected simplex channel.
         // Re-evaluate ownership before every RF tick, even during modem startup.
         let auto_channel_ready = cfg!(feature = "channel-tx")
+            && !lab_tx_blocked
             && view.screen == Screen::Aprs
             && !view.locked
             && !upper
@@ -1591,7 +1647,7 @@ fn main() -> ! {
                 &calibration,
                 now,
                 guarded_profile,
-                view.screen == Screen::Aprs && auto_packet_valid,
+                !lab_tx_blocked && view.screen == Screen::Aprs && auto_packet_valid,
                 upper,
                 lower,
                 ptt::side_idle(adc.raw),
@@ -1856,7 +1912,8 @@ fn main() -> ! {
         // against elapsed time rather than the timestamp before that work.
         let now = sample_time(&mut time);
         tx_tones.applied_at(now);
-        let mut tx_ended = checked_tick(&mut log, radio.tick(now, tx_held)).tx_ended;
+        let mut tx_ended =
+            checked_tick(&mut log, radio.tick(now, tx_held && !lab_tx_blocked)).tx_ended;
         if !tx_ended && (end_release.waiting() || release_action == Some(ptt::ReleaseAction::Wait))
         {
             // Even if the fresh guard recovered a held button, the earlier
@@ -1902,6 +1959,7 @@ fn main() -> ! {
                 current.map(|p| (view, p))
             };
             let held = LIVE_TX
+                && !lab_tx_blocked
                 && same_source
                 && tx_slot.is_some()
                 && tx_slot == view.ptt_slot
@@ -2091,6 +2149,14 @@ fn main() -> ! {
         }
         scope.event(now, spectrum::Event::Ptt(side_activity));
         let update = checked(&mut log, app.sample(input_at, sample), 0xE032);
+        #[cfg(feature = "bk-dsb-lab")]
+        let lab_tx_blocked = {
+            if app.view_ref().screen == Screen::About {
+                radio.inhibit_bk_dsb_tx();
+                ptt_guard.disarm();
+            }
+            lab_tx_blocked || radio.bk_dsb_tx_blocked()
+        };
         #[cfg(not(feature = "pa5-audio"))]
         {
             // Some requests apply later in this pass. Take a snapshot after the
@@ -2329,7 +2395,7 @@ fn main() -> ! {
         // Preserve the explicitly historical trial's selected-A allowlist.
         // The ordinary channel-TX build never changes focus for a PTT press.
         #[cfg(feature = "upper-exo-tx-trial")]
-        if update.ptt_tx_requested && ptt_guard.allow_edge() {
+        if update.ptt_tx_requested && !lab_tx_blocked && ptt_guard.allow_edge() {
             if let Some(slot) = update.ptt_slot {
                 checked(&mut log, app.select_slot(slot), 0xE032);
             }
@@ -2339,6 +2405,71 @@ fn main() -> ! {
         } else {
             1
         };
+        #[cfg(feature = "bk-dsb-lab")]
+        {
+            let selected = app.view_ref();
+            let lab_open = selected.screen == Screen::About;
+            let active = radio.bk_dsb_mode();
+            if lab_open || active.is_some() {
+                let rx = current.and_then(|p| p.receive);
+                let owned = selected.mode == uv98_handheld_ui::controller::Mode::Vfo
+                    && !selected.reverse
+                    && rx.is_some_and(|r| r.frequency_10hz == selected.vfo_10hz)
+                    && !selected.locked
+                    && selected.entry.is_none()
+                    && selected.scan == ScanState::Stopped
+                    && !scanner.active()
+                    && !scope.active()
+                    && !beacon.active()
+                    && !relay_active
+                    && second_rx.is_none()
+                    && tuner_session.is_none()
+                    && tuner_repower_at.is_none()
+                    && !css_receive
+                    && !packet_rx.listening()
+                    && !reply_window.active()
+                    && !update.cancel_temporary
+                    && update.request.is_none();
+                let input_released = raw.is_some_and(|(_, ptt)| !ptt)
+                    && !ptt::lower_pressed(adc.raw)
+                    && ptt::side_idle(adc.raw)
+                    && !update.ptt_tx_requested;
+                let controls = bk_dsb_lab::Controls {
+                    on_lab_page: lab_open,
+                    owned,
+                    rf_ready: radio.state() == RfState::Receiving,
+                    input_released,
+                    key: update.pressed,
+                };
+                if !lab_open || update.pressed == Some(uv98_keys::Key::Digit0) {
+                    lab_blocked = false;
+                } else if upper || ptt::lower_pressed(adc.raw) {
+                    lab_blocked = true;
+                }
+                match controls.action(active) {
+                    bk_dsb_lab::Action::Keep => {}
+                    bk_dsb_lab::Action::Start(mode) => {
+                        let request = rx.unwrap();
+                        checked(
+                            &mut log,
+                            radio.start_bk_dsb(mode, request.frequency_10hz),
+                            0xE05B,
+                        );
+                        current = None;
+                        last_signal = None;
+                        lab_blocked = false;
+                    }
+                    bk_dsb_lab::Action::Stop => {
+                        checked(&mut log, radio.stop_bk_dsb(), 0xE05B);
+                        current = None;
+                        last_signal = None;
+                    }
+                    bk_dsb_lab::Action::Blocked => lab_blocked = true,
+                }
+            } else {
+                lab_blocked = false;
+            }
+        }
         let mut action = scan_flow::Action::None;
         if update.cancel_temporary {
             settings[index].monitor = false;
@@ -2359,7 +2490,8 @@ fn main() -> ! {
         }
         // Physical input and a manual MENU action take precedence. Sample busy
         // before starting the modem; the beacon checks for 200 ms again at TX.
-        let auto_fix = if smart.armed()
+        let auto_fix = if !lab_tx_blocked
+            && smart.armed()
             && !beacon.active()
             && quiet_input
             && app.view_ref().aprs_auto_armed
@@ -2666,6 +2798,7 @@ fn main() -> ! {
                 }
                 Request::SendAprs => {
                     if LIVE_TX
+                        && !lab_tx_blocked
                         && !radio.tx_active_or_starting()
                         && !scope.active()
                         && !scanner.active()
@@ -3146,7 +3279,8 @@ fn main() -> ! {
             css_view = None;
         }
         let css_open = css_view.is_some();
-        let watch_pair = if !css_open
+        let watch_pair = if !lab_tx_blocked
+            && !css_open
             && view.dual_watch
             && view.screen == Screen::Home
             && view.entry.is_none()
@@ -3456,6 +3590,7 @@ fn main() -> ! {
                     .as_ref()
                     .is_some_and(|(target, p)| tx_permitted(&app, target, *p, raw_ptt));
             if LIVE_TX
+                && !lab_tx_blocked
                 && !css_open
                 && !was_css_receive
                 && app.view_ref().screen != Screen::Crossband
@@ -3604,9 +3739,15 @@ fn main() -> ! {
                 || now.wrapping_sub(signal_at) >= if packet_rx.needs_audio() { 50 } else { 1 })
         {
             if let Some(p) = current {
+                #[cfg(feature = "bk-dsb-lab")]
+                let lab_sample = radio.bk_dsb_mode().map(|_| radio.observe_bk_dsb(p.audio));
+                #[cfg(not(feature = "bk-dsb-lab"))]
+                let lab_sample = None;
                 let fresh = checked(
                     &mut log,
-                    if packet_rx.needs_audio() {
+                    if let Some(result) = lab_sample {
+                        result
+                    } else if packet_rx.needs_audio() {
                         let mut audio = p.audio;
                         audio.monitor = true;
                         radio.observe(audio, 0)
@@ -3672,6 +3813,41 @@ fn main() -> ! {
                 }
             }
         }
+        #[cfg(feature = "bk-dsb-lab")]
+        {
+            use render::BkDsbLabStatus as S;
+            let status = match radio.bk_dsb_mode() {
+                Some(_) if radio.state() != RfState::Receiving || !radio.audio_open() => {
+                    S::Starting
+                }
+                Some(bk_dsb_lab::Mode::Af4) => S::Af4,
+                Some(bk_dsb_lab::Mode::Af5) => S::Af5,
+                None if lab_blocked => S::Blocked,
+                None => S::Reference,
+            };
+            if status != lab_status {
+                let code = match status {
+                    S::Reference => 0,
+                    S::Blocked => 1,
+                    S::Starting => 2,
+                    S::Af4 => 4,
+                    S::Af5 => 5,
+                };
+                event(
+                    &mut log,
+                    0x18d,
+                    [
+                        code,
+                        current
+                            .and_then(|p| p.receive)
+                            .map_or(0, |r| r.frequency_10hz),
+                        radio.bk_dsb_mode().map_or(0, bk_dsb_lab::Mode::code),
+                    ],
+                );
+                app.set_bk_dsb_lab(status);
+                lab_status = status;
+            }
+        }
         let mut watch_rx = None;
         if let (Some((slot, receive)), Some(watch), Some(signal)) =
             (watch_receive, dual_watch.as_mut(), last_signal)
@@ -3690,7 +3866,11 @@ fn main() -> ! {
         }
         let view = *app.view_ref();
         if view.screen == Screen::Crossband {
-            if upper || lower {
+            if lab_tx_blocked || upper || lower {
+                if lab_tx_blocked && relay_active {
+                    stop_relay(&mut radio, &mut secondary);
+                    relay_active = false;
+                }
                 relay_session = None;
                 checked(
                     &mut log,

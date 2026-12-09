@@ -25,7 +25,15 @@ use crate::meter::{receive_segments, transmit_segments, SEGMENTS as METER_SEGMEN
 #[path = "signaling_popup.rs"]
 mod signaling_popup;
 pub use signaling_popup::{DtmfReception, NameReception};
-pub const NAME_POPUP_PRIORITY_ROWS: (u16, u16) = signaling_popup::NAME_PRIORITY_ROWS;
+pub const NAME_POPUP_PRIORITY_ROWS: (u16, u16) = signaling_popup::ROWS;
+
+pub const fn signaling_rows(screen: Screen) -> Option<(u16, u16)> {
+    match screen {
+        Screen::Home => Some(signaling_popup::ROWS),
+        Screen::Spectrum | Screen::Shortwave | Screen::Crossband => None,
+        _ => Some((28, 48)),
+    }
+}
 
 #[path = "damage.rs"]
 mod damage;
@@ -58,6 +66,11 @@ pub use utility::ShortwaveScope;
 mod audio_capture;
 #[cfg(feature = "pa5-audio")]
 pub use audio_capture::{render_audio_rows, AudioCaptureStatus, AudioCaptureView};
+#[cfg(feature = "bk-dsb-lab")]
+#[path = "bk_dsb_lab.rs"]
+mod bk_dsb_lab;
+#[cfg(feature = "bk-dsb-lab")]
+pub use bk_dsb_lab::{render_bk_dsb_lab_rows, BkDsbLabStatus, BK_DSB_LAB_STATUS_ROWS};
 use utility::{shortwave_processing_label, shortwave_scope_page, utility_page};
 
 pub const WIDTH: usize = 240;
@@ -107,7 +120,8 @@ pub mod color {
     pub(super) const TX: u16 = 0x319f;
     // Pure red in the portrait panel's native BGR565 order.
     pub(super) const TX_OUTLINE: u16 = 0x001f;
-    pub(super) const RX_OUTLINE: u16 = 0x07e0;
+    pub(super) const RX_OUTLINE: u16 = 0x5de9;
+    pub(super) const METER_TRACK: u16 = 0x2949;
     // Portrait panel uses MADCTL BGR. These two badges are authored in
     // panel order; the established palette and the S-meter stay as before.
     pub const AM_BADGE: u16 = 0x421f;
@@ -487,20 +501,6 @@ pub fn render_home_outline_edge<B: DisplayBus, D: Delay>(
         home_frame_ink(active_slot, slot)
     };
     let (x, y, width, height) = edge.rect();
-    // The popup is above the VFO cards. Narrow direct LCD writes must obey
-    // the same composition order as the full-row painter.
-    if height == 1
-        && radio.signaling_popup().is_some()
-        && (signaling_popup::ROWS.0..signaling_popup::ROWS.1).contains(&y)
-    {
-        let (left, right) = signaling_popup::COLUMNS;
-        display
-            .fill_rect(x, y, left - x, 1, ink)
-            .map_err(RenderError::Display)?;
-        return display
-            .fill_rect(right, y, x + width - right, 1, ink)
-            .map_err(RenderError::Display);
-    }
     display
         .fill_rect(x, y, width, height, ink)
         .map_err(RenderError::Display)
@@ -672,8 +672,7 @@ pub fn render_window_with_spectrum_graph<B: DisplayBus, D: Delay>(
     let reuse_band = model.view.screen == Screen::Spectrum
         && model.spectrum.is_some()
         && !model.view.spectrum_menu
-        && model.view.notice == Notice::None
-        && model.radio.signaling_popup().is_none();
+        && model.view.notice == Notice::None;
     for y in start_y..end_y {
         // The immutable model and complete row interval were checked before
         // begin_window. Do not walk cached lists or recheck numeric entry for
@@ -772,9 +771,6 @@ fn render_validated_row(
         notice(row, out, model.view.display_notice());
     } else {
         footer(row, out, model);
-    }
-    if let Some(report) = model.radio.signaling_popup() {
-        signaling_popup::paint(row, out, report);
     }
 }
 
@@ -994,6 +990,10 @@ fn home_header(row: u16, out: &mut Row<'_>, model: &Model<'_>) {
     if let Some(label) = notice_label(model.view.display_notice()) {
         rect(row, out, 0, 17, WIDTH, 10, color::WARNING_BACKGROUND);
         centered(row, out, 18, 1, label, color::WARNING);
+    } else if (signaling_popup::ROWS.0..signaling_popup::ROWS.1).contains(&row) {
+        if let Some(report) = model.radio.signaling_popup() {
+            signaling_popup::paint(row, out, 18, report);
+        }
     }
     if model.view.locked {
         rect(row, out, 146, 1, 20, 16, color::WARNING);
@@ -1067,6 +1067,15 @@ fn radio_banner(row: u16, out: &mut Row<'_>, model: &Model<'_>) {
         WIDTH
     };
     rect(row, out, 0, 28, width, 20, background);
+    if model.view.screen != Screen::Home
+        && signaling_rows(model.view.screen).is_some()
+        && model.radio.state == RadioState::Receiving
+    {
+        if let Some(report) = model.radio.signaling_popup() {
+            signaling_popup::paint(row, out, 34, report);
+            return;
+        }
+    }
     centered_within(row, out, 34, 1, label, foreground, width);
 }
 
@@ -2375,45 +2384,28 @@ fn slot_card(row: u16, out: &mut Row<'_>, model: &Model<'_>, slot: Slot) {
         let mut zone = Text::new();
         if let Some(cb) = cb {
             let _ = zone.write_str(cb_grid_label(cb.grid));
-        } else if content.zone.is_none() {
-            let _ = zone.write_str("\x1f07F");
-        } else if let Some(name) = content.zone_name {
-            let decoded = channel_name(name);
-            let _ = write!(zone, "\x1f07E {}", decoded.as_str());
-        } else {
-            let _ = write!(zone, "\x1f07E {}", u16::from(content.zone.unwrap()) + 1);
+        } else if content.mode == Mode::Channel {
+            if let Some(name) = content.zone_name {
+                let _ = zone.write_str(channel_name(name).as_str());
+            } else if let Some(index) = content.zone {
+                let _ = write!(zone, "\x1f07E {}", u16::from(index) + 1);
+            } else {
+                let _ = zone.write_str("\x1f07F");
+            }
         }
-        text(row, out, 96, top + 7, 1, zone.as_str(), color::MUTED);
+        slot_zone_text(row, out, top + 7, zone.as_str());
     }
-    if transmitting {
-        let (badge_start, badge_end) = home_ptt_badge_rows(slot);
-        rect(
-            row,
-            out,
-            172,
-            badge_start,
-            63,
-            badge_end - badge_start,
-            background,
-        );
-        rect(
-            row,
-            out,
-            176,
-            badge_start,
-            50,
-            badge_end - badge_start,
-            color::TX,
-        );
-        text(
-            row,
-            out,
-            187,
-            badge_start + 5,
-            1,
-            if slot == Slot::A { "PTT A" } else { "PTT B" },
-            color::TEXT,
-        );
+    let badge = if transmitting {
+        Some(("TX", color::TX, color::TEXT))
+    } else if model.radio.receiving_slot() == Some(slot) {
+        Some(("RX", color::RX_OUTLINE, color::BACKGROUND))
+    } else {
+        None
+    };
+    if let Some((label, fill, ink)) = badge {
+        let (start, end) = home_ptt_badge_rows(slot);
+        rect(row, out, 176, start, 50, end - start, fill);
+        text(row, out, 195, start + 5, 1, label, ink);
     }
     let entry = if active { model.view.entry } else { None };
     let name_y = top + HOME_NAME_Y;
@@ -2522,35 +2514,26 @@ fn slot_card(row: u16, out: &mut Row<'_>, model: &Model<'_>, slot: Slot) {
         }
     }
     if live_metadata {
-        let (label, ink) = match model.radio.modulation {
-            Modulation::Am if !(transmitting && cb.is_some()) => ("AM", color::AM_BADGE),
-            _ => ("FM", color::FM_BADGE),
-        };
-        let x = if content.mode == Mode::Vfo { 108 } else { 148 };
-        text(row, out, x, top + HOME_META_Y + 2, 1, label, ink);
+        text(
+            row,
+            out,
+            148,
+            top + HOME_META_Y + 2,
+            1,
+            home_modulation_label(model.radio.modulation, transmitting && cb.is_some()),
+            color::TEXT,
+        );
     }
     if live_metadata || active {
-        let power = if live_metadata {
-            model.radio.power
-        } else {
-            None
-        };
-        let ink = match power.and_then(Power::decode) {
-            Some(Power::Low) => 0x001f,    // Native panel BGR565: red.
-            Some(Power::Medium) => 0x07ff, // Yellow.
-            Some(Power::High) => 0x07e0,   // Green.
-            None => color::MUTED,
-        };
-        // The acknowledged setting belongs to the actual RF slot, including
-        // lower-PTT transmission while the editing focus remains on A.
+        let power = live_metadata.then_some(model.radio.power).flatten();
         text(
             row,
             out,
             210,
-            top + HOME_META_Y - 3,
-            2,
+            top + HOME_META_Y + 2,
+            1,
             power.map(power_label).unwrap_or("?"),
-            ink,
+            color::TEXT,
         );
     }
     slot_meter(
@@ -2559,6 +2542,36 @@ fn slot_card(row: u16, out: &mut Row<'_>, model: &Model<'_>, slot: Slot) {
         top + HOME_METER_Y,
         home_meter(&model.view, model.radio, slot),
     );
+}
+
+fn slot_zone_text(row: u16, out: &mut Row<'_>, y: u16, value: &str) {
+    const X: usize = 96;
+    const CELLS: usize = 12; // Ends before the RX/TX badge at x=176.
+    let translated;
+    let value = if value.contains('\x1f') {
+        translated = locale::resolve(value, out.language);
+        translated.as_str()
+    } else {
+        value
+    };
+    if value.chars().count() > CELLS {
+        let mut fitted = Text::new();
+        for ch in value.chars().take(CELLS - 3) {
+            let _ = fitted.write_char(ch);
+        }
+        let _ = fitted.write_str("...");
+        raw_text(row, out, X, y, 1, fitted.as_str(), color::MUTED);
+    } else {
+        raw_text(row, out, X, y, 1, value, color::MUTED);
+    }
+}
+
+fn home_modulation_label(mode: Modulation, cb_transmitting: bool) -> &'static str {
+    if mode == Modulation::Am && !cb_transmitting {
+        "AM"
+    } else {
+        "FM"
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -2608,47 +2621,23 @@ fn slot_meter(row: u16, out: &mut Row<'_>, top: u16, reading: MeterReading) {
     }
     const LEFT: usize = 46;
     const PITCH: usize = 15;
-    let (label, unit, lit, enabled) = match reading {
+    let (unit, lit, ink) = match reading {
         MeterReading::Receive(value) => (
-            "RX",
             if value.is_some() { "REL" } else { "--" },
             value,
-            true,
+            color::RX_OUTLINE,
         ),
         MeterReading::Transmit(value) => {
-            ("TX", if value.is_some() { "SET" } else { "?" }, value, true)
+            (if value.is_some() { "SET" } else { "?" }, value, color::TX)
         }
-        MeterReading::Inactive => ("--", "--", None, false),
-        MeterReading::Unavailable => ("RX", "--", None, false),
+        MeterReading::Inactive | MeterReading::Unavailable => ("--", None, color::MUTED),
     };
-    text(
-        row,
-        out,
-        16,
-        top,
-        1,
-        label,
-        if matches!(reading, MeterReading::Transmit(_)) {
-            color::TX
-        } else {
-            color::MUTED
-        },
-    );
     text(row, out, 16, top + 8, 1, unit, color::MUTED);
     for index in 0..METER_SEGMENTS {
-        // Native BGR565. Dim shades show the same boundaries at low signal.
-        let (bright, dim) = match index {
-            0..=1 => (0x319f, 0x0848), // red: 0–2
-            2..=5 => (0x075f, 0x01c8), // yellow: 2–6
-            6..=7 => (0xfac6, 0x40a2), // blue: 6–8
-            _ => (0x37e5, 0x09e1),     // green: 8–10, +1 and +2
-        };
-        let fill = if !enabled {
-            color::LINE
-        } else if lit.is_some_and(|count| index < count) {
-            bright
+        let fill = if lit.is_some_and(|count| index < count) {
+            ink
         } else {
-            dim
+            color::METER_TRACK
         };
         rect(
             row,
@@ -5500,10 +5489,11 @@ mod tests {
     }
 
     #[test]
-    fn rx_and_tx_scales_use_the_same_four_color_boundaries() {
-        for reading in [
-            MeterReading::Receive(Some(12)),
-            MeterReading::Transmit(Some(12)),
+    fn home_meter_uses_one_ink_per_state_and_neutral_empty_cells() {
+        for (reading, ink, count) in [
+            (MeterReading::Receive(Some(8)), color::RX_OUTLINE, 8),
+            (MeterReading::Transmit(Some(6)), color::TX, 6),
+            (MeterReading::Unavailable, color::METER_TRACK, 0),
         ] {
             let mut row = [0; WIDTH];
             slot_meter(
@@ -5516,10 +5506,10 @@ mod tests {
                 reading,
             );
             let cells: [u16; 12] = core::array::from_fn(|index| row[46 + index * 15]);
-            assert_eq!(&cells[0..2], &[0x319f; 2]);
-            assert_eq!(&cells[2..6], &[0x075f; 4]);
-            assert_eq!(&cells[6..8], &[0xfac6; 2]);
-            assert_eq!(&cells[8..12], &[0x37e5; 4]);
+            assert!(cells[..count].iter().all(|&pixel| pixel == ink));
+            assert!(cells[count..]
+                .iter()
+                .all(|&pixel| pixel == color::METER_TRACK));
         }
     }
 
@@ -5549,7 +5539,7 @@ mod tests {
     }
 
     #[test]
-    fn large_power_follows_actual_b_tx_while_a_has_an_entry() {
+    fn neutral_power_follows_actual_b_tx_while_a_has_an_entry() {
         let mut old = model(Screen::Home);
         old.view.active_slot = Slot::A;
         old.view.entry = Some(crate::controller::Entry {
@@ -5560,20 +5550,20 @@ mod tests {
         old.radio.state = RadioState::Transmitting;
         old.radio.tx_slot = Some(Slot::B);
         old.radio.power = Some(0);
-        for (power, ink) in [(0, 0x001f), (1, 0x07ff), (2, 0x07e0)] {
+        for power in 0..=2 {
             let mut new = old;
             new.radio.power = Some(power);
             compare_radio_incremental(old, new);
-            let top = home_slot_rows(Slot::B).0 + HOME_META_Y - 3;
+            let top = home_slot_rows(Slot::B).0 + HOME_META_Y + 2;
             let mut painted_rows = 0;
-            for y in top..top + 14 {
+            for y in top..top + 7 {
                 let mut pixels = [0; WIDTH];
                 render_row(y, &mut pixels, &new).unwrap();
-                if pixels[210..222].contains(&ink) {
+                if pixels[210..215].contains(&color::TEXT) {
                     painted_rows += 1;
                 }
             }
-            assert!(painted_rows > 7, "power glyph must use the large font");
+            assert!(painted_rows >= 5, "power uses the shared metadata baseline");
             old = new;
         }
     }
@@ -5730,12 +5720,119 @@ mod tests {
             for y in badge_top..badge_top + 7 {
                 let mut row = [0; WIDTH];
                 render_row(y, &mut row, &transmitting).unwrap();
-                saw_fm |= row[108..120].contains(&color::FM_BADGE);
-                assert!(!row[108..120].contains(&color::AM_BADGE));
+                saw_fm |= row[148..160].contains(&color::TEXT);
+                assert!(!row[148..160].contains(&color::AM_BADGE));
+                assert!(!row[148..160].contains(&color::FM_BADGE));
             }
             assert!(saw_fm);
             compare_radio_incremental(receiving, transmitting);
             compare_radio_incremental(transmitting, receiving);
+        }
+    }
+
+    #[test]
+    fn russian_home_gallery_and_nonoverlap() {
+        use std::{env, fs};
+
+        const LONG_GBK: &[u8] = b"\xA7\xB2\xA7\xA6\xA7\xB1\xA7\xAA\xA7\xB4\xA7\xA7\xA7\xB2\x31\x21";
+        let mut idle = model(Screen::Home);
+        idle.view.language = Language::Russian;
+        idle.view.mode = Mode::Vfo;
+        idle.view.dual_watch = true;
+        idle.view.vfo_10hz = 14_550_000;
+        idle.battery_mv = Some(7820);
+        idle.radio.state = RadioState::Receiving;
+        idle.radio.power = Some(0);
+        idle.peer = Some(PeerView {
+            slot: Slot::B,
+            mode: Mode::Channel,
+            frequency_10hz: Some(43_350_000),
+            tx_frequency_10hz: Some(43_355_000),
+            channel: Some(23),
+            name: LONG_GBK,
+            zone: Some(0),
+            zone_name: Some(b"REPEATER-ZONE-16"),
+            reverse: false,
+        });
+        assert_eq!(channel_name(LONG_GBK).as_str(), "РЕПИТЁР1!");
+
+        let mut rx = idle;
+        rx.radio.rx_slot = Some(Slot::B);
+        rx.radio.squelch_open = true;
+        rx.radio.rssi = Some(181);
+        rx.radio.meter_floor = 150;
+        compare_radio_incremental(idle, rx);
+        compare_radio_incremental(rx, idle);
+
+        let mut dtmf = rx;
+        dtmf.radio.dtmf = DtmfReception::new(Slot::B, "1234567890*#ABCD");
+        let mut name = rx;
+        name.radio.radio_name = Some(NameReception::new(
+            Slot::B,
+            uv98_signaling::radio_name::RadioName::from_payload(*b"ABCDEFGHIJKLMNOP").unwrap(),
+        ));
+        let mut warning = dtmf;
+        warning.view.notice = Notice::InvalidFrequency;
+        warning.battery_mv = Some(6600);
+        let mut tx = rx;
+        tx.radio.state = RadioState::Transmitting;
+        tx.radio.tx_slot = Some(Slot::B);
+        tx.radio.power = Some(1);
+
+        let mut before = [0; WIDTH];
+        let mut after = [0; WIDTH];
+        let (top, _) = home_slot_rows(Slot::B);
+        render_row(top + 5, &mut before, &idle).unwrap();
+        render_row(top + 5, &mut after, &rx).unwrap();
+        assert_ne!(before[176], color::RX_OUTLINE);
+        assert_eq!(after[176], color::RX_OUTLINE);
+        // The border of the focus icon is intentionally dark; sample inside it.
+        render_row(home_slot_rows(Slot::A).0 + 6, &mut after, &rx).unwrap();
+        assert_eq!(after[15], color::ACCENT);
+        assert_ne!(after[176], color::RX_OUTLINE);
+        render_row(top + 5, &mut after, &tx).unwrap();
+        assert_eq!(after[176], color::TX);
+
+        for (tag, shown) in [("dtmf", dtmf), ("name", name), ("warning", warning)] {
+            let mut reference = shown;
+            reference.radio.dtmf = None;
+            reference.radio.radio_name = None;
+            for y in 0..HEIGHT {
+                render_row(y, &mut before, &reference).unwrap();
+                render_row(y, &mut after, &shown).unwrap();
+                if !((17..27).contains(&y) && tag != "warning") {
+                    assert_eq!(
+                        before, after,
+                        "{tag} altered the frequency, meter, or battery on row {y}"
+                    );
+                }
+            }
+        }
+
+        if let Some(output) = env::var_os("RT880_HOME_GALLERY") {
+            let output = std::path::PathBuf::from(output);
+            fs::create_dir_all(&output).unwrap();
+            for (label, model) in [
+                ("01-idle-ru-long-name", idle),
+                ("02-focus-a-rx-b", rx),
+                ("03-dtmf-b", dtmf),
+                ("04-name-b", name),
+                ("05-simulated-tx-b", tx),
+                ("06-low-battery-and-warning", warning),
+            ] {
+                let mut ppm = std::format!("P6\n{WIDTH} {HEIGHT}\n255\n").into_bytes();
+                for y in 0..HEIGHT {
+                    render_row(y, &mut after, &model).unwrap();
+                    for word in after {
+                        ppm.extend_from_slice(&[
+                            ((word & 31) * 255 / 31) as u8,
+                            ((word >> 5 & 63) * 255 / 63) as u8,
+                            ((word >> 11) * 255 / 31) as u8,
+                        ]);
+                    }
+                }
+                fs::write(output.join(std::format!("{label}.ppm")), ppm).unwrap();
+            }
         }
     }
 
@@ -5766,12 +5863,12 @@ mod tests {
         let name = RadioName::from_payload(*b"QRST UVWXYZ 0123").unwrap();
         let mut shown = dtmf;
         shown.radio.radio_name = Some(NameReception::new(Slot::B, name));
-        assert_eq!(compare_radio_incremental(dtmf, shown), WIDTH * 58);
+        assert_eq!(compare_radio_incremental(dtmf, shown), WIDTH * 10);
 
         let mut changed_slot = shown;
         changed_slot.radio.radio_name = Some(NameReception::new(Slot::A, name));
-        assert_eq!(compare_radio_incremental(shown, changed_slot), WIDTH * 58);
-        assert_eq!(compare_radio_incremental(changed_slot, dtmf), WIDTH * 58);
+        assert_eq!(compare_radio_incremental(shown, changed_slot), WIDTH * 10);
+        assert_eq!(compare_radio_incremental(changed_slot, dtmf), WIDTH * 10);
 
         let mut tx = shown;
         tx.radio.state = RadioState::Transmitting;
@@ -5783,15 +5880,17 @@ mod tests {
     #[test]
     fn dtmf_popup_changes_and_tx_removal_match_a_complete_frame() {
         for screen in [Screen::Home, Screen::Menu, Screen::Keys] {
+            let (top, bottom) = signaling_rows(screen).unwrap();
+            let expected_pixels = WIDTH * usize::from(bottom - top);
             let mut before = model(screen);
             before.radio.state = RadioState::Receiving;
             let mut shown = before;
             shown.radio.dtmf = DtmfReception::new(Slot::B, "0011ABCD*#");
-            assert_eq!(compare_radio_incremental(before, shown), WIDTH * 58);
+            assert_eq!(compare_radio_incremental(before, shown), expected_pixels);
             let mut changed = shown;
             changed.radio.dtmf = DtmfReception::new(Slot::B, "0011ABCD*#22");
-            assert_eq!(compare_radio_incremental(shown, changed), WIDTH * 58);
-            assert_eq!(compare_radio_incremental(changed, before), WIDTH * 58);
+            assert_eq!(compare_radio_incremental(shown, changed), expected_pixels);
+            assert_eq!(compare_radio_incremental(changed, before), expected_pixels);
             let mut tx = shown;
             tx.radio.state = RadioState::Transmitting;
             tx.radio.tx_slot = Some(Slot::A);

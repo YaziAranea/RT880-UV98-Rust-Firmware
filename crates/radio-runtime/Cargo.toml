@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [features]
+bk-dsb-lab = []
 rf-profile = []
 rf-thumb = []
 rf-ab = ["rf-profile", "rf-thumb"]

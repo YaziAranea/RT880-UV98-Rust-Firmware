@@ -250,6 +250,8 @@ fn selected_channel_view<'a>(
 }
 
 pub struct App<N, L, D> {
+    #[cfg(feature = "bk-dsb-lab")]
+    bk_dsb_lab: render::BkDsbLabStatus,
     #[cfg(feature = "pa5-audio")]
     audio_capture: render::AudioCaptureView,
     nor: N,
@@ -323,6 +325,17 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
         }
     }
 
+    #[cfg(feature = "bk-dsb-lab")]
+    pub fn set_bk_dsb_lab(&mut self, status: render::BkDsbLabStatus) {
+        if self.bk_dsb_lab != status {
+            self.bk_dsb_lab = status;
+            if self.status.view.screen == Screen::About {
+                let (start, end) = render::BK_DSB_LAB_STATUS_ROWS;
+                self.pending_rows.mark(start, end);
+            }
+        }
+    }
+
     pub fn new(nor: N, lcd: L, delay: D, timing: Timing, expected_sha256: [u8; 32]) -> Self {
         let bitmap = [0; 128];
         let controller = Controller::new(&bitmap, 14_550_000);
@@ -330,6 +343,8 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
         Self {
             #[cfg(feature = "pa5-audio")]
             audio_capture: render::AudioCaptureView::default(),
+            #[cfg(feature = "bk-dsb-lab")]
+            bk_dsb_lab: render::BkDsbLabStatus::Reference,
             nor,
             display: Display::new_portrait(lcd, delay),
             diagnostic: Diagnostic::new(),
@@ -2304,17 +2319,16 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
                 self.pending_rows.mark(start, end);
             }
         }
-        if self.radio.state == render::RadioState::Receiving {
-            if self.last_radio.radio_name != self.radio.radio_name
-                && self.radio.signaling_popup_damage(self.last_radio).is_some()
-            {
-                self.mark_priority(render::NAME_POPUP_PRIORITY_ROWS);
+        if let Some((start, end)) = render::signaling_rows(screen) {
+            if self.radio.signaling_popup_damage(self.last_radio).is_some() {
+                if self.radio.state == render::RadioState::Receiving {
+                    // Small status strip, never a card overlay.
+                    self.mark_priority((start, end));
+                } else {
+                    // Removal stays queued; a real TX badge can preempt it.
+                    self.priority_rows.clear(start, end);
+                }
             }
-        } else if self.last_radio.state == render::RadioState::Receiving {
-            // Remaining popup damage stays in the ordinary queue. Preserve
-            // the shared fairness budget when radio states change rapidly.
-            let (start, end) = render::NAME_POPUP_PRIORITY_ROWS;
-            self.priority_rows.clear(start, end);
         }
         let old_tx = self.last_radio.transmitting_slot();
         let new_tx = self.radio.transmitting_slot();
@@ -2409,6 +2423,17 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
         columns: core::ops::Range<usize>,
     ) -> Result<(), Error<N::Error, L::Error>> {
         let screen = self.status.view.screen;
+        #[cfg(feature = "bk-dsb-lab")]
+        if screen == Screen::About {
+            return render::render_bk_dsb_lab_rows(
+                &mut self.display,
+                self.bk_dsb_lab,
+                self.status.view.language(),
+                start,
+                end,
+            )
+            .map_err(Error::Render);
+        }
         #[cfg(feature = "pa5-audio")]
         if screen == Screen::About {
             return render::render_audio_rows(

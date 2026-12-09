@@ -7,6 +7,7 @@ build = "build.rs"
 description = "Experimental radio diagnostic image for the related UV98/RT880 board profile"
 
 [features]
+bk-dsb-lab = ["uv98-radio-runtime/bk-dsb-lab", "uv98-handheld-app/bk-dsb-lab"]
 default = []
 upper-exo-tx-trial = []
 channel-tx = []
