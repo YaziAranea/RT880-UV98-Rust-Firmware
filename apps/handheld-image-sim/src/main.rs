@@ -2990,7 +2990,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         assert!(key.ptt_tx_requested);
         assert_eq!(key.ptt_slot, Some(Slot::B));
         empty_app.set_radio_view(tx_b).unwrap();
-        let seconds = (empty_app.status().view.tx_timeout.milliseconds() / 1_000) as u8;
+        let seconds = (empty_app.status().view.tx_timeout.milliseconds() / 1_000) as u16;
         empty_app.set_tx_status(Some(seconds), None).unwrap();
         frames.push(capture(
             &mut empty_app,

@@ -431,3 +431,6 @@ RX+ОБЗОР	RX+SWEEP	RX+SCAN
 ОЖИДАНИЕ СОХРАНЕНИЯ	SAVE PENDING	SPEICHERN AUSSTEHEND
 DSB: ТОЛЬКО ПРИЁМ	DSB: RECEIVE ONLY	DSB: NUR EMPFANG
 ПРИЁМ ПРЕРВАН	RX INTERRUPTED	EMPFANG BEENDET
+С / НИЗК.	S / LOW	S / NIEDRIG
+ВЫКЛ. (ДО 10 М)	OFF (MAX 10 M)	AUS (BIS 10 M)
+НИЗК. + PTT; ИНАЧЕ СТАРЫЙ ЛИМИТ	LOW + PTT; ELSE OLD LIMIT	NIEDRIG + PTT; SONST ALT

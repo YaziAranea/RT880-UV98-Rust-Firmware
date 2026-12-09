@@ -10,10 +10,12 @@
 //! the receive route for a duplex channel). A traced software route is not a
 //! measured RF coverage or output-power specification.
 
-use crate::{policy, ptt::Input, TX_TIMEOUT_MS};
+use crate::{policy, ptt::Input, LOW_MANUAL_HARD_SECONDS, TX_TIMEOUT_MS};
 use uv98_band_plan::{select_routes, SelectorMode};
 use uv98_codeplug::channels::Tone;
-use uv98_handheld_ui::controller::{Context, Mode, ScanState, Screen, SideAction, Slot, View};
+use uv98_handheld_ui::controller::{
+    Context, ExtendedTxTimeout, Mode, ScanState, Screen, SideAction, Slot, TxTimeout, View,
+};
 use uv98_rf_sequence::{Modulation, TxRequest, Width};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,7 +56,35 @@ pub struct Authorization {
     binding: SideAction,
 }
 
+/// An opt-in for an already authorized physical PTT, never for APRS,
+/// relay, voice recordings or the historical TX trial. Runtime still
+/// has to apply and verify the calibrated PA word before extending.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LowManualTimer {
+    pub(crate) request: TxRequest,
+    pub(crate) fallback_ms: u32,
+    pub(crate) seconds: u16,
+}
+
 impl Authorization {
+    pub fn low_manual_timer(
+        self,
+        fallback: TxTimeout,
+        requested: Option<ExtendedTxTimeout>,
+    ) -> Option<LowManualTimer> {
+        let requested = requested?;
+        if !matches!(self.source, Source::Upper | Source::Lower) || self.transmit.power != 0 {
+            return None;
+        }
+        Some(LowManualTimer {
+            request: self.transmit,
+            fallback_ms: fallback.milliseconds(),
+            seconds: requested
+                .user_limit_seconds()
+                .unwrap_or(LOW_MANUAL_HARD_SECONDS),
+        })
+    }
+
     #[cfg(feature = "voice-keyer")]
     pub fn voice_key(self) -> Option<u8> {
         match self.source {
@@ -352,6 +382,29 @@ mod tests {
         .unwrap()
     }
 
+    #[test]
+    fn only_manual_low_authorization_can_request_the_extended_timer() {
+        let mut v = view();
+        v.side_bindings[1] = SideAction::Active;
+        let raw = record(14_550_000, 14_550_000);
+        for power in 0..=2 {
+            let p = profile(v, &raw, power);
+            for input in [UPPER, LOWER] {
+                let authorization = authorize(v, p, input).unwrap();
+                assert!(authorization
+                    .low_manual_timer(TxTimeout::Seconds20, None)
+                    .is_none());
+                let selected = authorization
+                    .low_manual_timer(TxTimeout::Seconds20, Some(ExtendedTxTimeout::Off));
+                assert_eq!(selected.is_some(), power == 0);
+                if let Some(selected) = selected {
+                    assert_eq!(selected.seconds, 600);
+                    assert_eq!(selected.fallback_ms, 20_000);
+                }
+            }
+        }
+    }
+
     #[cfg(feature = "voice-keyer")]
     #[test]
     fn voice_authorization_uses_active_slot_and_rejects_other_intents() {
@@ -364,6 +417,9 @@ mod tests {
         let p = profile(v, &record(14_550_000, 14_550_000), 0);
         let a = authorize_voice(&v, &v, &p, 6).unwrap();
         assert_eq!(a.source, Source::VoiceKey(6));
+        assert!(a
+            .low_manual_timer(TxTimeout::Seconds30, Some(ExtendedTxTimeout::Off))
+            .is_none());
         assert_eq!(a.slot, Slot::B);
         assert_eq!(authorize_voice(&v, &v, &p, 8), Err(Denied::Binding));
         assert_eq!(

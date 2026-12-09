@@ -32,7 +32,7 @@ fn page_open_draws_title_and_control_before_body() {
 
         let control_top = match screen {
             Screen::Setting => 123,
-            Screen::Step => 70 + u16::from(app.status.view.step_index) * 33,
+            Screen::Step => 58 + u16::from(app.status.view.step_menu_index()) * 27,
             Screen::Channels => 57,
             Screen::ScanRange => 64,
             _ => unreachable!(),

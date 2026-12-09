@@ -33,6 +33,51 @@ fn tick(app: &mut TestApp, scanner: &mut Scanner, now: u32, state: RadioState, o
 }
 
 #[test]
+fn manual_fine_vfo_keys_reach_the_rx_plan_but_not_the_scan_grid() {
+    use controller::{Mode, STEP_10HZ, VFO_FINE_100, VFO_FINE_50};
+    use uv98_radio_runtime::policy;
+
+    let mut app = app(Memory::new(), PRESERVED_CALIBRATION_SHA256);
+    app.start(0).unwrap();
+    if app.view_ref().mode == Mode::Channel {
+        event(&mut app, InputEvent::Hold(Key::Menu));
+    }
+    let initial = app.view_ref().vfo_10hz;
+    let coarse = STEP_10HZ[usize::from(app.view_ref().step_index)];
+    let cfg = policy::Settings {
+        squelch: 2,
+        mic_gain: 8,
+        fm_volume: [10, 5],
+        am_volume: [10, 5],
+        squelch_delay: 10,
+    };
+    let rx_frequency = |app: &TestApp| {
+        policy::profile(*app.view_ref(), None, cfg, policy::Overrides::default())
+            .unwrap()
+            .receive
+            .unwrap()
+            .frequency_10hz
+    };
+
+    for (fine, delta_10hz) in [(VFO_FINE_50, 5), (VFO_FINE_100, 10)] {
+        event(&mut app, InputEvent::Short(Key::Hash));
+        for _ in app.view_ref().step_menu_index()..fine {
+            event(&mut app, InputEvent::Short(Key::Down));
+        }
+        assert_eq!(app.view_ref().step_menu_index(), fine);
+        event(&mut app, InputEvent::Short(Key::Menu));
+        event(&mut app, InputEvent::Short(Key::Up));
+        assert_eq!(rx_frequency(&app), initial + delta_10hz);
+        assert!(matches!(
+            policy::scan_target(*app.view_ref()).unwrap(),
+            scan::Target::Vfo { step, .. } if step == coarse
+        ));
+        event(&mut app, InputEvent::Short(Key::Down));
+        assert_eq!(rx_frequency(&app), initial);
+    }
+}
+
+#[test]
 fn hardware_sample_reaches_the_journal_and_marked_first_vfo_point_is_not_tuned() {
     use uv98_radio_runtime::{Audio, Signal};
     use uv98_rf_sequence::Modulation;

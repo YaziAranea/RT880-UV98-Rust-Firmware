@@ -426,9 +426,28 @@ fn tx_permitted<N: Bus, L: DisplayBus, D: uv98_display::Delay>(
 
 fn tx_hold_within_limit(timer: TxTimer, now: u32) -> bool {
     if cfg!(feature = "channel-tx") {
-        tx_policy::hold_within_limit(timer.start_ms(), now) && timer.remaining_ms(now) != 0
+        timer.remaining_ms(now) != 0
     } else {
         tx_trial::hold_within_limit(timer.start_ms(), now)
+    }
+}
+
+// All three immediate physical guards use the same read order and reject
+// uncertain matrix and side-ladder samples, including the extended LOW path.
+#[inline(never)]
+fn fresh_manual_ptt(
+    log: &mut TxLogger,
+    side: &mut uv98_sidekeys_at32::hardware::SideAdc<Timing>,
+    keys: &mut uv98_keyscan_at32::hardware::KeyScanner<Timing>,
+) -> ptt::Input {
+    let adc = checked(log, side.sample(), 0xE055).raw;
+    let guard = keys.guard_scan();
+    let lower = LOWER_PTT_ENABLED && ptt::lower_pressed(adc);
+    ptt::Input {
+        upper: guard.as_ref().is_ok_and(|scan| scan.ptt_pressed()),
+        lower,
+        clean: guard.as_ref().is_ok_and(|scan| scan.matrix_clear())
+            && (ptt::side_idle(adc) || lower),
     }
 }
 
@@ -1566,12 +1585,16 @@ fn main() -> ! {
                             tx_policy::authorize_target(&view, target, *p, raw_ptt) == Ok(a)
                         }))
             });
+        // The extended hold never lengthens the original EOT/Roger window.
+        if tx_timer.is_some_and(|timer| timer.needs_physical_hold(now)) {
+            end_release.finish();
+        }
         let mut tail_view = view;
         tail_view.ptt_down = false;
         tail_view.ptt_slot = None;
         let tail_permitted = LIVE_TX
             && !tx_context_blocked
-            && tx_timer.is_some_and(|timer| tx_hold_within_limit(timer, now))
+            && tx_timer.is_some_and(|timer| timer.legacy_remaining_ms(now) != 0)
             && guarded_target.is_some_and(|(target, profile)| {
                 tx_authorization
                     .is_some_and(|a| a.tail_configuration_valid_target(tail_view, target, profile))
@@ -1844,15 +1867,16 @@ fn main() -> ! {
                 }
                 let now = sample_time(&mut time);
                 let within_limit = tx_timer.is_some_and(|timer| tx_hold_within_limit(timer, now));
+                let within_tail = tx_timer.is_some_and(|timer| timer.legacy_remaining_ms(now) != 0);
                 (
                     signaling::Sample {
                         now,
                         voice_held: signal_voice && within_limit,
-                        allow_tail: signal_tail && within_limit,
+                        allow_tail: signal_tail && within_tail,
                     },
                     key,
                     matrix_stable,
-                    within_limit && release == Some(ptt::ReleaseAction::Wait),
+                    within_tail && release == Some(ptt::ReleaseAction::Wait),
                 )
             };
             let (first, key, matrix_stable, waiting) =
@@ -1911,9 +1935,22 @@ fn main() -> ! {
         // Foreground signaling may perform bounded SPI work. Re-evaluate TOT
         // against elapsed time rather than the timestamp before that work.
         let now = sample_time(&mut time);
+        let (now, same_physical_ptt) =
+            if physical_held && tx_timer.is_some_and(|timer| timer.needs_physical_hold(now)) {
+                // The extra interval accepts only fresh evidence of the SAME
+                // hardware PTT, never the release bridge, modem or voice keyer.
+                let input = fresh_manual_ptt(&mut log, &mut side, &mut keys);
+                let held = ptt_guard.observe(input, tx_context_blocked);
+                (sample_time(&mut time), held)
+            } else {
+                (now, false)
+            };
         tx_tones.applied_at(now);
-        let mut tx_ended =
-            checked_tick(&mut log, radio.tick(now, tx_held && !lab_tx_blocked)).tx_ended;
+        let mut tx_ended = checked_tick(
+            &mut log,
+            radio.tick_with_physical_hold(now, tx_held && !lab_tx_blocked, same_physical_ptt),
+        )
+        .tx_ended;
         if !tx_ended && (end_release.waiting() || release_action == Some(ptt::ReleaseAction::Wait))
         {
             // Even if the fresh guard recovered a held button, the earlier
@@ -1942,15 +1979,7 @@ fn main() -> ! {
                 tx_ended = checked_tick(&mut log, radio.tick(now, held)).tx_ended;
                 continue;
             }
-            let fresh_adc = checked(&mut log, side.sample(), 0xE055);
-            let guard = keys.guard_scan();
-            let input = ptt::Input {
-                upper: guard.as_ref().is_ok_and(|s| s.ptt_pressed()),
-                lower: LOWER_PTT_ENABLED && ptt::lower_pressed(fresh_adc.raw),
-                clean: guard.as_ref().is_ok_and(|s| s.matrix_clear())
-                    && (ptt::side_idle(fresh_adc.raw)
-                        || (LOWER_PTT_ENABLED && ptt::lower_pressed(fresh_adc.raw))),
-            };
+            let input = fresh_manual_ptt(&mut log, &mut side, &mut keys);
             let same_source = ptt_guard.observe(input, tx_context_blocked);
             let now = sample_time(&mut time);
             let guarded_target = if cfg!(feature = "channel-tx") {
@@ -3609,15 +3638,7 @@ fn main() -> ! {
                     if manual_requested && LOWER_PTT_ENABLED {
                         // UI and RF polling follow the original sample. Check
                         // the same physical source again before disturbing RX.
-                        let fresh_adc = checked(&mut log, side.sample(), 0xE055);
-                        let guard = keys.guard_scan();
-                        let lower = ptt::lower_pressed(fresh_adc.raw);
-                        launch_ptt = ptt::Input {
-                            upper: guard.as_ref().is_ok_and(|s| s.ptt_pressed()),
-                            lower,
-                            clean: guard.as_ref().is_ok_and(|s| s.matrix_clear())
-                                && (ptt::side_idle(fresh_adc.raw) || lower),
-                        };
+                        launch_ptt = fresh_manual_ptt(&mut log, &mut side, &mut keys);
                     }
                     #[cfg(feature = "voice-keyer")]
                     let voice_authorization = voice_candidate.and_then(|digit| {
@@ -3636,8 +3657,34 @@ fn main() -> ! {
                         checked(&mut log, radio.stop(), 0xE057);
                         let started_at = sample_time(&mut time);
                         let mdc = signaling::mdc_config(target, slot);
-                        checked(
-                            &mut log,
+                        let manual_authorization = if voice_authorization.is_none() {
+                            tx_policy::authorize_target(
+                                app.view_ref(),
+                                target,
+                                *tx_profile,
+                                launch_ptt,
+                            )
+                            .ok()
+                        } else {
+                            None
+                        };
+                        let low_timer = if cfg!(feature = "channel-tx") && manual_requested {
+                            manual_authorization.and_then(|authorized| {
+                                authorized
+                                    .low_manual_timer(target.tx_timeout, target.tx_extended_timeout)
+                            })
+                        } else {
+                            None
+                        };
+                        let started = if let Some(low_timer) = low_timer {
+                            radio.transmit_low_manual(
+                                &calibration,
+                                low_timer,
+                                started_at,
+                                true,
+                                mdc,
+                            )
+                        } else {
                             radio.transmit_with_mdc_limit(
                                 &calibration,
                                 tx,
@@ -3649,9 +3696,9 @@ fn main() -> ! {
                                 } else {
                                     tx_trial::MAX_HELD_MS
                                 },
-                            ),
-                            0xE059,
-                        );
+                            )
+                        };
+                        checked(&mut log, started, 0xE059);
                         if voice_authorization.is_none() {
                             tx_tones.begin_ptt_id_trace(
                                 started_at,
@@ -3661,15 +3708,7 @@ fn main() -> ! {
                         }
                         tx_slot = Some(slot);
                         battery_sag.begin_tx(started_at);
-                        tx_authorization = voice_authorization.or_else(|| {
-                            tx_policy::authorize_target(
-                                app.view_ref(),
-                                target,
-                                *tx_profile,
-                                launch_ptt,
-                            )
-                            .ok()
-                        });
+                        tx_authorization = voice_authorization.or(manual_authorization);
                         if cfg!(feature = "channel-tx")
                             && manual_requested
                             && tx_authorization.is_some()

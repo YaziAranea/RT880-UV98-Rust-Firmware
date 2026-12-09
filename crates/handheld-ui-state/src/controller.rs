@@ -32,7 +32,18 @@ pub const TX_CTCSS: [u16; 51] = [
     1799, 1835, 1862, 1899, 1928, 1966, 1995, 2035, 2065, 2107, 2181, 2257, 2291, 2336, 2418, 2503,
     2541,
 ];
+// Coarse step IDs are persisted and shared by the scan and spectrum grids.
 pub const STEP_10HZ: [u32; 6] = [250, 500, 625, 1000, 1250, 2500];
+pub const VFO_FINE_50: u8 = STEP_10HZ.len() as u8;
+pub const VFO_FINE_100: u8 = VFO_FINE_50 + 1;
+pub const VFO_STEP_COUNT: u8 = VFO_FINE_100 + 1;
+
+/// Volatile resolution for manual VFO arrows only; not a PLL accuracy claim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FineVfoStep {
+    Hz50,
+    Hz100,
+}
 /// Spectrum window width in sweep intervals; points = intervals + 1.
 pub const SPECTRUM_INTERVALS: [u8; 5] = [4, 10, 20, 40, 80];
 /// Items in the spectrum context menu, in display order.
@@ -309,7 +320,9 @@ impl Setting {
             LIGHT_MODES.len() as u8
         } else if matches!(self, Self::TopKey | Self::BottomKey) {
             4
-        } else if matches!(self, Self::Power | Self::TxTimeout) {
+        } else if matches!(self, Self::TxTimeout) {
+            (TxTimeout::CHOICES.len() + ExtendedTxTimeout::CHOICES.len()) as u8
+        } else if matches!(self, Self::Power) {
             3
         } else {
             2
@@ -564,7 +577,7 @@ impl LightMode {
     }
 }
 
-/// RAM-only limit for a manual PTT session.
+/// Stored operator limit, also the fallback for non-extended TX sources.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
 pub enum TxTimeout {
@@ -579,6 +592,42 @@ impl TxTimeout {
 
     pub const fn milliseconds(self) -> u32 {
         (self as u32 + 1) * 10_000
+    }
+}
+
+/// Volatile opt-in for confirmed LOW and physical PTT only. Restart restores
+/// the separate legacy setting. Off removes only the selected countdown cap;
+/// the independent runtime cutoff still applies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ExtendedTxTimeout {
+    Seconds60,
+    Seconds120,
+    Seconds180,
+    Seconds300,
+    Seconds600,
+    Off,
+}
+
+impl ExtendedTxTimeout {
+    const CHOICES: [Self; 6] = [
+        Self::Seconds60,
+        Self::Seconds120,
+        Self::Seconds180,
+        Self::Seconds300,
+        Self::Seconds600,
+        Self::Off,
+    ];
+
+    pub const fn user_limit_seconds(self) -> Option<u16> {
+        match self {
+            Self::Seconds60 => Some(60),
+            Self::Seconds120 => Some(120),
+            Self::Seconds180 => Some(180),
+            Self::Seconds300 => Some(300),
+            Self::Seconds600 => Some(600),
+            Self::Off => None,
+        }
     }
 }
 
@@ -992,6 +1041,7 @@ pub struct View {
     /// BK4819 microphone sensitivity code, 0..31. Zero is minimum, not mute.
     pub microphone_gain: u8,
     pub tx_timeout: TxTimeout,
+    pub tx_extended_timeout: Option<ExtendedTxTimeout>,
     pub radio_name_draft: Option<Editor<NAME_BYTES>>,
     pub mdc_option: u8,
     pub mdc_draft: Option<MdcDraft>,
@@ -1041,7 +1091,10 @@ pub struct View {
     pub top_action: u8,
     pub bottom_key: Option<Key>,
     pub bottom_action: u8,
+    /// Committed coarse step, also used by automatic scan and exported profiles.
     pub step_index: u8,
+    pub vfo_fine_steps: [Option<FineVfoStep>; 2],
+    pub step_draft: Option<u8>,
     pub menu_index: u8,
     pub menu_group: Option<MenuGroup>,
     pub spectrum_cursor: u8,
@@ -1104,6 +1157,36 @@ pub struct View {
 }
 
 impl View {
+    pub const fn manual_vfo_step_index(&self) -> u8 {
+        match self.vfo_fine_steps[self.active_slot.index()] {
+            Some(FineVfoStep::Hz50) => VFO_FINE_50,
+            Some(FineVfoStep::Hz100) => VFO_FINE_100,
+            None => self.step_index,
+        }
+    }
+
+    pub const fn step_menu_index(&self) -> u8 {
+        match self.step_draft {
+            Some(draft) => draft,
+            None => self.manual_vfo_step_index(),
+        }
+    }
+
+    fn manual_vfo_step_10hz(&self) -> u32 {
+        match self.vfo_fine_steps[self.active_slot.index()] {
+            Some(FineVfoStep::Hz50) => 5,
+            Some(FineVfoStep::Hz100) => 10,
+            None => STEP_10HZ[usize::from(self.step_index)],
+        }
+    }
+
+    pub const fn tx_timeout_index(&self) -> u8 {
+        match self.tx_extended_timeout {
+            Some(extended) => TxTimeout::CHOICES.len() as u8 + extended as u8,
+            None => self.tx_timeout as u8,
+        }
+    }
+
     pub const fn display_notice(&self) -> Notice {
         match self.notice {
             Notice::None if self.name_save_pending => Notice::NameSavePending,
@@ -1246,9 +1329,6 @@ pub struct Controller {
     request: Option<Request>,
     ptt_tx_requested: bool,
     ptt_suppressed_until_release: bool,
-    /// Step chosen before the Step page opened. MENU commits the draft,
-    /// EXIT restores this value; no other screen changes it.
-    step_before: Option<u8>,
     /// True when the Step page was opened from Home rather than from MENU.
     opened_from_home: bool,
     contexts: [Context; 2],
@@ -1311,6 +1391,7 @@ impl Controller {
                 name_roger_enabled: false,
                 microphone_gain: 16,
                 tx_timeout: TxTimeout::default(),
+                tx_extended_timeout: None,
                 radio_name_draft: None,
                 mdc_option: 0,
                 mdc_draft: None,
@@ -1354,6 +1435,8 @@ impl Controller {
                     DEFAULT_FREQUENCY_10HZ
                 },
                 step_index: 4,
+                vfo_fine_steps: [None; 2],
+                step_draft: None,
                 menu_index: 0,
                 menu_group: None,
                 spectrum_cursor: 20,
@@ -1420,7 +1503,6 @@ impl Controller {
             request: None,
             ptt_tx_requested: false,
             ptt_suppressed_until_release: false,
-            step_before: None,
             opened_from_home: false,
             contexts: [context; 2],
             cb_before: None,
@@ -1732,7 +1814,7 @@ impl Controller {
             Setting::Dtmf => u8::from(self.view.dtmf_enabled),
             Setting::NameRoger => u8::from(self.view.name_roger_enabled),
             Setting::MicrophoneGain => self.view.microphone_gain,
-            Setting::TxTimeout => self.view.tx_timeout as u8,
+            Setting::TxTimeout => self.view.tx_timeout_index(),
             Setting::TopKey => {
                 self.view.top_draft = self.view.top_key;
                 self.view.top_action
@@ -1778,7 +1860,17 @@ impl Controller {
             Setting::Dtmf => self.view.dtmf_enabled = selected != 0,
             Setting::NameRoger => self.view.name_roger_enabled = selected != 0,
             Setting::MicrophoneGain => self.apply_microphone_gain(selected),
-            Setting::TxTimeout => self.view.tx_timeout = TxTimeout::CHOICES[selected as usize],
+            Setting::TxTimeout => {
+                let index = usize::from(selected);
+                if let Some(&legacy) = TxTimeout::CHOICES.get(index) {
+                    self.view.tx_timeout = legacy;
+                    self.view.tx_extended_timeout = None;
+                } else {
+                    self.view.tx_extended_timeout = ExtendedTxTimeout::CHOICES
+                        .get(index - TxTimeout::CHOICES.len())
+                        .copied();
+                }
+            }
             Setting::BandPreset => {
                 // Presets select frequency, modulation and step together. The
                 // RF runtime still derives its relay route from frequency.
@@ -1792,6 +1884,7 @@ impl Controller {
                 self.view.mode = Mode::Vfo;
                 self.view.vfo_10hz = frequency;
                 self.view.step_index = step;
+                self.view.vfo_fine_steps[self.view.active_slot.index()] = None;
                 self.view.shift_index = 0;
                 self.view.tx_tone_index = 0;
                 self.view.reverse = false;
@@ -2465,6 +2558,9 @@ impl Controller {
     }
 
     fn change_since(&mut self, before: View) -> Change {
+        if self.view.screen != Screen::Step {
+            self.view.step_draft = None;
+        }
         if self.view.rx_tone_search.is_some()
             && (self.view.screen != Screen::RxToneSearch
                 || self.rx_tone_source() != self.view.rx_tone_search.map(|search| search.source))
@@ -3113,7 +3209,7 @@ impl Controller {
                 self.view.menu_index = 0;
             }
             InputEvent::Hold(Key::Star) if self.view.screen != Screen::Keys => {
-                // The Step page owns a draft; switching slots would save it.
+                // Do not unexpectedly leave the step editor on a long *.
                 if self.view.screen != Screen::Step {
                     self.switch_slot(self.view.active_slot.other());
                 }
@@ -3541,28 +3637,31 @@ impl Controller {
             return;
         }
         if self.view.screen != Screen::Step {
-            self.step_before = Some(self.view.step_index);
+            self.view.step_draft = Some(self.view.manual_vfo_step_index());
             self.opened_from_home = from_home;
         }
         self.view.screen = Screen::Step;
     }
 
-    fn revert_step(&mut self) {
-        if let Some(previous) = self.step_before.take() {
-            self.view.step_index = previous;
-        }
-    }
-
-    /// End a Step draft without committing it and leave no transaction state
-    /// behind for a later slot switch.
+    /// Only the cursor is a draft; it never changes the saved tuning settings.
     fn finish_step_cancel(&mut self) {
-        self.revert_step();
-        self.step_before = None;
+        self.view.step_draft = None;
         self.opened_from_home = false;
     }
 
     fn finish_step_commit(&mut self) {
-        self.step_before = None;
+        if let Some(choice) = self.view.step_draft.take() {
+            let fine = match choice {
+                VFO_FINE_50 => Some(FineVfoStep::Hz50),
+                VFO_FINE_100 => Some(FineVfoStep::Hz100),
+                coarse if coarse < VFO_FINE_50 => {
+                    self.view.step_index = coarse;
+                    None
+                }
+                _ => return,
+            };
+            self.view.vfo_fine_steps[self.view.active_slot.index()] = fine;
+        }
         self.opened_from_home = false;
     }
 
@@ -3837,7 +3936,7 @@ impl Controller {
                     }
                 }
                 Mode::Vfo => {
-                    let step = STEP_10HZ[self.view.step_index as usize];
+                    let step = self.view.manual_vfo_step_10hz();
                     // On VFO Up increases frequency; Down decreases it.
                     let next = if forward {
                         self.view.vfo_10hz.checked_sub(step)
@@ -3882,8 +3981,11 @@ impl Controller {
                 self.view.channel = self.ordered_channel(bitmap, self.view.channel, forward)
             }
             Screen::Step => {
-                self.view.step_index =
-                    adjacent_index(self.view.step_index, STEP_10HZ.len() as u8, forward)
+                self.view.step_draft = Some(adjacent_index(
+                    self.view.step_menu_index(),
+                    VFO_STEP_COUNT,
+                    forward,
+                ));
             }
             Screen::Shortcuts => {
                 self.view.binding_index = adjacent_index(
@@ -5026,7 +5128,8 @@ mod tests {
         assert_eq!(ui.view.setting, Some(Setting::TxTimeout));
         assert_eq!(ui.view.setting_index, 2);
         assert_eq!(press(&mut ui, Key::Down, &bitmap).request, None);
-        assert_eq!(ui.view.setting_index, 0);
+        assert_eq!(ui.view.setting_index, 3);
+        assert_eq!(ui.view.tx_extended_timeout, None);
         assert_eq!(ui.view.tx_timeout, TxTimeout::Seconds30);
         assert_eq!(press(&mut ui, Key::Exit, &bitmap).request, None);
         assert_eq!(ui.view.tx_timeout, TxTimeout::Seconds30);
@@ -5040,12 +5143,60 @@ mod tests {
         .enumerate()
         {
             choose_menu(&mut ui, MenuItem::TxTimeout, &bitmap);
-            assert_eq!(press(&mut ui, Key::Down, &bitmap).request, None);
+            while usize::from(ui.view.setting_index) != index {
+                assert_eq!(press(&mut ui, Key::Down, &bitmap).request, None);
+            }
             assert_eq!(usize::from(ui.view.setting_index), index);
             assert_eq!(press(&mut ui, Key::Menu, &bitmap).request, None);
             assert_eq!(ui.view.tx_timeout, choice);
             assert_eq!(ui.view.tx_timeout.milliseconds(), milliseconds);
         }
+    }
+
+    #[test]
+    fn extended_tx_menu_is_volatile_without_changing_legacy_preferences() {
+        let bitmap = catalog(&[0]);
+        let mut ui = Controller::new(&bitmap, DEFAULT_FREQUENCY_10HZ);
+        ui.view.tx_timeout = TxTimeout::Seconds20;
+        let legacy = ui.menu_preferences([0, 0]);
+        assert_eq!(legacy[14], 1);
+        choose_menu(&mut ui, MenuItem::TxTimeout, &bitmap);
+        for _ in 0..2 {
+            press(&mut ui, Key::Down, &bitmap);
+        }
+        for (i, (choice, seconds)) in [
+            (ExtendedTxTimeout::Seconds60, Some(60)),
+            (ExtendedTxTimeout::Seconds120, Some(120)),
+            (ExtendedTxTimeout::Seconds180, Some(180)),
+            (ExtendedTxTimeout::Seconds300, Some(300)),
+            (ExtendedTxTimeout::Seconds600, Some(600)),
+            (ExtendedTxTimeout::Off, None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(ui.view.setting_index as usize, i + 3);
+            assert_eq!(press(&mut ui, Key::Menu, &bitmap).request, None);
+            assert_eq!(ui.view.tx_extended_timeout, Some(choice));
+            assert_eq!(choice.user_limit_seconds(), seconds);
+            assert_eq!(ui.view.tx_timeout, TxTimeout::Seconds20);
+            assert_eq!(ui.menu_preferences([0, 0]), legacy);
+            choose_menu(&mut ui, MenuItem::TxTimeout, &bitmap);
+            press(&mut ui, Key::Down, &bitmap);
+        }
+        assert_eq!(ui.view.setting_index, 0);
+        press(&mut ui, Key::Exit, &bitmap);
+        assert_eq!(ui.view.tx_extended_timeout, Some(ExtendedTxTimeout::Off));
+        let mut restarted = Controller::new(&bitmap, DEFAULT_FREQUENCY_10HZ);
+        assert_eq!(restarted.restore_menu_preferences(&legacy), Some([0, 0]));
+        assert_eq!(restarted.view.tx_timeout, TxTimeout::Seconds20);
+        assert_eq!(restarted.view.tx_extended_timeout, None);
+        choose_menu(&mut ui, MenuItem::TxTimeout, &bitmap);
+        assert_eq!(ui.view.setting_index, 8);
+        press(&mut ui, Key::Down, &bitmap);
+        press(&mut ui, Key::Menu, &bitmap);
+        assert_eq!(ui.view.tx_extended_timeout, None);
+        assert_eq!(ui.view.tx_timeout, TxTimeout::Seconds10);
     }
 
     #[test]
@@ -5544,7 +5695,8 @@ mod tests {
         assert!(ui.set_side_binding(0, SideAction::PttB));
         press(&mut ui, Key::Hash, &bitmap);
         press(&mut ui, Key::Down, &bitmap);
-        assert_ne!(ui.view().step_index, old_a);
+        assert_ne!(ui.view().step_menu_index(), old_a);
+        assert_eq!(ui.view().step_index, old_a);
         let update = ui.handle(InputEvent::Ptt(true), &bitmap);
         assert_eq!(update.ptt_slot, Some(Slot::B));
         assert!(!update.slot_changed);
@@ -6789,6 +6941,61 @@ mod tests {
     }
 
     #[test]
+    fn fine_vfo_steps_are_manual_exact_and_local_to_each_slot() {
+        let bitmap = [0; 128];
+        let mut ui = Controller::new(&bitmap, DEFAULT_FREQUENCY_10HZ);
+        let initial = ui.view.vfo_10hz;
+        let a_coarse = ui.view.step_index;
+        press(&mut ui, Key::Hash, &bitmap);
+        for _ in a_coarse..VFO_FINE_50 {
+            press(&mut ui, Key::Down, &bitmap);
+        }
+        assert_eq!(ui.view.step_menu_index(), VFO_FINE_50);
+        assert_eq!(ui.view.vfo_10hz, initial);
+        assert_eq!(ui.view.manual_vfo_step_index(), a_coarse);
+        press(&mut ui, Key::Menu, &bitmap);
+        assert_eq!(ui.view.manual_vfo_step_index(), VFO_FINE_50);
+        assert_eq!(ui.view.step_index, a_coarse);
+        press(&mut ui, Key::Up, &bitmap);
+        assert_eq!(ui.view.vfo_10hz, initial + 5);
+        ui.handle(InputEvent::Repeat(Key::Up), &bitmap);
+        assert_eq!(ui.view.vfo_10hz, initial + 10);
+        press(&mut ui, Key::Down, &bitmap);
+        assert_eq!(ui.view.vfo_10hz, initial + 5);
+
+        ui.select_slot(Slot::B);
+        let b_coarse = ui.view.step_index;
+        assert_eq!(ui.view.manual_vfo_step_index(), b_coarse);
+        press(&mut ui, Key::Hash, &bitmap);
+        for _ in b_coarse..VFO_FINE_100 {
+            press(&mut ui, Key::Down, &bitmap);
+        }
+        press(&mut ui, Key::Menu, &bitmap);
+        assert_eq!(ui.view.manual_vfo_step_index(), VFO_FINE_100);
+        assert_eq!(ui.view.step_index, b_coarse);
+        press(&mut ui, Key::Up, &bitmap);
+        assert_eq!(ui.view.vfo_10hz, initial + 10);
+        press(&mut ui, Key::Down, &bitmap);
+        assert_eq!(ui.view.vfo_10hz, initial);
+        press(&mut ui, Key::Hash, &bitmap);
+        press(&mut ui, Key::Down, &bitmap);
+        assert_eq!(ui.view.step_menu_index(), 0);
+        press(&mut ui, Key::Exit, &bitmap);
+        assert_eq!(ui.view.manual_vfo_step_index(), VFO_FINE_100);
+        press(&mut ui, Key::Hash, &bitmap);
+        press(&mut ui, Key::Down, &bitmap);
+        press(&mut ui, Key::Menu, &bitmap);
+        assert_eq!(ui.view.manual_vfo_step_index(), 0);
+        assert_eq!(ui.view.step_index, 0);
+        press(&mut ui, Key::Up, &bitmap);
+        assert_eq!(ui.view.vfo_10hz, initial + STEP_10HZ[0]);
+        ui.select_slot(Slot::A);
+        assert_eq!(ui.view.manual_vfo_step_index(), VFO_FINE_50);
+        assert_eq!(ui.view.step_index, a_coarse);
+        assert_eq!(ui.view.vfo_10hz, initial + 5);
+    }
+
+    #[test]
     fn step_page_commits_only_on_menu_and_exit_restores_the_previous_value() {
         let bitmap = catalog(&[0]);
         let mut ui = Controller::new(&bitmap, DEFAULT_FREQUENCY_10HZ);
@@ -6796,14 +7003,15 @@ mod tests {
         choose_menu(&mut ui, MenuItem::Step, &bitmap);
         assert_eq!(ui.view.screen, Screen::Step);
         press(&mut ui, Key::Down, &bitmap);
-        assert_ne!(ui.view.step_index, original);
+        assert_ne!(ui.view.step_menu_index(), original);
+        assert_eq!(ui.view.step_index, original);
         press(&mut ui, Key::Exit, &bitmap);
         assert_eq!(ui.view.screen, Screen::Menu);
         assert_eq!(ui.view.step_index, original, "EXIT cancels the draft");
 
         choose_menu(&mut ui, MenuItem::Step, &bitmap);
         press(&mut ui, Key::Down, &bitmap);
-        let committed = ui.view.step_index;
+        let committed = ui.view.step_menu_index();
         assert_ne!(committed, original);
         press(&mut ui, Key::Menu, &bitmap);
         assert_eq!(ui.view.screen, Screen::Home);
@@ -6813,7 +7021,8 @@ mod tests {
         press(&mut ui, Key::Hash, &bitmap);
         assert_eq!(ui.view.screen, Screen::Step);
         press(&mut ui, Key::Up, &bitmap);
-        assert_ne!(ui.view.step_index, committed);
+        assert_ne!(ui.view.step_menu_index(), committed);
+        assert_eq!(ui.view.step_index, committed);
         press(&mut ui, Key::Exit, &bitmap);
         assert_eq!(ui.view.screen, Screen::Home);
         assert_eq!(ui.view.step_index, committed);
@@ -7114,7 +7323,7 @@ mod tests {
         ui.select_slot(Slot::A);
         press(&mut ui, Key::Hash, &bitmap);
         press(&mut ui, Key::Down, &bitmap);
-        let committed = ui.view.step_index;
+        let committed = ui.view.step_menu_index();
         press(&mut ui, Key::Menu, &bitmap);
         assert_eq!(ui.view.screen, Screen::Home);
         assert_eq!(ui.context(Slot::A).step_index, committed);

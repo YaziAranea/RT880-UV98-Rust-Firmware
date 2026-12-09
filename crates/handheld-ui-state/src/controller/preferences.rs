@@ -48,12 +48,13 @@ impl Controller {
             }
             .unwrap_or_else(|| self.context(slot));
             let at = TUNING + 3 * i;
-            let step = if slot == v.active_slot && !(slot == Slot::A && self.cb_before.is_some()) {
-                self.step_before.unwrap_or(context.step_index)
-            } else {
-                context.step_index
-            };
-            out[at..at + 3].copy_from_slice(&[step, context.shift_index, context.tx_tone_index]);
+            // Fine VFO steps and the menu cursor are intentionally never
+            // serialized into the existing V1 step field.
+            out[at..at + 3].copy_from_slice(&[
+                context.step_index,
+                context.shift_index,
+                context.tx_tone_index,
+            ]);
             out[SIDE + i] = v.side_bindings[i] as u8;
         }
         out[DISPLAY] = v.display_light as u8;
@@ -177,6 +178,7 @@ impl Controller {
         v.display_light = display;
         v.key_light = keys;
         v.tx_timeout = timeout;
+        v.tx_extended_timeout = None;
         v.gps_baud = b[BAUD];
         v.gps_enabled = b[FLAGS] & 1 != 0;
         v.dtmf_enabled = b[FLAGS] & 2 != 0;
@@ -257,12 +259,47 @@ mod tests {
     }
 
     #[test]
+    fn fine_steps_leave_v1_bytes_and_automatic_scan_grids_unchanged() {
+        let bitmap = [0; 128];
+        let mut ui = Controller::new(&bitmap, DEFAULT_FREQUENCY_10HZ);
+        ui.view.step_index = 2;
+        ui.contexts[Slot::B.index()].step_index = 5;
+        let legacy = ui.menu_preferences([0, 0]);
+        assert_eq!((legacy[TUNING], legacy[TUNING + 3]), (2, 5));
+        ui.view.vfo_fine_steps = [Some(FineVfoStep::Hz50), Some(FineVfoStep::Hz100)];
+        assert_eq!(ui.menu_preferences([0, 0]), legacy);
+        for (active, fine, coarse) in [(Slot::A, VFO_FINE_50, 2), (Slot::B, VFO_FINE_100, 5)] {
+            ui.select_slot(active);
+            assert_eq!(ui.view.manual_vfo_step_index(), fine);
+            let grid = ScanRange::automatic(ui.view.vfo_10hz, ui.view.step_index).unwrap();
+            assert_eq!(grid.step_10hz, STEP_10HZ[coarse]);
+            assert_eq!(
+                ScanRange {
+                    step_10hz: ui.view.manual_vfo_step_10hz(),
+                    ..grid
+                }
+                .validate(),
+                Err(ScanRangeError::Grid)
+            );
+            let mut invalid_v1 = legacy;
+            invalid_v1[TUNING + 3 * active.index()] = fine;
+            assert_eq!(ui.restore_menu_preferences(&invalid_v1), None);
+        }
+
+        let mut restored = Controller::new(&bitmap, DEFAULT_FREQUENCY_10HZ);
+        assert_eq!(restored.restore_menu_preferences(&legacy), Some([0, 0]));
+        assert_eq!(restored.view.manual_vfo_step_index(), 2);
+        restored.select_slot(Slot::B);
+        assert_eq!(restored.view.manual_vfo_step_index(), 5);
+        assert_eq!(restored.menu_preferences([0, 0]), legacy);
+    }
+
+    #[test]
     fn drafts_and_bad_saved_values_cannot_change_committed_preferences() {
         let bitmap = [0; 128];
         let mut ui = Controller::new(&bitmap, DEFAULT_FREQUENCY_10HZ);
         let original = ui.menu_preferences([0, 0]);
-        ui.step_before = Some(ui.view.step_index);
-        ui.view.step_index = 1;
+        ui.view.step_draft = Some(1);
         ui.view.mdc_draft = Some(MdcDraft::Timing(2));
         assert_eq!(ui.menu_preferences([0, 0]), original);
         for code in [17, 20, 255] {

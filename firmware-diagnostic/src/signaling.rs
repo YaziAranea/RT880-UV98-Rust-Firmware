@@ -240,7 +240,7 @@ impl TransmitTones {
         };
         let can_start_signal = radio
             .tx_timer()
-            .is_some_and(|timer| timer.remaining_ms(now) > SIGNAL_START_MARGIN_MS);
+            .is_some_and(|timer| timer.legacy_remaining_ms(now) > SIGNAL_START_MARGIN_MS);
         match self
             .mdc
             .step_with_name(now, input, mdc_config, name, radio.mdc_progress())

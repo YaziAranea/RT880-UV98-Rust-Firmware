@@ -644,6 +644,89 @@ fn a_new_tone_or_end_burst_is_not_started_at_the_deadline_margin() {
     h.assert_off();
 }
 
+fn keyed_extended(mode: u8) -> Harness {
+    use uv98_calibration::{BAND_COUNT, BAND_LEN, BLOCK_LEN, GENERAL_LEN, MARKER, TABLE_LEN};
+    use uv98_handheld_ui::{controller::ExtendedTxTimeout, input::InputEvent};
+    use uv98_radio_runtime::{policy, ptt, tx_policy};
+
+    // Model a distinct calibrated LOW command, never a measured PA setting.
+    let mut bytes = [0; BLOCK_LEN];
+    bytes[0] = MARKER;
+    for band in 0..BAND_COUNT {
+        let base = GENERAL_LEN + band * BAND_LEN;
+        bytes[base..base + 2].copy_from_slice(&0x8000u16.to_le_bytes());
+        bytes[base + 16..base + 16 + TABLE_LEN].fill(42);
+        bytes[base + 32..base + 32 + TABLE_LEN].fill(12);
+    }
+    let cal = Calibration::parse(&bytes).unwrap();
+    let empty = [0; 128];
+    let mut ui = Controller::new(&empty, 14_550_000);
+    ui.handle(InputEvent::Ptt(true), &empty);
+    let view = ui.view();
+    let profile = policy::profile(
+        view,
+        None,
+        policy::Settings {
+            squelch: 1,
+            mic_gain: 31,
+            fm_volume: [32, 7],
+            am_volume: [32, 7],
+            squelch_delay: 0,
+        },
+        policy::Overrides::default(),
+    )
+    .unwrap();
+    let authorization = tx_policy::authorize(
+        view,
+        profile,
+        ptt::Input {
+            upper: true,
+            lower: false,
+            clean: true,
+        },
+    )
+    .unwrap();
+    let timer = authorization
+        .low_manual_timer(view.tx_timeout, Some(ExtendedTxTimeout::Off))
+        .unwrap();
+    let mut h = Harness::keyed(mode);
+    h.radio.stop().unwrap();
+    h.radio
+        .transmit_low_manual(&cal, timer, h.now, true, h.config)
+        .unwrap();
+    h.complete_configuration(true, State::Transmitting);
+    assert!(h.radio.tx_timer().unwrap().remaining_ms(h.now) > TX_TIMEOUT_MS);
+    h
+}
+
+#[test]
+fn extended_low_does_not_admit_or_prepare_an_eot_inside_the_old_margin() {
+    let name = RadioName::from_payload(*b"QRST UVWXYZ 0123").unwrap();
+    for (mode, name) in [(2, None), (0, Some(name))] {
+        for already_preparing in [false, true] {
+            let mut h = keyed_extended(mode);
+            h.name = name;
+            h.tick(1, true, false, None);
+            let timer = h.radio.tx_timer().unwrap();
+            let legacy_end = timer.start_ms() + TX_TIMEOUT_MS;
+            if already_preparing {
+                // 21 ms left: legacy 20 ms start margin still permits admission.
+                let poll = h.tick(legacy_end - 21 - h.now, false, true, None);
+                assert_eq!(poll.state, State::Transmitting);
+                assert_eq!(h.radio.mdc_progress(), Some(Progress::Preparing));
+            }
+            let at = legacy_end - 19;
+            assert_eq!(timer.legacy_remaining_ms(at), 19);
+            assert!(timer.remaining_ms(at) > 20);
+            // Deliberately let the old release policy authorize a tail here,
+            // so the exact foreground start/preparation margin is tested.
+            assert!(h.tick(at - h.now, false, true, None).tx_ended);
+            assert_eq!(h.bus.fifo_words(), 0);
+            h.assert_off();
+        }
+    }
+}
+
 #[test]
 fn a_clean_release_during_toneburst_stops_the_tone_before_mdc_tail() {
     let mut h = Harness::keyed(2);

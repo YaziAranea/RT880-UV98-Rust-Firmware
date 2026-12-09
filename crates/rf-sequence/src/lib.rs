@@ -445,6 +445,19 @@ pub fn transmit_with_microphone(
     request: TxRequest,
     microphone_enabled: bool,
 ) -> Result<Plan, Error> {
+    transmit_with_low_evidence(calibration, request, microphone_enabled, None)
+}
+
+/// If requested, derive the exact eligible LOW A36 word in the same
+/// calibrated plan construction, not by tuning or selecting the band twice.
+/// Zero means the PA code is not a distinct, representable LOW.
+#[inline(never)]
+pub fn transmit_with_low_evidence(
+    calibration: &Calibration<'_>,
+    request: TxRequest,
+    microphone_enabled: bool,
+    eligible_low_word: Option<&mut u16>,
+) -> Result<Plan, Error> {
     validate_options(request.tone_mode, request.option_nibble)?;
     if request.power > 2 {
         return Err(Error::InvalidPower(request.power));
@@ -514,7 +527,16 @@ pub fn transmit_with_microphone(
     plan.write(0x30, 0x0200);
     plan.write(0x30, 0xc1fa | (u16::from(microphone_enabled) << 2));
     plan.push(Step::TxGates(route));
-    plan.write(0x36, rf::power_register_04f0c(u32::from(power)));
+    let pa_word = rf::power_register_04f0c(u32::from(power));
+    if let Some(out) = eligible_low_word {
+        let medium = rf::power_code_at_05552(1, high, low);
+        *out = if request.power == 0 && low != 0 && low < medium && medium < high && high <= 0x3f {
+            pa_word
+        } else {
+            0
+        };
+    }
+    plan.write(0x36, pa_word);
     Ok(plan)
 }
 

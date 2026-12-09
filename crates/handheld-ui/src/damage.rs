@@ -397,17 +397,19 @@ fn controller_damage(model: &Model<'_>, previous: Option<&View>, staged_home: bo
                     },
                 );
             }
-            if old.step_index != new.step_index {
+            if old.manual_vfo_step_index() != new.manual_vfo_step_index() {
                 if new.mode == Mode::Vfo && new.entry.is_none() {
                     dirty.push(top + HOME_META_Y, top + HOME_META_Y + 7);
                 }
             }
         }
         Screen::Step => {
-            if old.step_index != new.step_index {
-                for index in [old.step_index, new.step_index] {
-                    let y = 62 + u16::from(index) * 33;
-                    dirty.push(y, y + ITEM_PAINT_HEIGHT);
+            let old_index = old.step_menu_index();
+            let new_index = new.step_menu_index();
+            if old_index != new_index {
+                for index in [old_index, new_index] {
+                    let (start, end) = step_item_rows(index);
+                    dirty.push(start, end);
                 }
             }
         }

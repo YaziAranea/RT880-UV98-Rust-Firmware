@@ -68,7 +68,17 @@ pub(super) fn setting_options(setting: Setting) -> &'static [&'static str] {
             "CB / 27.135 AM",
             "800 / 850.000 FM",
         ],
-        Setting::TxTimeout => &["\x1f14E", "\x1f154", "\x1f156"],
+        Setting::TxTimeout => &[
+            "\x1f14E",
+            "\x1f154",
+            "\x1f156",
+            "60 \x1f1B0",
+            "120 \x1f1B0",
+            "180 \x1f1B0",
+            "300 \x1f1B0",
+            "600 \x1f1B0",
+            "\x1f1B1",
+        ],
         Setting::GpsEnable | Setting::Dtmf | Setting::NameRoger => &["\x1f05E", "\x1f04F"],
         Setting::GpsBaud => &[
             "4800", "9600", "14400", "19200", "38400", "56000", "57600", "115200", "128000",
@@ -100,6 +110,7 @@ pub(super) fn setting_geometry(setting: Setting) -> (u16, u16, u16) {
             | Setting::TxTone
             | Setting::GpsBaud
             | Setting::MicrophoneGain
+            | Setting::TxTimeout
     ) {
         (100, 26, 22)
     } else {
@@ -140,7 +151,7 @@ pub(super) fn current_setting_label(model: &Model<'_>, setting: Setting) -> &'st
         Setting::Dtmf => usize::from(model.view.dtmf_enabled),
         Setting::NameRoger => usize::from(model.view.name_roger_enabled),
         Setting::MicrophoneGain => usize::from(model.view.microphone_gain),
-        Setting::TxTimeout => model.view.tx_timeout as usize,
+        Setting::TxTimeout => usize::from(model.view.tx_timeout_index()),
         Setting::TopKey => usize::from(model.view.top_action),
         Setting::BottomKey => usize::from(model.view.bottom_action),
         Setting::Shift => usize::from(model.view.shift_index),
@@ -303,6 +314,9 @@ pub(super) fn setting(row: u16, out: &mut Row<'_>, model: &Model<'_>) {
     }
     if setting == Setting::NameRoger {
         text(row, out, 16, 261, 1, MDC_NAME_HINT, color::MUTED);
+    }
+    if setting == Setting::TxTimeout {
+        text(row, out, 16, 286, 1, "\x1f1B2", color::MUTED);
     }
     if setting.choice_count() > 3 {
         return;

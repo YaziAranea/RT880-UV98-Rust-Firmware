@@ -1100,7 +1100,7 @@ impl<N: Bus, L: DisplayBus, D: Delay> App<N, L, D> {
     /// Publish telemetry for the confirmed manual PTT session.
     pub fn set_tx_status(
         &mut self,
-        remaining_seconds: Option<u8>,
+        remaining_seconds: Option<u16>,
         sag_mv: Option<u16>,
     ) -> Result<(), Error<N::Error, L::Error>> {
         if self.status.state != State::Ready {

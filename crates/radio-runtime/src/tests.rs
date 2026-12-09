@@ -962,6 +962,7 @@ fn operator_timer_counts_down_and_unkeys_at_the_selected_limit() {
         (20_000, 20_000),
         (30_000, 30_000),
         (60_000, 30_000),
+        (600_000, 30_000),
     ] {
         let (mut r, mut now) = ready();
         let start = now;
@@ -975,10 +976,10 @@ fn operator_timer_counts_down_and_unkeys_at_the_selected_limit() {
         )
         .unwrap();
         let timer = r.tx_timer().unwrap();
-        assert_eq!(timer.remaining_seconds(start), (limit / 1000) as u8);
+        assert_eq!(timer.remaining_seconds(start), (limit / 1000) as u16);
         assert_eq!(
             timer.remaining_seconds(start + 1000),
-            (limit / 1000 - 1) as u8
+            (limit / 1000 - 1) as u16
         );
         assert_eq!(timer.remaining_ms(start.wrapping_sub(1)), 0);
         pump(&mut r, &mut now, true);
@@ -991,6 +992,160 @@ fn operator_timer_counts_down_and_unkeys_at_the_selected_limit() {
         assert_off(&r);
         assert!(r.tx_timer().is_none());
         assert_eq!(r.tick(before + 2, true).unwrap().state, State::Off);
+    }
+}
+
+fn synthetic_low_calibration(high: u8, low: u8) -> [u8; uv98_calibration::BLOCK_LEN] {
+    use uv98_calibration::{BAND_COUNT, BAND_LEN, BLOCK_LEN, GENERAL_LEN, MARKER, TABLE_LEN};
+    let mut bytes = [0; BLOCK_LEN];
+    bytes[0] = MARKER;
+    for band in 0..BAND_COUNT {
+        // Public layout: offset-binary zero, then separate raw PA drive
+        // tables at band+16 and band+32. These are NOT measured power values.
+        let base = GENERAL_LEN + band * BAND_LEN;
+        bytes[base..base + 2].copy_from_slice(&0x8000u16.to_le_bytes());
+        bytes[base + 16..base + 16 + TABLE_LEN].fill(high);
+        bytes[base + 32..base + 32 + TABLE_LEN].fill(low);
+    }
+    bytes
+}
+
+fn extended_request(seconds: u16) -> tx_policy::LowManualTimer {
+    tx_policy::LowManualTimer {
+        request: tx(),
+        fallback_ms: TX_TIMEOUT_MS,
+        seconds,
+    }
+}
+
+#[test]
+fn only_a_verified_low_plan_can_extend_across_old_and_new_deadlines() {
+    let bytes = synthetic_low_calibration(42, 12);
+    let cal = Calibration::parse(&bytes).unwrap();
+    for (requested_seconds, actual_seconds, wraps) in [(60, 60, false), (601, 600, true)] {
+        let (mut radio, mut now) = ready();
+        if wraps {
+            now = u32::MAX - 20;
+            radio.last_now = Some(now);
+        }
+        let start = now;
+        radio
+            .transmit_low_manual(
+                &cal,
+                extended_request(requested_seconds),
+                now,
+                true,
+                mdc1200::Config::default(),
+            )
+            .unwrap();
+        assert_eq!(radio.tx_timer().unwrap().remaining_seconds(now), 30);
+        pump(&mut radio, &mut now, true);
+        assert_eq!(radio.state(), State::Transmitting);
+        let timer = radio.tx_timer().unwrap();
+        assert_eq!(timer.remaining_seconds(start), actual_seconds);
+        assert_eq!(timer.remaining_ms(start.wrapping_sub(1)), 0);
+        assert_eq!(timer.legacy_remaining_ms(start.wrapping_add(29_999)), 1);
+        assert!(!timer.needs_physical_hold(start.wrapping_add(29_999)));
+        assert_eq!(
+            radio.tick(start.wrapping_add(29_999), true).unwrap().state,
+            State::Transmitting
+        );
+        assert!(timer.needs_physical_hold(start.wrapping_add(30_000)));
+        assert_eq!(timer.legacy_remaining_ms(start.wrapping_add(30_000)), 0);
+        assert_eq!(
+            radio
+                .tick_with_physical_hold(start.wrapping_add(30_000), true, true)
+                .unwrap()
+                .state,
+            State::Transmitting
+        );
+        let deadline = u32::from(actual_seconds) * 1_000;
+        assert_eq!(
+            radio
+                .tick_with_physical_hold(start.wrapping_add(deadline - 1), true, true)
+                .unwrap()
+                .state,
+            State::Transmitting
+        );
+        let stopped = radio
+            .tick_with_physical_hold(start.wrapping_add(deadline), true, true)
+            .unwrap();
+        assert!(stopped.tx_ended && stopped.tx_timed_out);
+        assert_off(&radio);
+        assert_eq!(
+            radio
+                .tick_with_physical_hold(start.wrapping_add(deadline + 1), true, true)
+                .unwrap()
+                .state,
+            State::Off
+        );
+    }
+}
+
+#[test]
+fn extended_tx_never_accepts_tail_hold_or_a_changed_pa_word() {
+    let bytes = synthetic_low_calibration(42, 12);
+    let cal = Calibration::parse(&bytes).unwrap();
+    for (elapsed, request_held, physical, corrupt) in [
+        (500, false, false, false),
+        (30_000, true, false, false),
+        (30_001, true, true, true),
+    ] {
+        let (mut radio, mut now) = ready();
+        let start = now;
+        radio
+            .transmit_low_manual(
+                &cal,
+                extended_request(60),
+                now,
+                true,
+                mdc1200::Config::default(),
+            )
+            .unwrap();
+        pump(&mut radio, &mut now, true);
+        if corrupt {
+            radio.io.words[0x36] ^= 0x0400;
+        }
+        let result = radio.tick_with_physical_hold(start + elapsed, request_held, physical);
+        if corrupt {
+            let fault = result.unwrap_err();
+            assert!(matches!(
+                fault.reason,
+                Error::Readback { register: 0x36, .. }
+            ));
+            assert!(fault.cleanup_attempted);
+        } else {
+            assert!(result.unwrap().tx_ended);
+        }
+        assert_off(&radio);
+    }
+}
+
+#[test]
+fn aliased_wrapped_or_disabled_low_codes_use_only_the_old_timer() {
+    for (high, low) in [(12, 12), (64, 12), (42, 0)] {
+        let bytes = synthetic_low_calibration(high, low);
+        let cal = Calibration::parse(&bytes).unwrap();
+        let (mut radio, mut now) = ready();
+        let start = now;
+        radio
+            .transmit_low_manual(
+                &cal,
+                extended_request(60),
+                now,
+                true,
+                mdc1200::Config::default(),
+            )
+            .unwrap();
+        pump(&mut radio, &mut now, true);
+        assert_eq!(radio.tx_timer().unwrap().remaining_seconds(start), 30);
+        assert!(
+            radio
+                .tick_with_physical_hold(start + 30_000, true, true)
+                .unwrap()
+                .tx_timed_out
+        );
+        assert_off(&radio);
     }
 }
 

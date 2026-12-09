@@ -19,6 +19,7 @@ use crate::controller::{
     menu_entries, CrossbandProbe, EntryKind, MdcDraft, Mode, Notice, ScanState, Screen, Setting,
     Slot, SpectrumCapture, SpectrumModulation, View, SHORTCUT_ACTIONS, SIDE_ACTIONS,
     SPECTRUM_INTERVALS, SPECTRUM_MENU_LEN, SPECTRUM_MENU_MODULATION, STEP_10HZ, TX_CTCSS,
+    VFO_FINE_100, VFO_FINE_50, VFO_STEP_COUNT,
 };
 use crate::meter::{receive_segments, transmit_segments, SEGMENTS as METER_SEGMENTS};
 
@@ -408,7 +409,7 @@ pub struct Model<'a> {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ManualTxStatus {
-    pub remaining_seconds: u8,
+    pub remaining_seconds: u16,
     /// Receive minus transmit pack voltage on the display scale.
     pub sag_mv: Option<u16>,
 }
@@ -833,6 +834,7 @@ fn validate(model: &Model<'_>) -> Result<(), Error> {
         || view.spectrum_option >= crate::controller::SPECTRUM_MENU_LEN
         || usize::from(view.menu_index) >= menu_entries(view.menu_group).len()
         || usize::from(view.step_index) >= STEP_10HZ.len()
+        || view.step_draft.is_some_and(|index| index >= VFO_STEP_COUNT)
         || usize::from(view.binding_index) >= view.bindings.len()
         || usize::from(view.binding_action_index) >= SHORTCUT_ACTIONS.len()
         || usize::from(view.side_index) >= view.side_bindings.len()
@@ -907,7 +909,7 @@ pub fn page_control_rows(model: &Model<'_>) -> (u16, u16) {
             };
             start + (u16::from(view.setting_index) - first as u16) * pitch + (height - 14) / 2
         }
-        Screen::Step => 70 + u16::from(view.step_index) * 33,
+        Screen::Step => step_item_rows(view.step_menu_index()).0 + 5,
         Screen::Channels => match model
             .list
             .iter()
@@ -2259,14 +2261,23 @@ fn home(row: u16, out: &mut Row<'_>, model: &Model<'_>) {
     }
 }
 
+fn tx_remaining_label(seconds: u16) -> Text {
+    let mut value = Text::new();
+    if seconds >= 60 {
+        let _ = write!(value, "{}:{:02}", seconds / 60, seconds % 60);
+    } else {
+        let _ = write!(value, "{} \x1f10A", seconds);
+    }
+    value
+}
+
 #[inline(never)]
 fn tx_status(row: u16, out: &mut Row<'_>, slot: Slot, status: ManualTxStatus) {
     let (start, end) = home_tx_status_rows(slot);
     if !(start..end).contains(&row) {
         return;
     }
-    let mut value = Text::new();
-    let _ = write!(value, "{} \x1f10A", status.remaining_seconds);
+    let value = tx_remaining_label(status.remaining_seconds);
     text(row, out, 46, start, 1, value.as_str(), color::TEXT);
     if let Some(sag) = status.sag_mv {
         let mut value = Text::new();
@@ -2494,11 +2505,8 @@ fn slot_card(row: u16, out: &mut Row<'_>, model: &Model<'_>, slot: Slot) {
             && (top + HOME_META_Y..top + HOME_META_Y + 7).contains(&row)
         {
             let mut info = Text::new();
-            let _ = write!(
-                info,
-                "\x1f13A {} \x1f08E",
-                step_label(model.view.step_index)
-            );
+            let (amount, unit) = vfo_step_caption(model.view.manual_vfo_step_index());
+            let _ = write!(info, "\x1f13A {amount} {unit}");
             text(
                 row,
                 out,
@@ -2911,20 +2919,55 @@ pub fn step_label(index: u8) -> &'static str {
     }
 }
 
+fn vfo_step_caption(index: u8) -> (&'static str, &'static str) {
+    match index {
+        VFO_FINE_50 => ("50", "\x1f065"),
+        VFO_FINE_100 => ("100", "\x1f065"),
+        coarse => (step_label(coarse), "\x1f08E"),
+    }
+}
+
+/// One row per choice; all eight end above transient notices and the footer.
+fn step_item_rows(index: u8) -> (u16, u16) {
+    let top = 53 + u16::from(index) * 27;
+    (top, top + 24)
+}
+
 fn steps(row: u16, out: &mut Row<'_>, model: &Model<'_>) {
-    for index in 0..STEP_10HZ.len() {
-        let y = 62 + index as u16 * 33;
-        if row < y || row >= y + LIST_ROW_HEIGHT {
+    for index in 0..VFO_STEP_COUNT {
+        let (top, bottom) = step_item_rows(index);
+        if !(top..bottom).contains(&row) {
             continue;
         }
-        let selected = usize::from(model.view.step_index) == index;
-        item_background(row, out, y, selected);
-        if row < y + 8 || row >= y + 22 {
-            continue;
+        let selected = model.view.step_menu_index() == index;
+        rect(
+            row,
+            out,
+            12,
+            top,
+            216,
+            bottom - top,
+            if selected {
+                color::ACCENT
+            } else {
+                color::PANEL
+            },
+        );
+        if (top + 5..top + 19).contains(&row) {
+            let mut label = Text::new();
+            let (amount, unit) = vfo_step_caption(index);
+            let _ = write!(label, "{amount} {unit}");
+            text(
+                row,
+                out,
+                24,
+                top + 5,
+                2,
+                label.as_str(),
+                item_color(selected),
+            );
         }
-        let mut label = Text::new();
-        let _ = write!(label, "{} \x1f08E", step_label(index as u8));
-        text(row, out, 24, y + 8, 2, label.as_str(), item_color(selected));
+        break;
     }
     text(row, out, 16, 281, 1, "\x1f13D", color::MUTED);
 }
@@ -3958,6 +4001,7 @@ mod tests {
             name_roger_enabled: false,
             microphone_gain: 16,
             tx_timeout: crate::controller::TxTimeout::default(),
+            tx_extended_timeout: None,
             radio_name_draft: None,
             mdc_option: 0,
             mdc_draft: None,
@@ -3993,6 +4037,8 @@ mod tests {
             bottom_key: None,
             bottom_action: 0,
             step_index: 4,
+            vfo_fine_steps: [None; 2],
+            step_draft: None,
             menu_index: 0,
             menu_group: None,
             spectrum_cursor: 40,
@@ -4312,6 +4358,28 @@ mod tests {
     }
 
     #[test]
+    fn extended_tx_ladder_paginates_and_formats_a_ten_minute_countdown() {
+        assert_eq!(tx_remaining_label(600).as_str(), "10:00");
+        assert_eq!(tx_remaining_label(599).as_str(), "9:59");
+        assert_eq!(tx_remaining_label(60).as_str(), "1:00");
+        assert_eq!(tx_remaining_label(59).as_str(), "59 \x1f10A");
+        for language in [Language::Russian, Language::English, Language::German] {
+            let mut first = model(Screen::Setting);
+            first.view.language = language;
+            first.view.setting = Some(Setting::TxTimeout);
+            first.view.setting_index = 6;
+            let mut last = first;
+            last.view.setting_index = 8;
+            let options = setting_options(Setting::TxTimeout);
+            assert_eq!(options.len(), 9);
+            for option in &options[3..] {
+                assert!((1..=204).contains(&localized_width(option, 2, language)));
+            }
+            compare_incremental(first, last);
+        }
+    }
+
+    #[test]
     fn ctcss_and_last_gps_baud_pages_render_real_choices() {
         for (setting, index) in [(Setting::TxTone, 50), (Setting::GpsBaud, 9)] {
             let mut m = model(Screen::Setting);
@@ -4350,6 +4418,10 @@ mod tests {
             },
             View {
                 step_index: 6,
+                ..m.view
+            },
+            View {
+                step_draft: Some(VFO_STEP_COUNT),
                 ..m.view
             },
             View {
@@ -5731,6 +5803,50 @@ mod tests {
     }
 
     #[test]
+    fn fine_vfo_rows_keep_hz_units_and_the_footer_in_all_locales() {
+        let (first, last) = step_item_rows(VFO_FINE_100);
+        assert!(last <= 270 && first < last);
+        assert_eq!(vfo_step_caption(VFO_FINE_50), ("50", "\x1f065"));
+        assert_eq!(vfo_step_caption(VFO_FINE_100), ("100", "\x1f065"));
+        assert_eq!(vfo_step_caption(0), ("2.5", "\x1f08E"));
+
+        for (language, hz) in [
+            (Language::Russian, "\u{0413}\u{0426}"),
+            (Language::English, "HZ"),
+            (Language::German, "HZ"),
+        ] {
+            let (value, unit) = vfo_step_caption(VFO_FINE_100);
+            assert_eq!(value, "100");
+            assert!(locale::resolve(unit, language)
+                .as_str()
+                .eq_ignore_ascii_case(hz));
+
+            let mut from = model(Screen::Step);
+            from.view.language = language;
+            from.view.step_draft = Some(5);
+            let mut to = from;
+            to.view.step_draft = Some(VFO_FINE_50);
+            assert_eq!(compare_incremental(from, to), WIDTH * 48);
+            from = to;
+            to.view.step_draft = Some(VFO_FINE_100);
+            assert_eq!(compare_incremental(from, to), WIDTH * 48);
+            assert_eq!(page_control_rows(&to), (first + 5, first + 19));
+
+            let mut pixels = [0; WIDTH];
+            render_row(last - 1, &mut pixels, &to).unwrap();
+            assert_eq!(pixels[12], color::ACCENT);
+            render_row(296, &mut pixels, &to).unwrap();
+            assert!(pixels.iter().all(|&pixel| pixel == color::LINE));
+            let footer_has_glyphs = (305..312).any(|y| {
+                render_row(y, &mut pixels, &to).unwrap();
+                pixels[..WIDTH / 2].contains(&color::ACCENT)
+                    && pixels[WIDTH / 2..].contains(&color::TEXT)
+            });
+            assert!(footer_has_glyphs);
+        }
+    }
+
+    #[test]
     fn russian_home_gallery_and_nonoverlap() {
         use std::{env, fs};
 
@@ -5964,8 +6080,9 @@ mod tests {
         assert_eq!(compare_incremental(old, new), WIDTH * 7);
         old = model(Screen::Step);
         new = old;
-        new.view.step_index = 0;
-        assert_eq!(compare_incremental(old, new), WIDTH * 60);
+        new.view.step_draft = Some(0);
+        // Only the two compact 24-row cards are repainted.
+        assert_eq!(compare_incremental(old, new), WIDTH * 48);
 
         old = model(Screen::Menu);
         new = old;

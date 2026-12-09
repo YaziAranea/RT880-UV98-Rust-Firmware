@@ -33,19 +33,29 @@ pub mod watch;
 pub const CONFIG_TIMEOUT_MS: u32 = 3000;
 pub const RECEIVE_SETTLE_MS: u32 = 10;
 pub const TX_TIMEOUT_MS: u32 = 30_000;
+pub const LOW_MANUAL_HARD_SECONDS: u16 = 600;
+const _: () = assert!(TX_TIMEOUT_MS <= u16::MAX as u32);
 
 /// TX configuration, voice, and end signaling share this deadline.
 #[derive(Clone, Copy)]
 pub struct TxTimer {
     start_ms: u32,
-    limit_ms: u32,
+    legacy_ms: u16,
+    extended_seconds: u16,
+}
+
+#[derive(Clone, Copy)]
+struct LowManualPa {
+    word: core::num::NonZeroU16,
+    seconds: u16,
 }
 
 impl TxTimer {
     fn new(start_ms: u32, requested_ms: u32) -> Self {
         Self {
             start_ms,
-            limit_ms: requested_ms.min(TX_TIMEOUT_MS),
+            legacy_ms: requested_ms.min(TX_TIMEOUT_MS) as u16,
+            extended_seconds: 0,
         }
     }
 
@@ -53,13 +63,23 @@ impl TxTimer {
         self.start_ms
     }
 
-    pub fn remaining_ms(self, now: u32) -> u32 {
-        self.limit_ms
-            .saturating_sub(now.wrapping_sub(self.start_ms))
+    pub fn legacy_remaining_ms(self, now: u32) -> u32 {
+        u32::from(self.legacy_ms).saturating_sub(now.wrapping_sub(self.start_ms))
     }
 
-    pub fn remaining_seconds(self, now: u32) -> u8 {
-        self.remaining_ms(now).div_ceil(1000) as u8
+    pub fn needs_physical_hold(self, now: u32) -> bool {
+        self.extended_seconds != 0 && self.legacy_remaining_ms(now) == 0
+    }
+
+    pub fn remaining_ms(self, now: u32) -> u32 {
+        if self.extended_seconds == 0 {
+            return self.legacy_remaining_ms(now);
+        }
+        (u32::from(self.extended_seconds) * 1000).saturating_sub(now.wrapping_sub(self.start_ms))
+    }
+
+    pub fn remaining_seconds(self, now: u32) -> u16 {
+        self.remaining_ms(now).div_ceil(1000) as u16
     }
 }
 
@@ -183,6 +203,7 @@ pub struct Runtime<I: Io> {
     wait: Option<(u32, u32)>,
     finishing: bool,
     tx_timer: Option<TxTimer>,
+    low_manual_pa: Option<LowManualPa>,
     audio_open: bool,
     #[cfg(feature = "bk-dsb-lab")]
     bk_dsb_lab: Option<bk_dsb_lab::Lab>,
@@ -215,6 +236,7 @@ impl<I: Io> Runtime<I> {
             wait: None,
             finishing: false,
             tx_timer: None,
+            low_manual_pa: None,
             audio_open: false,
             #[cfg(feature = "bk-dsb-lab")]
             bk_dsb_lab: None,
@@ -384,6 +406,7 @@ impl<I: Io> Runtime<I> {
         self.wait = None;
         self.finishing = false;
         self.tx_timer = None;
+        self.low_manual_pa = None;
         errors
     }
     fn fail(&mut self, reason: Error<I::Error>) -> Fault<I::Error> {
@@ -692,7 +715,6 @@ impl<I: Io> Runtime<I> {
         self.transmit_with_mdc_limit(calibration, request, now, held, config, TX_TIMEOUT_MS)
     }
 
-    #[inline(never)]
     pub fn transmit_with_mdc_limit(
         &mut self,
         calibration: &Calibration<'_>,
@@ -702,17 +724,60 @@ impl<I: Io> Runtime<I> {
         config: mdc1200::Config,
         timeout_ms: u32,
     ) -> Result<(), Fault<I::Error>> {
+        self.start_tx(calibration, request, now, held, config, timeout_ms, 0)
+    }
+
+    pub fn transmit_low_manual(
+        &mut self,
+        calibration: &Calibration<'_>,
+        selection: tx_policy::LowManualTimer,
+        now: u32,
+        held: bool,
+        config: mdc1200::Config,
+    ) -> Result<(), Fault<I::Error>> {
+        self.start_tx(
+            calibration,
+            selection.request,
+            now,
+            held,
+            config,
+            selection.fallback_ms,
+            selection.seconds,
+        )
+    }
+
+    #[inline(never)]
+    fn start_tx(
+        &mut self,
+        calibration: &Calibration<'_>,
+        request: TxRequest,
+        now: u32,
+        held: bool,
+        config: mdc1200::Config,
+        timeout_ms: u32,
+        extended_seconds: u16,
+    ) -> Result<(), Fault<I::Error>> {
         if !self.initialized {
             return Err(self.reject(Error::NotInitialized));
         }
         if !held {
             return Err(self.reject(Error::PttReleased));
         }
-        let plan =
-            sequence::transmit_with_microphone(calibration, request, config.begin().is_none())
-                .map_err(|e| self.reject(Error::Request(e)))?;
+        let mut eligible_low_word = 0;
+        let plan = sequence::transmit_with_low_evidence(
+            calibration,
+            request,
+            config.begin().is_none(),
+            (extended_seconds != 0).then_some(&mut eligible_low_word),
+        )
+        .map_err(|e| self.reject(Error::Request(e)))?;
+        let low = core::num::NonZeroU16::new(eligible_low_word).map(|word| LowManualPa {
+            word,
+            seconds: extended_seconds.min(LOW_MANUAL_HARD_SECONDS),
+        });
         self.start(plan, Target::Transmit, now)?;
         self.tx_timer = Some(TxTimer::new(now, timeout_ms));
+        self.low_manual_pa = low;
         Ok(())
     }
 
@@ -746,17 +811,33 @@ impl<I: Io> Runtime<I> {
         }
         Ok(())
     }
-    pub fn tick(&mut self, now: u32, physical_tx_held: bool) -> Result<Poll, Fault<I::Error>> {
+    pub fn tick(&mut self, now: u32, tx_held: bool) -> Result<Poll, Fault<I::Error>> {
+        self.tick_with_physical_hold(now, tx_held, false)
+    }
+
+    /// The added LOW interval never accepts a programmatic hold or a tail.
+    /// The foreground must separately prove the same, still-held physical PTT.
+    #[inline(never)]
+    pub fn tick_with_physical_hold(
+        &mut self,
+        now: u32,
+        tx_held: bool,
+        same_physical_ptt: bool,
+    ) -> Result<Poll, Fault<I::Error>> {
         if self.state == State::Failed {
             return Err(self.reject(Error::State));
         }
         self.advance_clock(now)?;
         let before = self.state;
+        let mut extra_hold = false;
         if self.tx_active_or_starting() {
             let expired = self
                 .tx_timer
                 .is_none_or(|timer| timer.remaining_ms(now) == 0);
-            if !physical_tx_held || expired {
+            extra_hold = self
+                .tx_timer
+                .is_some_and(|timer| timer.needs_physical_hold(now));
+            if !tx_held || expired || (extra_hold && !same_physical_ptt) {
                 self.stop()?;
                 return Ok(Poll {
                     state: self.state,
@@ -768,6 +849,12 @@ impl<I: Io> Runtime<I> {
         }
         let checked = self.io.verify_control();
         self.io_result(checked)?;
+        if extra_hold {
+            let Some(low) = self.low_manual_pa else {
+                return Err(self.fail(Error::State));
+            };
+            self.verify_low_pa(low)?;
+        }
         if self.state == State::Configuring {
             if now.wrapping_sub(self.started) >= CONFIG_TIMEOUT_MS {
                 return Err(self.fail(Error::ConfigurationTimeout));
@@ -792,7 +879,15 @@ impl<I: Io> Runtime<I> {
                         State::Off
                     }
                     Target::Receive | Target::ToneSearch => State::Receiving,
-                    Target::Transmit => State::Transmitting,
+                    Target::Transmit => {
+                        if let Some(low) = self.low_manual_pa {
+                            self.verify_low_pa(low)?;
+                            if let Some(timer) = self.tx_timer.as_mut() {
+                                timer.extended_seconds = low.seconds;
+                            }
+                        }
+                        State::Transmitting
+                    }
                 };
             } else if let Some(step) = self
                 .plan
@@ -852,6 +947,20 @@ impl<I: Io> Runtime<I> {
             tx_timed_out: false,
         })
     }
+    #[inline(never)]
+    fn verify_low_pa(&mut self, low: LowManualPa) -> Result<(), Fault<I::Error>> {
+        let expected = low.word.get();
+        let observed = self.read(0x36)?;
+        if observed != expected {
+            return Err(self.fail(Error::Readback {
+                register: 0x36,
+                expected,
+                observed,
+            }));
+        }
+        Ok(())
+    }
+
     fn stop_rx_signaling(&mut self) -> Result<(), Fault<I::Error>> {
         // Name RX is armed after DTMF and preserves its live IRQ mask.
         self.stop_name_rx()?;
