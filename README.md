@@ -17,7 +17,23 @@ This open-source Rust firmware gives the Radtel RT-880 (RT880) and iRadio UV-98 
 > Confirm AT32F423 board compatibility before writing. Flashing can leave the radio unusable. Use at your own risk, without warranty. See the [license](LICENSE).
 
 
+[R64 · current release · Windows CPS 0.14.2](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r64) · [R64 UI and DSB · experimental prerelease](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r64-ui-dsb)
+
 [R63 with Windows CPS 0.14.1](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r63) · [Release notes](RELEASE-NOTES-R63.md#english)
+
+## New home screen
+
+In the experimental build, amber marks the slot you are editing. Green RX and red TX show which slot is receiving or transmitting, even when the other slot is selected. Incoming DTMF and station names appear in the header without covering either frequency or signal meter. The experimental DSB mode is receive-only.
+
+<table>
+<tr>
+<td align="center"><img src="docs/images/r64-ui/ru-sim-dtmf.png" width="216" alt="A selected, B receiving, incoming DTMF in the top line"><br><b>A selected, B receiving</b></td>
+<td align="center"><img src="docs/images/r64-ui/ru-sim-tx-b.png" width="216" alt="Red TX badge on B while A stays selected"><br><b>B transmitting (simulated)</b></td>
+<td align="center"><img src="docs/images/r64-ui/ru-sim-battery.png" width="216" alt="Receive indicator and both frequencies visible beside the low-battery warning"><br><b>Low battery and an input warning</b></td>
+</tr>
+</table>
+
+*Russian-language frames from the PC simulator with example channels and readings. These images are not photographs or RF test results.* [All six simulated views](docs/images/r64-ui/README.md)
 
 On one RT-880, the median time to draw the same 81-bin spectrum graph fell from 28.91 ms in R62 to 25.17 ms in R63 (−12.95%). The benchmark measured display rendering with fixed samples.
 
@@ -35,7 +51,7 @@ Extract the ZIP and keep `libunwind.dll` beside `UV98-CPS.exe`. In **Firmware �
 
 *Historical CPS 0.7.0 render from egui with simulated data.*
 
-## On the screen
+## Other screens from R42
 
 <table>
 <tr>

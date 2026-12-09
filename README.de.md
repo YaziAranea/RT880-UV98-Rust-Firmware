@@ -17,7 +17,23 @@ Die quelloffene Rust-Firmware für Radtel RT-880 (RT880) und iRadio UV-98 Plus (
 > Vor dem Schreiben die Kompatibilität der AT32F423-Platine bestätigen. Ein Fehler beim Flashen kann das Gerät unbrauchbar machen. Nutzung auf eigenes Risiko und ohne Gewähr. Siehe [Lizenz](LICENSE).
 
 
+[R64 · aktuelle Version · Windows-CPS 0.14.2](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r64) · [R64 UI und DSB · experimentelle Vorabversion](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r64-ui-dsb)
+
 [R63 mit Windows-CPS 0.14.1](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r63) · [Versionshinweise](RELEASE-NOTES-R63.md#deutsch)
+
+## Neuer Startbildschirm
+
+In der Vorabversion markiert Bernstein das ausgewählte A/B-Feld. Grün (RX) und Rot (TX) zeigen unabhängig davon, welches Feld empfängt oder sendet. Empfangene DTMF-Zeichen und Funkgerätenamen stehen in der Kopfzeile, ohne Frequenzen oder Pegelanzeigen zu verdecken. Der experimentelle DSB-Modus ist nur für den Empfang vorgesehen.
+
+<table>
+<tr>
+<td align="center"><img src="docs/images/r64-ui/ru-sim-dtmf.png" width="216" alt="A ausgewählt, Empfang auf B und DTMF in der Kopfzeile"><br><b>A ausgewählt, Empfang auf B</b></td>
+<td align="center"><img src="docs/images/r64-ui/ru-sim-tx-b.png" width="216" alt="Rote TX-Markierung auf B bei weiterhin ausgewähltem A"><br><b>Senden auf B (simuliert)</b></td>
+<td align="center"><img src="docs/images/r64-ui/ru-sim-battery.png" width="216" alt="Empfang und beide Frequenzen bleiben neben der Akkuwarnung sichtbar"><br><b>Niedriger Akkustand und Eingabewarnung</b></td>
+</tr>
+</table>
+
+*Russischsprachige Ansichten aus dem PC-Simulator mit Beispieldaten, keine Fotos des Funkgeräts oder Messergebnisse.* [Alle sechs simulierten Ansichten](docs/images/r64-ui/README.md)
 
 Auf einem RT-880 sank die mediane Zeichenzeit für denselben Spektrumgraphen mit 81 Messpunkten von 28,91 ms in R62 auf 25,17 ms in R63 (−12,95 %). Die Messung erfasste nur die Darstellung eines festen Datensatzes.
 
@@ -35,7 +51,7 @@ ZIP entpacken und `libunwind.dll` neben `UV98-CPS.exe` belassen. Unter **Firmwar
 
 *Historische Ansicht der CPS 0.7.0, mit egui und simulierten Daten gerendert.*
 
-## Ein Blick auf die Oberfläche
+## Weitere Ansichten aus R42
 
 <table>
 <tr>
