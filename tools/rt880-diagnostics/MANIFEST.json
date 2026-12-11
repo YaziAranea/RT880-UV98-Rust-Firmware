@@ -1,0 +1,53 @@
+{
+  "version": "1.0.0",
+  "distribution": "offline_host_tool",
+  "python_minimum": "3.10",
+  "source_firmware_commit": "87db5e7627f3c7f5d354ad42a877e8f61e381320",
+  "contents": {
+    "LICENSE": {
+      "bytes": 1252,
+      "sha256": "462399444a52ba79ce3af0669259b59402885a0f32199fc11533c5436d9495f9"
+    },
+    "Last-RX.cmd": {
+      "bytes": 615,
+      "sha256": "c7de17a979636bf3bc7bf190d50f319c2eddff31183e38a1a6532fe439601071"
+    },
+    "README.md": {
+      "bytes": 7141,
+      "sha256": "23fd8370b1f516ba83d267fceef05830f4420e19e636257e80eeff11c85e3dd4"
+    },
+    "compare_sweeps.py": {
+      "bytes": 10814,
+      "sha256": "41dda1d656e37d8183cd2f1443d665111a91eec586790b79fe5a738b61ae7766"
+    },
+    "example-uart.log": {
+      "bytes": 188,
+      "sha256": "e9122b77629774c9ab91eb67c6af6a0979991c5de33fe4d9a9783510361232c7"
+    },
+    "rt880_diagnostics.py": {
+      "bytes": 10750,
+      "sha256": "d969268bddba75e0cea6bdf44fb77cfc1822233ad3c6588ce8f5e5cecf1138da"
+    },
+    "strict_abba.py": {
+      "bytes": 3283,
+      "sha256": "6da9e64a7c542d942b07575c94fe8b73eade1fc5c0cbc6ba46fa8b2727d148e3"
+    },
+    "test_diagnostics.py": {
+      "bytes": 9633,
+      "sha256": "aee09152b3c0f09c9cb4fc88f46079748ea0a0bf7458b867298769c3f5e779c4"
+    },
+    "uart_decoder.py": {
+      "bytes": 16227,
+      "sha256": "4a238c1efa6749125a92e5b3b5842c2a7a17b3a4a9197bdf6944541365bdaed5"
+    }
+  },
+  "hardware_used": false,
+  "supports_live_serial": false,
+  "bundles_any_firmware": false,
+  "human_output": "ru",
+  "readme_languages": [
+    "ru",
+    "en",
+    "de"
+  ]
+}
