@@ -3503,6 +3503,9 @@ impl FrequencyText {
     }
 }
 
+// Keep the same fixed-width conversion at all call sites without repeating
+// the digit loop in each screen's generated Thumb code.
+#[cfg_attr(target_arch = "arm", inline(never))]
 fn frequency(value: u32) -> FrequencyText {
     let mut result = FrequencyText {
         bytes: *b"---.-----",
@@ -3728,6 +3731,22 @@ mod tests {
     use super::*;
     use crate::controller::Entry;
     use std::{cell::RefCell, rc::Rc, vec, vec::Vec};
+
+    #[test]
+    fn frequency_text_preserves_digits_at_decimal_boundaries_and_invalid_values() {
+        for invalid in [0, 100_000_000, u32::MAX] {
+            assert_eq!(frequency(invalid).as_str(), "---.-----");
+        }
+        for power in 0..=8 {
+            let base = 10u32.pow(power);
+            for value in [base - 1, base, base + 1] {
+                if (1..=99_999_999).contains(&value) {
+                    let expected = std::format!("{:03}.{:05}", value / 100_000, value % 100_000);
+                    assert_eq!(frequency(value).as_str(), expected);
+                }
+            }
+        }
+    }
 
     #[test]
     fn every_spectrum_boundary_matches_integer_division() {
