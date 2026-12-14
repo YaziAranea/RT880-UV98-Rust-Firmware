@@ -68,7 +68,7 @@ cargo test --locked --lib -p uv98-handheld-ui-state -p uv98-handheld-ui -p uv98-
 
 This is a defined public subset, not a claim that all workspace tests are fixture-free. Do not run `cargo test --workspace` expecting the private golden tests to pass in a clean public checkout.
 
-## Windows CPS 0.12.0 without private fixtures
+## Windows CPS 0.15.0 without private fixtures
 
 For the tested Windows gnullvm host, first prepare the local OpenGL import library, then build the application:
 
@@ -80,7 +80,15 @@ python tools/pe_imports.py target/x86_64-pc-windows-gnullvm/release/uv98-cps.exe
 
 The executable is `target/x86_64-pc-windows-gnullvm/release/uv98-cps.exe`. If the import report lists `libunwind.dll`, place the runtime from `lib/rustlib/x86_64-pc-windows-gnullvm/bin/` inside the Rust sysroot beside the executable. The import helper reads installed Windows export names and creates a local import library; it does not copy Windows DLL code.
 
-`build-cps.ps1` documents the full packaging procedure and produces `target/cps-portable/UV98-CPS.exe`. That script also runs tests using the private calibration fixture; it is **not** the fixture-free build command above. Building the executable alone does not provide the firmware catalog, images or recovery files included in a separately assembled release kit. A successful build also does not replace a native Windows UI check.
+For a public host build with tests and portable staging on Windows gnullvm:
+
+```powershell
+.\build-cps.ps1 -PublicTests -Reproducible
+```
+
+`-PublicTests` runs the CPS tests (synthetic application input only), codeplug, CPS core, radio-read and calibration-edit library checks. It **does not** run the owner's private calibration-edit integration suite: the build summary must say `private_calibration_tests: false`. Omitting `-PublicTests` still requires that private suite and its golden input; absence is an error. `-Reproducible` requests path remapping and a zero timestamp on the gnullvm host release only. Use clean default compiler flags for this mode.
+
+`target/cps-portable/UV98-CPS.exe` is staged together with the imported runtime if needed. An existing output is never updated in place: choose a new directory with `-PortableOutput`. Building the executable alone does not provide the firmware catalog, images or recovery files included in a separately assembled release kit. A successful build also does not replace a native Windows UI check.
 
 ## Full owner verification
 

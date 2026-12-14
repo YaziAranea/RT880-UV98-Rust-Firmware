@@ -1,8 +1,14 @@
-param([switch]$PublicTests)
+param(
+    [switch]$PublicTests,
+    [switch]$Reproducible,
+    [string]$PortableOutput='target\cps-portable'
+)
 $ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
 $previousLocation = Get-Location
 $previousPath = $env:PATH
+$previousFlags = $env:CARGO_ENCODED_RUSTFLAGS
+$reportStarted = $false
 $previousLinker = $env:CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER
 $summaryPath = Join-Path $projectRoot 'validation\cps-build-summary.json'
 $started = (Get-Date).ToUniversalTime().ToString('o')
@@ -15,7 +21,12 @@ function Invoke-Checked {
 
 try {
     Set-Location -LiteralPath $projectRoot
+    $portable = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($PortableOutput)
+    if (Test-Path -LiteralPath $portable) {
+        throw 'Portable output already exists. Supply a new directory with -PortableOutput.'
+    }
     New-Item -ItemType Directory -Path 'validation' -Force | Out-Null
+    $reportStarted = $true
     @{ status='running'; started_at=$started; device_accessed=$false } | ConvertTo-Json | Set-Content -LiteralPath $summaryPath -Encoding utf8
     if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
         $env:PATH = (Join-Path $env:USERPROFILE '.cargo\bin') + ';' + $env:PATH
@@ -46,23 +57,53 @@ try {
     }
     Invoke-Checked $runner ($prefix + $testArgs)
     . (Join-Path $PSScriptRoot 'tools/cargo-build-output.ps1')
+    if ($Reproducible) {
+        if ($hostTriple -ne 'x86_64-pc-windows-gnullvm' -or $previousFlags -or $env:RUSTFLAGS -or
+            $env:CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_RUSTFLAGS) {
+            throw 'Reproducible CPS requires gnullvm with no custom rustflags.'
+        }
+        # Only the host release is remapped. Do not touch the ARM flags,
+        # signed file contents, or the normal host test environment.
+        $flags = @("--remap-path-prefix=$env:USERPROFILE=/rust")
+        if ($env:CARGO_HOME) {
+            $flags += "--remap-path-prefix=$env:CARGO_HOME=/rust/.cargo"
+        }
+        $flags += "--remap-path-prefix=$projectRoot=/source"
+        if ($env:CARGO_TARGET_DIR) {
+            $target = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($env:CARGO_TARGET_DIR)
+            $flags += "--remap-path-prefix=$target=/target"
+        }
+        $flags += @('-C','link-arg=--no-insert-timestamp')
+        $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]31
+    }
     $built = Get-CargoBuildOutput -Binary 'uv98-cps' -BuildArgs @('--locked','-p','uv98-cps','--release','--target',$hostTriple)
     $exe = $built.Executable
-    $portable = Join-Path $projectRoot 'target\cps-portable'
-    New-Item -ItemType Directory -Path $portable -Force | Out-Null
-    Copy-Item -LiteralPath $exe -Destination (Join-Path $portable 'UV98-CPS.exe')
     $importsJson = & python tools/pe_imports.py $exe
     if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect application imports' }
     $importsJson | Set-Content -LiteralPath 'validation/cps-imports.json' -Encoding utf8
     $imports = $importsJson | ConvertFrom-Json
+    $files = @{'UV98-CPS.exe'=$exe}
     if ($imports.imports -contains 'libunwind.dll') {
         $runtime = Join-Path $sysroot "lib\rustlib\$hostTriple\bin\libunwind.dll"
-        Copy-Item -LiteralPath $runtime -Destination (Join-Path $portable 'libunwind.dll')
+        $files['libunwind.dll'] = $runtime
     }
+    $parent = Split-Path -Parent $portable
+    [IO.Directory]::CreateDirectory($parent) | Out-Null
+    $stage = Join-Path $parent ('.uv98-cps-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
+    foreach ($entry in $files.GetEnumerator()) {
+        $dest = Join-Path $stage $entry.Key
+        [IO.File]::Copy($entry.Value, $dest, $false)
+        if ((Get-FileHash -LiteralPath $entry.Value).Hash -ne (Get-FileHash -LiteralPath $dest).Hash) {
+            throw 'CPS staging copy differs from the inspected artifact.'
+        }
+    }
+    [IO.Directory]::Move($stage, $portable)
     [ordered]@{
         status='passed'; started_at=$started; finished_at=(Get-Date).ToUniversalTime().ToString('o')
         host=$hostTriple; rustc=$info; device_accessed=$false
         private_calibration_tests=(-not $PublicTests)
+        reproducible_flags=[bool]$Reproducible
         app_sha256=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
         app_bytes=(Get-Item -LiteralPath $exe).Length
         ui_validation='separate manual/Computer Use check required'
@@ -70,10 +111,13 @@ try {
     Write-Host "Portable CPS built: $portable"
 }
 catch {
-    @{ status='failed'; started_at=$started; error=$_.Exception.Message; device_accessed=$false } | ConvertTo-Json | Set-Content -LiteralPath $summaryPath -Encoding utf8
+    if ($reportStarted) {
+        @{ status='failed'; started_at=$started; error=$_.Exception.Message; device_accessed=$false } | ConvertTo-Json | Set-Content -LiteralPath $summaryPath -Encoding utf8
+    }
     throw
 }
 finally {
+    $env:CARGO_ENCODED_RUSTFLAGS = $previousFlags
     $env:PATH = $previousPath
     $env:CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER = $previousLinker
     Set-Location -LiteralPath $previousLocation.Path
