@@ -21,7 +21,9 @@ OFFSET_GROUP = 16
 
 def audit_sources(rows):
     """Catch untranslated literals and invalid IDs in production screen code."""
-    lexer = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"', re.S)
+    # A quote inside a Rust char pattern (e.g. a font glyph) is not the start
+    # of a UI string. Mask complete char literals, not lifetimes such as 'a.
+    lexer = re.compile(r'''//[^\n]*|/\*.*?\*/|'(?:\\.|[^'\\\n])'|"(?:\\.|[^"\\])*"''', re.S)
     sources = [
         ROOT / "crates/handheld-ui-state/src/controller.rs",
         *sorted((DIRECTORY.parent / "src").rglob("*.rs")),
@@ -47,10 +49,12 @@ def audit_sources(rows):
             if not match.group().startswith('"') or any(a <= match.start() < b for a, b in test_spans):
                 continue
             literal = match.group()
-            assert not re.search("[А-Яа-яЁё]", literal), f"untranslated UI literal in {filename}: {literal}"
+            if re.search("[А-Яа-яЁё]", literal):
+                raise AssertionError(f"untranslated UI literal in {filename}: {literal}")
             for message_id in re.findall(r"\\x1f([0-9A-Fa-f]{3})", literal):
                 index = int(message_id, 16)
-                assert index < len(rows) and all(rows[index]), f"invalid message ID {message_id} in {filename}"
+                if index >= len(rows) or not all(rows[index]):
+                    raise AssertionError(f"invalid message ID {message_id} in {filename}")
 
 
 def read_source():
