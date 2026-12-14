@@ -1,14 +1,16 @@
-# First installation of R64 from stock firmware
+# First installation of R65 from stock firmware
 
 [Project home](../README.md) · [Deutsch](GETTING-STARTED.de.md) · [Русский](GETTING-STARTED.ru.md)
 
 [Update and keep settings](UPDATING.en.md) · [Return to stock](RECOVERY.en.md)
 
-R64 is an experimental prerelease. The standard builds use a minimum delay of 10 µs per BK4819 bus phase during spectrum sweeps. They were validated on a PC and are awaiting testing on the radio. For regular use, see the [stable R63 release](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r63).
+R65 is the current stable release (Latest). The project is still in pre-alpha. **This build has not been tested on a radio.**
 
-Download the [**complete R64 package for Windows (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r64/R64-RT880-UV98.zip). It includes CPS 0.14.2 and all three firmware languages. Extract the entire archive. Open `UV98-CPS.exe` with `libunwind.dll` beside it. Choose **English**, then **First installation** in the top toolbar.
+During spectrum sweeps, the software waits at least 10 µs per BK4819 bus phase. [Previous release: R64](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r64) · Archive: [R63](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r63)
 
-The wizard screenshots use demonstration data from CPS 0.14.0 and may show R62 labels. Follow the R64 names in the steps below.
+Download the [**complete R65 package for Windows (ZIP)**](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r65/R65-RT880-UV98.zip). It includes CPS 0.15.0 and all three firmware languages. Extract the entire archive. Open `UV98-CPS.exe` with `libunwind.dll` beside it. Choose **English**, then **First installation** in the top toolbar.
+
+The wizard screenshots use demonstration data from CPS 0.14.0 and may show R62 labels. Follow the R65 names in the steps below.
 
 > The firmware targets the investigated **AT32F423** board revision. A failed flash can leave the radio unusable. Use at your own risk, without warranty. See the [license](../LICENSE).
 
@@ -36,7 +38,7 @@ On success, CPS creates a `UV98-read-…` folder, saves `manifest.json` inside i
 
 ## 3. Prepare your personal image
 
-Choose the language for the radio menus. The wizard offers the matching template from the complete package. If the template is missing, use **Select BIN…** to open the original R64 BIN for that language. CPS has a separate language selector.
+Choose the language for the radio menus. The wizard offers the matching template from the complete package. If the template is missing, use **Select BIN…** to open the original R65 BIN for that language. CPS has a separate language selector.
 
 Copy the entire snapshot folder, stock CPS file and verified stock BIN to another drive or your own protected storage. Confirm the second copy. Click **Prepare image**. CPS creates a kit containing `UV98-personal.bin` in the selected folder next to the snapshot and opens the write step. Keep the whole kit. CPS uses the factory calibration from the snapshot to bind the image to your radio.
 
@@ -51,13 +53,13 @@ Copy the entire snapshot folder, stock CPS file and verified stock BIN to anothe
 1. Turn the radio off with the power knob. Hold the **upper PTT**, switch on and release PTT after 2–3 seconds. The tested radio shows a black screen and green LED in bootloader mode.
 2. Keep the same COM port. Confirm the loader is ready and click **Write firmware** once.
 3. Wait for **246/246 blocks and the completion message**. Keep the radio powered, cable connected and CPS open until writing finishes.
-4. Switch off for 3 seconds and restart with PTT released. Check the screen, keys, channels and reception. **SYSTEM / TX → ABOUT FIRMWARE** should show **R64**. Keep the write log. If the radio fails to start, follow the [recovery guide](RECOVERY.en.md).
+4. Switch off for 3 seconds and restart with PTT released. Check the screen, keys, channels and reception. **SYSTEM / GPS → ABOUT FIRMWARE** should show **R65**. Keep the write log. If the radio fails to start, follow the [recovery guide](RECOVERY.en.md).
 
 ![Bootloader confirmation and write controls for the personal image](images/setup-en-4.png)
 
 *Wizard example with demonstration data. Bootloader confirmation and write controls for the personal image.*
 
-## Manual operations and R64 reference
+## Manual operations and R65 reference
 
 The following sections describe the individual operations in the CPS tabs. The wizard can prepare the image from a full NOR snapshot with two matching reads. The extra reads save calibration and individual sections for diagnosis.
 
@@ -68,7 +70,7 @@ The following sections describe the individual operations in the CPS tabs. The w
 3. Use the stock CPS for your model to read the radio and save its original `.880dmf` or `.98pdmf` file. Keep an existing original such as `999.880dmf` unchanged.
 4. Close the stock CPS, Radio Tuning Software and other programs using the cable. Before the first read in our CPS, power the radio off for 3 seconds, then start it normally again.
 5. Create a folder such as `Documents/UV98-backup-2026-11-16`. Suggested subfolders: `01-original`, `02-calibration`, `03-nor`, `04-settings`, `05-recovery`. Put the original CPS file in `01-original`.
-6. Extract [CPS 0.14.2 for Windows](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r64/UV98-CPS-0.14.2.zip) or the [complete R64 package](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r64/R64-RT880-UV98.zip). Keep `libunwind.dll` beside `UV98-CPS.exe`. Run CPS, choose **English** in **Язык / Language / Sprache**, then open **Backups**. Select the actual cable COM port using **Refresh list → Available ports**. Old port numbers in screenshots and logs may differ.
+6. Extract [CPS 0.15.0 for Windows](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r65/UV98-CPS-0.15.0.zip) or the [complete R65 package](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r65/R65-RT880-UV98.zip). Keep `libunwind.dll` beside `UV98-CPS.exe`. Run CPS, choose **English** in **Язык / Language / Sprache**, then open **Backups**. Select the actual cable COM port using **Refresh list → Available ports**. Old port numbers in screenshots and logs may differ.
 
 The toolbar language selector is always visible. All eight tabs and existing status messages switch immediately and unsaved edits stay in place. CPS remembers the selection in your Windows user profile. File dialog titles and filters follow CPS. Standard dialog buttons follow Windows.
 
@@ -126,11 +128,11 @@ See the [rollback guide](RECOVERY.en.md#stock-116-bin) for the verified source, 
 
 ### 4. Check compatibility before flashing
 
-R64 targets the investigated AT32F423 board profile. Verify the board revision before flashing. The public R64 BINs have a zero calibration digest. CPS fills in your radio's calibration digest when it prepares the personal image from your backup.
+R65 targets the investigated AT32F423 board profile. Verify the board revision before flashing. The public R65 BINs have a zero calibration digest. CPS fills in your radio's calibration digest when it prepares the personal image from your backup.
 
 For a confirmed compatible board, prepare a personal BIN. **No Rust compiler is needed.**
 
-1. Choose the original R64 BIN for your language from the complete package's `firmware` folder or download it separately. [RU](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r64/UV98-r64-ru.bin) · [EN](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r64/UV98-r64-en.bin) · [DE](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r64/UV98-r64-de.bin) In CPS open **Firmware → Select BIN…** and choose that file. A release catalog is optional for a compatible original application BIN with a calibration profile.
+1. Choose the original R65 BIN for your language from the complete package's `firmware` folder or download it separately. [RU](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r65/UV98-r65-ru.bin) · [EN](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r65/UV98-r65-en.bin) · [DE](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r65/UV98-r65-de.bin) In CPS open **Firmware → Select BIN…** and choose that file. A release catalog is optional for a compatible original application BIN with a calibration profile.
 2. Click **Prepare an image for my radio…**.
 3. Select **`manifest.json` from the full 4 MiB NOR snapshot** created by “Read settings storage (4 MiB)”. Select the manifest, not `storage-address-space.bin` itself. A calibration-only snapshot is not sufficient.
 4. Choose a parent folder for new images, for example `Documents/UV98-personal`. CPS creates a new `UV98-personal-…` directory inside it.
@@ -141,26 +143,26 @@ CPS checks the two-read status, file sizes and SHA256 values, and verifies that 
 
 The catalog records the personal BIN's SHA256 and schema 2 personalization provenance, including the source and snapshot hashes. CPS structural checks establish file layout and integrity. Verify the release source, publisher and board revision independently.
 
-If preparation is rejected, check that you selected your own complete two-read NOR snapshot and the original R64 BIN. Keep the original manifest and snapshot files together.
+If preparation is rejected, check that you selected your own complete two-read NOR snapshot and the original R65 BIN. Keep the original manifest and snapshot files together.
 
 Proceed only after successful preparation, confirmation of board compatibility, and saving verified backups and the correct factory BIN in two places.
 
 ### 5. Install a compatible image
 
-1. Open **Firmware → Select BIN…** in CPS 0.14.2.
+1. Open **Firmware → Select BIN…** in CPS 0.15.0.
 2. Select the prepared `UV98-personal.bin` and check its name and SHA256 on screen. CPS verifies it using the accompanying source BIN and personal catalog.
 3. Switch the radio off. Hold the **upper PTT**, turn it on, then release PTT after 2–3 seconds. On the investigated radio, the stock loader shows a black screen and green LED.
 4. Select the cable's COM port. Tick the loader readiness confirmation, then click **Write firmware** once.
 5. Wait for explicit completion. Do not switch off the radio, unplug the cable or close CPS during writing.
 6. After completion, switch off for 3 seconds and start **without PTT**. Check the display, keys and reception. Keep the operation log.
 
-**Firmware language.** Flash the BIN for your chosen language. Each R64 BIN has one interface language. Set the CPS language separately in its toolbar.
+**Firmware language.** Flash the BIN for your chosen language. Each R65 BIN has one interface language. Set the CPS language separately in its toolbar.
 
 With the default bindings, the upper PTT requests A and the lower PTT requests B. A green border marks the receiving slot. The red TX border takes priority. A large red **L**, yellow **M** or green **H** shows the configured power of the transmitting slot, including B while A is selected. The radio saves power separately for A and B. With an empty journal, both start at LOW. The battery icon shows up to four approximate level bars and the voltage in 0.1 V steps (`--.-V` when unavailable). [Lower PTT hardware evidence](../research/r37/ptt.md)
 
 Loader acknowledgements confirm file transfer. Check startup, reception, short presses of both PTT buttons, repeater reply, and zone scan on the radio.
 
-Check **R64** under **SYSTEM / TX → ABOUT FIRMWARE** and in the menu header.
+Check **R65** under **SYSTEM / GPS → ABOUT FIRMWARE** and in the menu header.
 
 #### Saving settings
 
@@ -189,7 +191,7 @@ In **SCAN/SPECTRUM → SCAN LOG**, use the arrows to browse up to 16 frequencies
 
 #### CB grid
 
-1. Open **MENU → CHANNELS / VFO → CB GRID**. The first opening after power-on selects channel **15 AM, 27.135 MHz** in the 40-channel CEPT grid.
+1. Open **MENU → FREQ / MEMORY → CB GRID**. The first opening after power-on selects channel **15 AM, 27.135 MHz** in the 40-channel CEPT grid.
 2. Use ↑/↓ or enter channel **1–40**, then press MENU to tune VFO A. Use `#` to switch between the five- and zero-ending grids. Channel 15 on the zero-ending grid is **27.130 MHz**. Use `*` to choose AM or FM.
 3. For a shortcut, open **MENU → KEYS → LONG-PRESS KEYS**, press the digit you want to assign, choose **CB GRID**, then confirm with MENU. Hold that digit on the home screen to open the grid.
 4. Hold EXIT on the grid to leave CB and restore the previous VFO A context. VFO B is independent. The last confirmed CB selection stays available until power-off.
@@ -208,7 +210,7 @@ In ordinary BK4819 FM reception with audio open, the home-screen popup appears a
 
 #### Numeric MDC1200
 
-1. On the home screen, select A or B. Hold `*` to switch slots. Open **MENU → GPS / SIGNALS → MDC1200** and check the slot in the header.
+1. On the home screen, select A or B. Hold `*` to switch slots. Open **MENU → TRANSMIT → MDC1200** and check the slot in the header.
 2. In **MDC TIMING**, choose **OFF**, **START OF TX**, **END OF TX** or **START AND END OF TX**. The initial mode is **OFF**. Confirm with MENU.
 3. In **UNIT ID**, enter four hex digits from `0001` through `DEEE`. Tap 0–9 for digits and hold 1–6 for A–F. Use `*` to delete, MENU to accept, and EXIT to cancel. Confirm an empty field to clear the ID.
 
@@ -216,9 +218,9 @@ To send a numeric ID, set a valid UNIT ID for the transmitting slot and enable t
 
 #### Radio name after PTT
 
-1. Open **MENU → SYSTEM / TX → RADIO NAME**. Enter up to 16 uppercase Latin letters, digits or spaces. Tap a digit repeatedly to cycle its characters. For example, `2` cycles A, B, C and 2. Tap `0` for a space or hold a digit to enter the digit itself.
+1. Open **MENU → TRANSMIT → RADIO NAME**. Enter up to 16 uppercase Latin letters, digits or spaces. Tap a digit repeatedly to cycle its characters. For example, `2` cycles A, B, C and 2. Tap `0` for a space or hold a digit to enter the digit itself.
 2. Press ↑ to finish the current character, or wait about 650 ms before using the same key for another letter. Use `*` to delete the last character. Press **MENU/OK** to save or EXIT to cancel.
-3. Set **SYSTEM / TX → NAME AFTER PTT** to **ON** or **OFF** and confirm with **MENU/OK**. If saving is unconfirmed, check the shown value and retry.
+3. Set **TRANSMIT → NAME AFTER PTT** to **ON** or **OFF** and confirm with **MENU/OK**. If saving is unconfirmed, check the shown value and retry.
 
 The Roger name and toggle are stored in internal Flash. With an empty journal, the firmware loads usable name and Roger settings from the stock NOR. [Simulated R42 name editor](images/r42/en-radio-name.png)
 

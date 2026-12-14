@@ -2,11 +2,11 @@
 
 [Project home](../README.md) · [Deutsch](RECOVERY.de.md) · [Русский](RECOVERY.ru.md)
 
-[First installation of R64 from stock firmware](GETTING-STARTED.en.md) · [Update and keep settings](UPDATING.en.md)
+[First installation of R65 from stock firmware](GETTING-STARTED.en.md) · [Update and keep settings](UPDATING.en.md)
 
-This procedure reinstalls the stock MCU application through the bootloader. If the radio fails to start after writing R64, use the verified image for your board. Keep the previous write log.
+This procedure reinstalls the stock MCU application through the bootloader. If the radio fails to start after writing R65, use the verified image for your board. Keep the previous write log.
 
-Before trying the experimental R64 prerelease, keep the personalized image you used with the [stable R63 release](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r63) if you have one.
+The project is still in pre-alpha. **This build has not been tested on a radio.** Before updating, keep a copy of the personalized image that worked on your radio. [Previous release: R64](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r64) · Archive: [R63](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r63)
 
 ## Stock 1.16 BIN
 
