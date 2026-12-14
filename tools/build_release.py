@@ -1,6 +1,7 @@
 """Build all standard channel-TX images and publish the local folder after all checks pass."""
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -11,6 +12,38 @@ from pack_ui_locales import LANGUAGES
 
 ROOT = Path(__file__).resolve().parent.parent
 TARGET = "thumbv7em-none-eabi"
+
+
+HOST = "x86_64-pc-windows-gnullvm"
+HOST_LINKER = "CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER"
+
+
+def cargo_build(arguments):
+    """Use the bundled linker only if the default gnullvm host linker is missing.
+
+    A cross build still links proc macros and build scripts for the host. Give
+    Cargo config and explicit linkers first choice. Never change the ARM linker,
+    environment of the invoking shell or compiler flags.
+    """
+    if sys.platform != "win32" or HOST_LINKER in os.environ:
+        return subprocess.run(arguments, cwd=ROOT, check=True)
+    result = subprocess.run(arguments, cwd=ROOT, stderr=subprocess.PIPE)
+    missing = b"error: linker `x86_64-w64-mingw32-clang` not found"
+    if result.returncode and missing in result.stderr:
+        rustc = os.environ.get("RUSTC", "rustc")
+        info = subprocess.check_output([rustc, "-vV"], cwd=ROOT, text=True)
+        if f"host: {HOST}" in info.splitlines():
+            sysroot = subprocess.check_output([rustc, "--print", "sysroot"],
+                                              cwd=ROOT, text=True).strip()
+            linker = Path(sysroot) / "lib/rustlib" / HOST / "bin/rust-lld.exe"
+            if linker.is_file():
+                print("No gnullvm host clang; using rust-lld from this Rust toolchain.",
+                      file=sys.stderr)
+                return subprocess.run(arguments, cwd=ROOT, check=True,
+                                      env={**os.environ, HOST_LINKER: str(linker)})
+    sys.stderr.write(result.stderr.decode("utf-8", errors="replace"))
+    result.check_returncode()
+    return result
 
 
 def tool(name, *arguments, check=True):
@@ -26,9 +59,9 @@ def build_locale(language, target_dir, stage, profile="channel-tx"):
         # R64 voice-keyer builds use SPI3 DMA and nominal RX sweep timing. Keep the
         # channel-only legacy target and DWT telemetry independent.
         features.extend((profile, "lcd-dma", "rf-thumb"))
-    subprocess.run(["cargo", "build", "--release", "--locked", "--offline",
-                    "--target-dir", target_dir, "--target", TARGET, "-p", "uv98-diag-firmware",
-                    "--features", ",".join(features)], cwd=ROOT, check=True)
+    cargo_build(["cargo", "build", "--release", "--locked", "--offline",
+                 "--target-dir", target_dir, "--target", TARGET, "-p", "uv98-diag-firmware",
+                 "--features", ",".join(features)])
     linked = target_dir / TARGET / "release/uv98-diag-firmware"
     report = folder / "flash-budget.json"
     check = tool("check_flash_budget.py", linked, "--language", language,

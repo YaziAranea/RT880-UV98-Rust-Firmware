@@ -35,3 +35,54 @@ class ReleaseMatrixTests(unittest.TestCase):
             self.assertEqual(set(summary["languages"]), set(build_release.LANGUAGES))
             with self.assertRaises(FileExistsError):
                 build_release.build_release(destination)
+
+
+class HostLinkerTests(unittest.TestCase):
+    ARGS = ["cargo", "build", "--target", build_release.TARGET, "--locked"]
+
+    def test_gnullvm_fallback_only_changes_host_linker_in_child(self):
+        import subprocess
+
+        failure = subprocess.CompletedProcess(
+            self.ARGS, 101, stderr=b"error: linker `x86_64-w64-mingw32-clang` not found\n"
+        )
+        with TemporaryDirectory() as folder:
+            linker = Path(folder) / "lib/rustlib" / build_release.HOST / "bin/rust-lld.exe"
+            linker.parent.mkdir(parents=True)
+            linker.touch()
+            with patch.object(build_release.sys, "platform", "win32"), \
+                    patch.dict(build_release.os.environ, {"RUSTC": "my-rustc"}, clear=True), \
+                    patch.object(subprocess, "check_output",
+                                 side_effect=["host: " + build_release.HOST, folder]) as probe, \
+                    patch.object(subprocess, "run", side_effect=[failure, None]) as call:
+                build_release.cargo_build(self.ARGS)
+                self.assertEqual(len(call.call_args_list), 2)
+                self.assertEqual(probe.call_args_list[0].args[0], ["my-rustc", "-vV"])
+                self.assertEqual(call.call_args.args[0], self.ARGS)
+                self.assertTrue(call.call_args.kwargs["check"])
+                self.assertEqual(call.call_args.kwargs["env"], {
+                    "RUSTC": "my-rustc", build_release.HOST_LINKER: str(linker)})
+                self.assertNotIn(build_release.HOST_LINKER, build_release.os.environ)
+
+    def test_existing_linker_and_other_hosts_are_untouched(self):
+        import subprocess
+
+        for platform, settings in (("linux", {}), ("win32", {build_release.HOST_LINKER: "custom"})):
+            with patch.object(build_release.sys, "platform", platform), \
+                    patch.dict(build_release.os.environ, settings, clear=True), \
+                    patch.object(subprocess, "run") as call:
+                build_release.cargo_build(self.ARGS)
+                call.assert_called_once_with(self.ARGS, cwd=build_release.ROOT, check=True)
+
+    def test_real_build_errors_and_missing_configured_linkers_are_not_retried(self):
+        import subprocess
+
+        for message in (b"error: compiler failed", b"error: linker `custom.exe` not found"):
+            failure = subprocess.CompletedProcess(self.ARGS, 101, stderr=message)
+            with patch.object(build_release.sys, "platform", "win32"), \
+                    patch.dict(build_release.os.environ, {}, clear=True), \
+                    patch.object(build_release.sys, "stderr"), \
+                    patch.object(subprocess, "run", return_value=failure) as call:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    build_release.cargo_build(self.ARGS)
+                call.assert_called_once()
