@@ -142,9 +142,9 @@ impl OperatorProfile {
         const OLD_BANNER: &[u8] = b"UV98 RUST\x1f04C R60-96";
         if edits.has_tone_keys() && bytes.windows(OLD_BANNER.len()).any(|w| w == OLD_BANNER) {
             return Err(msg!(
-                "R60-96 не принимает меню с клавишами поиска и выбора тона. Измените назначения или выберите R64.",
-                "R60-96 rejects menus with tone shortcuts. Reassign those keys or select R64.",
-                "R60-96 verwirft Menüs mit Ton-Kurzbefehlen. Tasten neu zuweisen oder R64 wählen."
+                "R60-96 не принимает меню с клавишами поиска и выбора тона. Измените назначения или выберите R65.",
+                "R60-96 rejects menus with tone shortcuts. Reassign those keys or select R65.",
+                "R60-96 verwirft Menüs mit Ton-Kurzbefehlen. Tasten neu zuweisen oder R65 wählen."
             ));
         }
         Ok(())

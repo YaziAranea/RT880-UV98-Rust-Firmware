@@ -273,9 +273,9 @@ impl FirmwarePane {
                     WARNING,
                     tr!(
                         lang,
-                        "Для клавиш тона нужна R60-150A, R61, R62, R63 или R64. R60-96 отклонит всё меню.",
-                        "Tone keys need R60-150A, R61, R62, R63 or R64. R60-96 rejects the entire menu.",
-                        "Ton-Tasten erfordern R60-150A, R61, R62, R63 oder R64. R60-96 verwirft das ganze Menü."
+                        "Для клавиш тона нужна R60-150A, R61, R62, R63, R64 или R65. R60-96 отклонит всё меню.",
+                        "Tone keys need R60-150A, R61, R62, R63, R64 or R65. R60-96 rejects the entire menu.",
+                        "Ton-Tasten erfordern R60-150A, R61, R62, R63, R64 oder R65. R60-96 verwirft das ganze Menü."
                     ),
                 );
             }
