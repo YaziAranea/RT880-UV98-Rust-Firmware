@@ -70,6 +70,21 @@ def word_spill(instructions):
     return first, registers
 
 
+def interleaved_tail(final, middle, split_pair):
+    """Accept only the paired STM/STR layouts observed in the linked foreground."""
+    # In R65 LLVM swaps R8 and SB between words 3 and 5. SB holds CYCCNT
+    # after the STM, so it must be seeded with word 3 *before* that load.
+    if middle == "r1, {r5, r8, fp}":
+        fourth, sixth, last = arm.UC_ARM_REG_R8, arm.UC_ARM_REG_R9, "sb"
+    elif split_pair and middle == "r1, {r5, sb, fp}":
+        fourth, sixth, last = arm.UC_ARM_REG_R9, arm.UC_ARM_REG_R8, "r8"
+    else:
+        raise AssertionError("unsupported ABI: iterator spill registers")
+    store = re.fullmatch(rf"{last}, \[r0, #{IMMEDIATE}\]", final)
+    require(store, "unsupported ABI: iterator spill registers")
+    return int(store[1], 0), fourth, sixth
+
+
 class ForegroundLayout(NamedTuple):
     start: int
     iterator: int
@@ -335,10 +350,8 @@ def foreground_start(image, symbols, decoder):
             argument = pre[-2:]
             base = stack_offset(pre[:2])
             middle_disp = re.fullmatch(rf"r1, r0, #{immediate}", interior.op_str)
-            final_disp = re.fullmatch(rf"sb, \[r0, #{immediate}\]", final.op_str)
-            require(base is not None and middle_disp and final_disp
-                    and middle.op_str == "r1, {r5, r8, fp}",
-                    "unsupported ABI: iterator spill registers")
+            final_disp, fourth, sixth = interleaved_tail(final.op_str, middle.op_str, len(pair) == 2)
+            require(base is not None and middle_disp, "unsupported ABI: iterator spill registers")
             if len(pair) == 1:
                 first = re.fullmatch(rf"sl, r6, \[r0, #{immediate}\]", pair[0].op_str)
                 require(first, "unsupported ABI: iterator pair store registers")
@@ -350,12 +363,12 @@ def foreground_start(image, symbols, decoder):
                         "unsupported ABI: iterator pair store offsets")
             pair_off = int(first[1], 0)
             require(int(middle_disp[1], 0) == pair_off + 8
-                    and int(final_disp[1], 0) == pair_off + 20,
+                    and final_disp == pair_off + 20,
                     "unsupported ABI: iterator spill offsets")
             spill_offset = base + pair_off
             iterator_registers = (
                 arm.UC_ARM_REG_R10, arm.UC_ARM_REG_R6, arm.UC_ARM_REG_R5,
-                arm.UC_ARM_REG_R8, arm.UC_ARM_REG_R11, arm.UC_ARM_REG_R9,
+                fourth, arm.UC_ARM_REG_R11, sixth,
             )
     require(pre[-1].address + pre[-1].size == address + offset,
             "unsupported ABI: discontinuous iterator setup")
