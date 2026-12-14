@@ -1,6 +1,7 @@
 param(
     [switch]$PublicTests,
     [switch]$Reproducible,
+    [string]$SourceCommit,
     [string]$PortableOutput='target\cps-portable'
 )
 $ErrorActionPreference = 'Stop'
@@ -30,6 +31,10 @@ try {
     @{ status='running'; started_at=$started; device_accessed=$false } | ConvertTo-Json | Set-Content -LiteralPath $summaryPath -Encoding utf8
     if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
         $env:PATH = (Join-Path $env:USERPROFILE '.cargo\bin') + ';' + $env:PATH
+    }
+    $sourceTree = $null
+    if ($SourceCommit) {
+        $sourceTree = Invoke-Checked 'python' @('tools/release_source.py', $SourceCommit)
     }
     $info = & rustc -vV
     if ($LASTEXITCODE -ne 0) { throw 'Rust is unavailable' }
@@ -87,6 +92,9 @@ try {
         $runtime = Join-Path $sysroot "lib\rustlib\$hostTriple\bin\libunwind.dll"
         $files['libunwind.dll'] = $runtime
     }
+    if ($SourceCommit -and $sourceTree -ne (Invoke-Checked 'python' @('tools/release_source.py', $SourceCommit))) {
+        throw 'Source checkout changed during the build.'
+    }
     $parent = Split-Path -Parent $portable
     [IO.Directory]::CreateDirectory($parent) | Out-Null
     $stage = Join-Path $parent ('.uv98-cps-' + [guid]::NewGuid().ToString('N'))
@@ -104,6 +112,7 @@ try {
         host=$hostTriple; rustc=$info; device_accessed=$false
         private_calibration_tests=(-not $PublicTests)
         reproducible_flags=[bool]$Reproducible
+        source_commit=$SourceCommit; source_tree=$sourceTree
         app_sha256=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
         app_bytes=(Get-Item -LiteralPath $exe).Length
         ui_validation='separate manual/Computer Use check required'

@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 
 from export_diagnostic_image import VERSION
 from pack_ui_locales import LANGUAGES
+from release_source import identity
 
 ROOT = Path(__file__).resolve().parent.parent
 TARGET = "thumbv7em-none-eabi"
@@ -95,7 +96,9 @@ def build_locale(language, target_dir, stage, profile="channel-tx"):
     return budget
 
 
-def build_release(destination, profile="channel-tx"):
+def build_release(destination, profile="channel-tx", source_commit=None):
+    if source_commit is not None:
+        identity(source_commit)
     destination = destination.resolve()
     if destination.exists():
         raise FileExistsError(f"Output directory already exists: {destination}")
@@ -110,6 +113,8 @@ def build_release(destination, profile="channel-tx"):
         if below:
             raise ValueError("Flash reserve below minimum for " + ", ".join(below))
         summary = {"profile": profile, "languages": budgets}
+        if source_commit is not None:
+            summary.update(identity(source_commit))
         (stage / "flash-budget.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
         stage.rename(destination)
     print(f"Checked RU/EN/DE images: {destination}")
@@ -118,9 +123,10 @@ def build_release(destination, profile="channel-tx"):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output_directory", type=Path, help="new directory for images and reports")
+    parser.add_argument("--source-commit", help="require a clean Git checkout at this full SHA")
     parser.add_argument("--profile", choices=("channel-tx", "voice-keyer"), default="channel-tx")
     try:
         args = parser.parse_args()
-        build_release(args.output_directory, args.profile)
+        build_release(args.output_directory, args.profile, args.source_commit)
     except (OSError, subprocess.CalledProcessError, ValueError) as error:
         sys.exit(str(error))
