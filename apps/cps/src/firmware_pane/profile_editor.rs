@@ -11,6 +11,7 @@ pub(super) struct Editor {
     path: PathBuf,
     draft: ProfileEdits,
     keys: bool,
+    confirm_discard: bool,
     error: Option<LocalizedText>,
 }
 
@@ -53,6 +54,21 @@ fn action_name(action: ShortcutAction, lang: Language) -> &'static str {
 }
 
 impl Editor {
+    fn new(source: OperatorProfile, path: PathBuf) -> Result<Self, LocalizedText> {
+        Ok(Self {
+            draft: source.edits()?,
+            source,
+            path,
+            keys: false,
+            confirm_discard: false,
+            error: None,
+        })
+    }
+
+    fn changed(&self) -> bool {
+        self.source.edits() != Ok(self.draft)
+    }
+
     fn shortcuts(&mut self, ui: &mut egui::Ui, lang: Language, image_key: Option<u8>) {
         let inherit = tr!(lang, "Из BIN", "From BIN", "Aus BIN");
         let off = tr!(lang, "Выкл.", "Off", "Aus");
@@ -178,6 +194,10 @@ impl Editor {
 }
 
 impl FirmwarePane {
+    pub(crate) fn has_profile_edits(&self) -> bool {
+        self.editor.as_ref().is_some_and(Editor::changed)
+    }
+
     pub(super) fn open_editor(&mut self) {
         self.armed = false;
         let Some(path) = rfd::FileDialog::new()
@@ -194,15 +214,7 @@ impl FirmwarePane {
         else {
             return;
         };
-        match OperatorProfile::read(&path).and_then(|source| {
-            Ok(Editor {
-                draft: source.edits()?,
-                source,
-                path,
-                keys: false,
-                error: None,
-            })
-        }) {
+        match OperatorProfile::read(&path).and_then(|source| Editor::new(source, path)) {
             Ok(editor) => self.editor = Some(editor),
             Err(error) => {
                 self.error = true;
@@ -211,11 +223,43 @@ impl FirmwarePane {
         }
     }
 
-    pub(super) fn show_editor(&mut self, ctx: &egui::Context, other_busy: bool) {
+    pub(crate) fn show_editor(&mut self, ctx: &egui::Context, other_busy: bool) {
         let Some(mut editor) = self.editor.take() else {
             return;
         };
         let lang = self.language;
+        if editor.confirm_discard {
+            let mut discard = false;
+            egui::Modal::new(egui::Id::unique("discard_profile")).show(ctx, |ui| {
+                ui.set_width(410.0);
+                ui.heading(tr!(
+                    lang,
+                    "Отменить изменения профиля?",
+                    "Discard profile changes?",
+                    "Profiländerungen verwerfen?"
+                ));
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .button(tr!(lang, "Вернуться", "Go back", "Zurück"))
+                        .clicked()
+                    {
+                        editor.confirm_discard = false;
+                    }
+                    discard = ui
+                        .button(tr!(
+                            lang,
+                            "Не сохранять",
+                            "Discard changes",
+                            "Änderungen verwerfen"
+                        ))
+                        .clicked();
+                });
+            });
+            if !discard {
+                self.editor = Some(editor);
+            }
+            return;
+        }
         let image_key = self
             .image
             .as_ref()
@@ -332,6 +376,10 @@ impl FirmwarePane {
             });
         });
         if close {
+            if editor.changed() {
+                editor.confirm_discard = true;
+                self.editor = Some(editor);
+            }
             return;
         }
         if save || prepare {
@@ -393,11 +441,9 @@ fn editor_renders_both_tabs_in_every_language_without_arming() {
             draft_with_keys.bindings[9] = ShortcutAction::TxTone;
             draft_with_keys.bindings[2] = ShortcutAction::Squelch;
             pane.editor = Some(Editor {
-                source,
-                path: "test.uv98profile".into(),
                 draft: draft_with_keys,
                 keys,
-                error: None,
+                ..Editor::new(source, "test.uv98profile".into()).unwrap()
             });
             let ctx = egui::Context::default();
             crate::configure_style(&ctx);
@@ -453,25 +499,27 @@ fn editor_renders_both_tabs_in_every_language_without_arming() {
 }
 
 #[cfg(test)]
-#[test]
-fn clicks_change_sweep_and_digit_zero_without_touching_the_source() {
+fn profile_app(language: Language) -> crate::App {
+    let mut app = crate::App {
+        tab: crate::Tab::Firmware,
+        firmware: super::tests::pane_without_file_or_port(),
+        ..crate::App::default()
+    };
+    app.set_language(language);
+    app.firmware.editor = Some(
+        Editor::new(
+            firmware::operator_profile::sample_profile(),
+            "radio.uv98profile".into(),
+        )
+        .unwrap(),
+    );
+    app
+}
+
+#[cfg(test)]
+fn click(app: &mut crate::App, ctx: &egui::Context, label: &str) {
     use egui::{Event, PointerButton, Pos2};
-    let mut pane = super::tests::pane_without_file_or_port();
-    pane.set_language(Language::English);
-    let source = firmware::operator_profile::sample_profile();
-    let mut draft = source.edits().unwrap();
-    let original = draft;
-    draft.capture = SpectrumCapture::Audio;
-    draft.bindings[9] = ShortcutAction::TxTone;
-    pane.editor = Some(Editor {
-        source,
-        path: "radio.uv98profile".into(),
-        draft,
-        keys: false,
-        error: None,
-    });
-    let ctx = egui::Context::default();
-    crate::configure_style(&ctx);
+    let mut window = eframe::Frame::_new_kittest();
     let mut frame = |events: Vec<Event>| {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -481,7 +529,7 @@ fn clicks_change_sweep_and_digit_zero_without_touching_the_source() {
             events,
             ..Default::default()
         };
-        let mut result = ctx.run_ui(input, |ui| pane.show_editor(ui.ctx(), false));
+        let mut result = ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut window));
         result.textures_delta.clear();
         result
             .shapes
@@ -495,34 +543,96 @@ fn clicks_change_sweep_and_digit_zero_without_touching_the_source() {
             })
             .collect::<Vec<_>>()
     };
-    let mut click = |label: &str| {
-        frame(vec![]);
-        frame(vec![]);
-        let items = frame(vec![]);
-        let pos = items
+    frame(vec![]);
+    frame(vec![]);
+    let items = frame(vec![]);
+    let pos = items
+        .iter()
+        .rev()
+        .find(|(text, _)| text == label)
+        .unwrap_or_else(|| panic!("{label}: {items:?}"))
+        .1;
+    frame(vec![Event::PointerMoved(pos)]);
+    for pressed in [true, false] {
+        frame(vec![Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        }]);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn native_close_and_cancel_keep_the_profile_draft_until_confirmed() {
+    for lang in Language::ALL {
+        let mut app = profile_app(lang);
+        let ctx = egui::Context::default();
+        crate::configure_style(&ctx);
+        assert!(!app.needs_confirmation(crate::Action::Close));
+        let editor = app.firmware.editor.as_mut().unwrap();
+        let original = editor.draft;
+        editor.draft.trigger = if original.trigger == 44 { 45 } else { 44 };
+        let expected = editor.draft;
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .entry(egui::ViewportId::ROOT)
+            .or_default()
+            .events
+            .push(egui::ViewportEvent::Close);
+        let mut window = eframe::Frame::_new_kittest();
+        let mut output = ctx.run_ui(input, |ui| eframe::App::ui(&mut app, ui, &mut window));
+        output.textures_delta.clear();
+        assert!(output.viewport_output[&egui::ViewportId::ROOT]
+            .commands
             .iter()
-            .rev()
-            .find(|(text, _)| text == label)
-            .unwrap_or_else(|| panic!("{label}: {items:?}"))
-            .1;
-        frame(vec![Event::PointerMoved(pos)]);
-        for pressed in [true, false] {
-            frame(vec![Event::PointerButton {
-                pos,
-                button: PointerButton::Primary,
-                pressed,
-                modifiers: Default::default(),
-            }]);
-        }
-    };
-    click("RX + sweep");
-    click("Long presses");
-    click("TX tone · CTCSS (VFO)");
-    click("Monitor");
+            .any(|cmd| matches!(cmd, egui::ViewportCommand::CancelClose)));
+        assert!(matches!(app.pending_action, Some(crate::Action::Close)));
+        assert!(!app.close_allowed);
+        let back = tr!(lang, "Вернуться", "Go back", "Zurück");
+        let cancel = tr!(lang, "Отмена", "Cancel", "Abbrechen");
+        click(&mut app, &ctx, back);
+        assert!(app.pending_action.is_none());
+        assert_eq!(app.firmware.editor.as_ref().unwrap().draft, expected);
+        click(&mut app, &ctx, cancel);
+        click(&mut app, &ctx, back);
+        assert_eq!(app.firmware.editor.as_ref().unwrap().draft, expected);
+        app.firmware.editor.as_mut().unwrap().draft = original;
+        assert!(!app.needs_confirmation(crate::Action::Close));
+        app.firmware.editor.as_mut().unwrap().draft = expected;
+        click(&mut app, &ctx, cancel);
+        click(
+            &mut app,
+            &ctx,
+            tr!(lang, "Не сохранять", "Discard changes", "Änderungen verwerfen"),
+        );
+        assert!(app.firmware.editor.is_none());
+        assert!(!app.needs_confirmation(crate::Action::Close));
+        assert!(!app.close_allowed && !app.firmware.busy() && !app.firmware.armed);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn clicks_change_sweep_and_digit_zero_without_touching_the_source() {
+    let mut app = profile_app(Language::English);
+    let editor = app.firmware.editor.as_mut().unwrap();
+    let original = editor.draft;
+    editor.draft.capture = SpectrumCapture::Audio;
+    editor.draft.bindings[9] = ShortcutAction::TxTone;
+    let mut draft = editor.draft;
+    let ctx = egui::Context::default();
+    crate::configure_style(&ctx);
+    click(&mut app, &ctx, "RX + sweep");
+    click(&mut app, &ctx, "Long presses");
+    click(&mut app, &ctx, "TX tone · CTCSS (VFO)");
+    click(&mut app, &ctx, "Monitor");
     draft.capture = SpectrumCapture::Interleaved;
     draft.bindings[9] = ShortcutAction::Monitor;
-    let editor = pane.editor.unwrap();
+    let editor = app.firmware.editor.unwrap();
     assert_eq!(editor.draft, draft);
     assert_eq!(editor.source.edits().unwrap(), original);
-    assert!(!pane.armed);
+    assert!(!app.firmware.armed);
 }

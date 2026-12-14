@@ -541,7 +541,6 @@ impl FirmwarePane {
 
     pub fn ui(&mut self, ui: &mut egui::Ui, other_busy: bool) {
         let lang = self.language;
-        self.show_editor(ui.ctx(), other_busy);
         ui.heading(tr!(
             lang,
             "Прошивка UV98 Plus",
