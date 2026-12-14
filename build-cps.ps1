@@ -1,4 +1,4 @@
-param()
+param([switch]$PublicTests)
 $ErrorActionPreference = 'Stop'
 $projectRoot = $PSScriptRoot
 $previousLocation = Get-Location
@@ -35,7 +35,16 @@ try {
     $runner = if (Get-Command rtk -ErrorAction SilentlyContinue) { 'rtk' } else { 'cargo' }
     [string[]]$prefix = @()
     if ($runner -eq 'rtk') { $prefix = @('cargo') }
-    Invoke-Checked $runner ($prefix + @('test','--locked','-p','uv98-calibration-edit','-p','uv98-codeplug','-p','uv98-cps-core','-p','uv98-radio-read','-p','uv98-cps','--target',$hostTriple))
+    $testArgs = @('test','--locked','-p','uv98-codeplug','-p','uv98-cps-core','-p','uv98-radio-read','-p','uv98-cps','--target',$hostTriple)
+    if ($PublicTests) {
+        # The private golden-data integration suite is an extra owner check.
+        # Do not substitute dummy data for it or report it as having run.
+        Write-Host 'Public host tests; private calibration-edit integration suite not requested.'
+        Invoke-Checked $runner ($prefix + @('test','--locked','-p','uv98-calibration-edit','--lib','--target',$hostTriple))
+    } else {
+        $testArgs += @('-p','uv98-calibration-edit')
+    }
+    Invoke-Checked $runner ($prefix + $testArgs)
     . (Join-Path $PSScriptRoot 'tools/cargo-build-output.ps1')
     $built = Get-CargoBuildOutput -Binary 'uv98-cps' -BuildArgs @('--locked','-p','uv98-cps','--release','--target',$hostTriple)
     $exe = $built.Executable
@@ -53,6 +62,7 @@ try {
     [ordered]@{
         status='passed'; started_at=$started; finished_at=(Get-Date).ToUniversalTime().ToString('o')
         host=$hostTriple; rustc=$info; device_accessed=$false
+        private_calibration_tests=(-not $PublicTests)
         app_sha256=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
         app_bytes=(Get-Item -LiteralPath $exe).Length
         ui_validation='separate manual/Computer Use check required'

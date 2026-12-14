@@ -193,11 +193,25 @@ pub fn export_bundle(
     Ok(directory)
 }
 
+// Deliberately patterned bytes for the host file/undo/report tests only.
+// Not measured values or a calibration image. The separate calibration-edit
+// integration tests retain their private golden-data checks.
+#[cfg(test)]
+pub(crate) static TEST_BLOCK: [u8; BLOCK_LEN] = {
+    let mut bytes = [0; BLOCK_LEN];
+    bytes[0] = uv98_calibration::MARKER;
+    let mut index = 1;
+    while index < BLOCK_LEN {
+        bytes[index] = (index * 37 + 11) as u8;
+        index += 1;
+    }
+    bytes
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ORIGINAL: &[u8] =
-        include_bytes!("../../../crates/calibration/tests/fixtures/uv98-plus-stock-1.16.bin");
+    const ORIGINAL: &[u8] = &crate::calibration_io::TEST_BLOCK;
     fn dir() -> PathBuf {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../target/calibration-io-tests")

@@ -783,8 +783,7 @@ impl CalibrationPane {
 mod tests {
     use super::*;
     use uv98_calibration_edit::GeneralField;
-    const ORIGINAL: &[u8] =
-        include_bytes!("../../../crates/calibration/tests/fixtures/uv98-plus-stock-1.16.bin");
+    const ORIGINAL: &[u8] = &crate::calibration_io::TEST_BLOCK;
     #[test]
     fn pending_edits_survive_navigation_and_invalid_edits_and_undo_restore_exact_original() {
         let mut pane = CalibrationPane::default();
