@@ -61,7 +61,13 @@ fn monitor_shortcut_ends_scan_before_forced_audio_and_needs_explicit_restart() {
         let mut scanner = Scanner::new();
         assert!(start(&mut app, &mut scanner, 0));
         if let Some(open) = open {
-            assert!(!tick(&mut app, &mut scanner, 1, RadioState::Receiving, open));
+            assert!(!tick(
+                &mut app,
+                &mut scanner,
+                1,
+                RadioState::Receiving,
+                open
+            ));
             assert_eq!(scanner.paused(), open);
         }
         let channel = app.view_ref().channel;
@@ -96,7 +102,13 @@ fn monitor_shortcut_ends_scan_before_forced_audio_and_needs_explicit_restart() {
         assert_eq!(app.view_ref().channel, channel);
         assert!(start(&mut app, &mut scanner, 20));
         assert_eq!(app.view_ref().channel, Some(0));
-        assert!(!tick(&mut app, &mut scanner, 21, RadioState::Receiving, false));
+        assert!(!tick(
+            &mut app,
+            &mut scanner,
+            21,
+            RadioState::Receiving,
+            false
+        ));
         assert_eq!(app.view_ref().scan, ScanState::Running);
     }
 }
