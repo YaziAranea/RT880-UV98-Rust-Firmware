@@ -4,7 +4,7 @@
 
 <table>
 <tr>
-<td width="33%" valign="top"><a href="docs/GETTING-STARTED.de.md"><strong>🟩 Erstinstallation</strong></a><br>Werksfirmware → experimentelles R64. Ein ZIP mit CPS und Firmware, dazu eine bebilderte Anleitung.</td>
+<td width="33%" valign="top"><a href="docs/GETTING-STARTED.de.md"><strong>🟩 Erstinstallation</strong></a><br>Werksfirmware → R65. Ein ZIP mit CPS und Firmware, dazu eine bebilderte Anleitung.</td>
 <td width="33%" valign="top"><a href="docs/UPDATING.de.md"><strong>🟦 Update mit Einstellungen</strong></a><br>Rust-Firmware schon installiert? Bedienprofil sichern und in das neue Image übernehmen.</td>
 <td width="33%" valign="top"><a href="docs/RECOVERY.de.md"><strong>🟥 Zurück zur Werksfirmware</strong></a><br>Passende Werks-BIN auswählen und die Originalanwendung wiederherstellen.</td>
 </tr>
@@ -17,19 +17,21 @@ Die quelloffene Rust-Firmware für Radtel RT-880 (RT880) und iRadio UV-98 Plus (
 > Vor dem Schreiben die Kompatibilität der AT32F423-Platine bestätigen. Ein Fehler beim Flashen kann das Gerät unbrauchbar machen. Nutzung auf eigenes Risiko und ohne Gewähr. Siehe [Lizenz](LICENSE).
 
 
-[Experimentelle Vorabversion R64 mit Windows-CPS 0.14.2](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r64) · [Stabile Version R63](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r63)
+[Stabile Version R65 (Latest) mit Windows-CPS 0.15.0](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r65) · [Vorherige Version: R64](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r64) · Archiv: [R63](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r63)
 
-Das R64-Paket enthält die Standardversionen RU, EN und DE. Bei Spektrumdurchläufen wartet die Software mindestens 10 µs pro Phase des BK4819-Busses. Die Prüfungen erfolgten am PC. Durchlaufzeit und Empfang am Funkgerät sind noch unbestätigt.
+Das Projekt befindet sich weiterhin in der Pre-Alpha-Phase. **Dieser Build wurde nicht am Funkgerät getestet.**
 
-[Versionshinweise zu R64](RELEASE-NOTES-R64.md#deutsch) · [Versionshinweise zu R63](RELEASE-NOTES-R63.md#deutsch)
+Das R65-Paket enthält Firmware auf Russisch, Englisch und Deutsch. Bei Spektrumdurchläufen wartet die Software mindestens 10 µs pro Phase des BK4819-Busses.
+
+[Versionshinweise zu R65 (Russisch)](RELEASE-NOTES-R65.md) · [Versionshinweise zu R64](RELEASE-NOTES-R64.md#deutsch) · [Versionshinweise zu R63](RELEASE-NOTES-R63.md#deutsch)
 
 Auf einem RT-880 sank die mediane Zeichenzeit für denselben Spektrumgraphen mit 81 Messpunkten von 28,91 ms in R62 auf 25,17 ms in R63 (−12,95 %). Die Messung erfasste nur die Darstellung eines festen Datensatzes.
 
 R62 Performance behält den Takt von 150 MHz bei. Der Wasserfall überspringt unveränderte Streifen. Für die Markierung wird nur ein schmaler Bereich aktualisiert. Beim wiederholten Testdurchlauf sank die Datenmenge zum Display von 38.074 auf 5.177 Byte. Bei gleichbleibendem Signal benötigte die Markierung 129 statt 7.713 Byte. [Versionshinweise](RELEASE-NOTES-R62.md#deutsch)
 
-## Windows-CPS 0.14.2
+## Windows-CPS 0.15.0
 
-In CPS 0.14.2 unter **Firmware → Spektrum und Langdruck…** die exportierte `.uv98profile`-Datei öffnen. Hier lassen sich das Spektrum, die Zifferntasten 0–9 mit CTCSS/DCS-Suche und CTCSS-Sendetonwahl im VFO sowie die Sprachtaste einstellen.
+In CPS 0.15.0 unter **Firmware → Spektrum, Tasten, Beleuchtung…** die exportierte `.uv98profile`-Datei öffnen. Hier lassen sich das Spektrum, die Zifferntasten 0–9 mit CTCSS/DCS-Suche und CTCSS-Sendetonwahl im VFO sowie die Sprachtaste einstellen. Display- und Tastenbeleuchtung lassen sich getrennt einstellen.
 
 Wählen Sie in der Symbolleiste unter **Язык / Language / Sprache** zwischen **Русский**, **English** und **Deutsch**. Alle acht Reiter und bereits angezeigte Statusmeldungen wechseln sofort die Sprache. Ungespeicherte Änderungen bleiben erhalten. CPS speichert die Sprachwahl im Windows-Benutzerprofil. Titel und Filter der Dateidialoge folgen der CPS-Sprache. Die Standardschaltflächen folgen der Windows-Sprache.
 
@@ -72,7 +74,7 @@ ZIP entpacken und `libunwind.dll` neben `UV98-CPS.exe` belassen. Unter **Firmwar
 
 ## Funktionen in R42
 
-- **Funkgerätename nach PTT.** Unter **SYSTEM / TX** den **FUNKGERÄTENAMEN** eingeben und **NAME NACH PTT** einschalten. Das Gerät kann bis zu 16 lateinische Großbuchstaben, Ziffern und Leerzeichen im Roger-Format der Originalfirmware RT880 1.16 senden. [Name eingeben und speichern](docs/GETTING-STARTED.de.md#funkgerätename-nach-ptt)
+- **Funkgerätename nach PTT.** Unter **SENDEN** den **FUNKGERÄTENAMEN** eingeben und **NAME NACH PTT** einschalten. Das Gerät kann bis zu 16 lateinische Großbuchstaben, Ziffern und Leerzeichen im Roger-Format der Originalfirmware RT880 1.16 senden. [Name eingeben und speichern](docs/GETTING-STARTED.de.md#funkgerätename-nach-ptt)
 - **Leistungsanzeige.** Ein großes rotes **L**, gelbes **M** oder grünes **H** zeigt die gewählte Leistungsstufe des sendenden VFOs, auch wenn B sendet und A ausgewählt ist.
 
 - **CB-Kanalraster.** Für VFO A stehen 40 Kanäle zur Wahl. Beim ersten Öffnen ist Kanal 15 AM auf 27,135 MHz im CEPT-Raster ausgewählt. Mit `#` zum 0er-Raster wechseln. Eine lange Zifferntaste kann das Raster öffnen. Dort EXIT gedrückt halten, um die vorherige Einstellung von A wiederherzustellen. Im CB-Raster von VFO A empfängt AM auf der Kanalfrequenz. Beim Drücken der PTT sendet das Gerät experimentell in Schmalband-FM 2 kHz höher. Auf CEPT-Kanal 15 liegt RX bei 27,135 MHz und TX bei 27,137 MHz. [CB-Bedienung](docs/GETTING-STARTED.de.md#cb-kanalraster)
@@ -100,11 +102,11 @@ Der originale Modus „800 MHz“ beginnt bei **840 MHz**. Die Vorgabe wählt 85
 
 ## Downloads für die manuelle Vorbereitung
 
-Die ursprünglichen R64-BINs sind Vorlagen zur Personalisierung aus dem Abbild des eigenen Funkgeräts. Für die Erstinstallation steht das komplette ZIP in der Schritt-für-Schritt-Anleitung.
+Die ursprünglichen R65-BINs sind Vorlagen zur Personalisierung aus dem Abbild des eigenen Funkgeräts. Für die Erstinstallation steht das komplette ZIP in der Schritt-für-Schritt-Anleitung.
 
-[Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r64/UV98-r64-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r64/UV98-r64-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r64/UV98-r64-de.bin)
+[Русский](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r65/UV98-r65-ru.bin) · [English](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r65/UV98-r65-en.bin) · [Deutsch](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r65/UV98-r65-de.bin)
 
-[R64-Komplettpaket für Windows (ZIP)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r64/R64-RT880-UV98.zip) · [Nur Windows-CPS 0.14.2 (ZIP)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r64/UV98-CPS-0.14.2.zip) · [PA5-Empfangsdiagnose (ZIP, Russisch)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip) · [Frühere R62-Version](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r62)
+[R65-Komplettpaket für Windows (ZIP)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r65/R65-RT880-UV98.zip) · [Nur Windows-CPS 0.15.0 (ZIP)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r65/UV98-CPS-0.15.0.zip) · [PA5-Empfangsdiagnose (ZIP, Russisch)](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/download/r54/R54-PA5-RX-only.zip) · [Frühere R62-Version](https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/releases/tag/r62)
 
 Die [Erstinstallation](docs/GETTING-STARTED.de.md) erklärt die Platinenprüfung, die zwei NOR-Lesedurchläufe und die Erstellung eines persönlichen Images. Für die Übernahme des internen Journals siehe [Update mit Einstellungen](docs/UPDATING.de.md).
 
