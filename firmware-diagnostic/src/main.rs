@@ -3907,8 +3907,7 @@ fn main() -> ! {
         #[cfg(feature = "rx-signaling-trace")]
         {
             let activity = radio.take_rx_signaling_activity();
-            let fresh_rx = radio.state() == RfState::Receiving
-                && now.wrapping_sub(signal_at) < 100;
+            let fresh_rx = radio.state() == RfState::Receiving && now.wrapping_sub(signal_at) < 100;
             let carrier = last_signal.is_some_and(|signal| signal.status_0c & 2 != 0);
             if fresh_rx && carrier {
                 rx_trace_carrier = true;

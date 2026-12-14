@@ -4156,10 +4156,20 @@ mod tests {
             controller.set_radio_squelch(1);
             let mut m = model(Screen::Home);
             for step in ["menu", "sql"] {
-                assert!(controller.handle(InputEvent::Short(Key::Menu), &bitmap).request.is_none());
+                assert!(controller
+                    .handle(InputEvent::Short(Key::Menu), &bitmap)
+                    .request
+                    .is_none());
                 m.view = controller.view();
                 m.view.language = lang;
-                assert_eq!(m.view.screen, if step == "menu" { Screen::Menu } else { Screen::Setting });
+                assert_eq!(
+                    m.view.screen,
+                    if step == "menu" {
+                        Screen::Menu
+                    } else {
+                        Screen::Setting
+                    }
+                );
                 if step == "sql" {
                     assert_eq!(m.view.setting, Some(Setting::Squelch));
                     assert_eq!(m.view.setting_index, 1);
