@@ -5,10 +5,43 @@ use crate::{
     App,
 };
 
+// Preserve the published R64 pins as an independent regression control only.
+const R64: [&str; 3] = [
+    "9a611c066bc4946ba9d81f828c4b497953f54cb07a729c033a18c17661e6ef28",
+    "2064d3a5abf9a8daa423aa921e08b82c6eead7aca23ced8c7860cbe43bc86991",
+    "dcf05c87bc1bbfa80127c6f4523ff6aae5e9a5770da087ccd2fa015050319021",
+];
+
+#[test]
+fn wizard_uses_r65_only_and_keeps_the_advanced_path_separate() {
+    let mut unique = std::collections::HashSet::new();
+    for lang in Language::ALL {
+        let pin = R65[lang.index()];
+        assert_eq!(pin.len(), 64);
+        assert!(pin.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert!(!R64.contains(&pin) && unique.insert(pin));
+        let relative = format!("firmware/UV98-r65-{}.bin", lang.code());
+        assert!(bundled(lang).ends_with(relative));
+        assert!(guide_url("UPDATING", lang).contains("/blob/r65/docs/"));
+    }
+    if let Some(previous) = std::env::var_os("UV98_PREVIOUS_BINS") {
+        let paths: Vec<_> = std::env::split_paths(&previous).collect();
+        assert_eq!(paths.len(), R64.len(), "supply previous RU, EN, DE");
+        for (path, expected) in paths.iter().zip(R64) {
+            let old = firmware::prepare(path).expect("advanced R64 source");
+            assert_eq!(old.sha256, expected);
+            assert!(old.is_personalization_source());
+            for lang in Language::ALL {
+                assert!(original(path, lang).is_err(), "R64 wizard substitution");
+            }
+        }
+    }
+}
+
 fn template(lang: Language) -> Option<PathBuf> {
     Some(
         PathBuf::from(std::env::var_os("UV98_FLASH_BUNDLE")?)
-            .join(format!("firmware/UV98-r64-{}.bin", lang.code())),
+            .join(format!("firmware/UV98-r65-{}.bin", lang.code())),
     )
 }
 
@@ -76,7 +109,7 @@ fn wizard_full_kit_to_mock_bootloader() {
             w.writer.armed = true;
             w.preflight().unwrap();
             let image = w.writer.image.clone().unwrap();
-            assert_ne!(image.sha256, R64[l.index()]);
+            assert_ne!(image.sha256, R65[l.index()]);
             let ctx = egui::Context::default();
             let attempt = |w: &mut Wizard, missing_final: bool| {
                 let (tx, rx) = std::sync::mpsc::channel();
@@ -371,7 +404,7 @@ fn wizard_final_ack_with_cleanup_error_offers_no_repeat_write() {
 }
 
 #[test]
-#[ignore = "requires UV98_CANDIDATE_BINS with three newer public template paths (RU, EN, DE)"]
+#[ignore = "requires UV98_CANDIDATE_BINS with three pinned R65 public template paths (RU, EN, DE)"]
 fn manual_candidate_update_to_fake_bootloader() {
     let list = std::env::var_os("UV98_CANDIDATE_BINS").expect("set UV98_CANDIDATE_BINS");
     let paths: Vec<_> = std::env::split_paths(&list).collect();
@@ -385,11 +418,14 @@ fn manual_candidate_update_to_fake_bootloader() {
         });
         let mut hashes = std::collections::HashSet::new();
         for (lang, path) in Language::ALL.into_iter().zip(paths) {
-            // Rehearse the new release, never silently substitute R64.
-            assert!(
-                original(&path, lang).is_err(),
-                "R64 wizard accepted {path:?}"
-            );
+            // Test both the real guided source check and the manual path.
+            let pinned = original(&path, lang).expect("matching R65 wizard template");
+            assert_eq!(pinned.sha256, R65[lang.index()]);
+            for other in Language::ALL {
+                if other != lang {
+                    assert!(original(&path, other).is_err(), "wrong language accepted");
+                }
+            }
             let mut pane = super::super::tests::pane_without_file_or_port();
             pane.set_language(lang);
             pane.load_image(path.clone());

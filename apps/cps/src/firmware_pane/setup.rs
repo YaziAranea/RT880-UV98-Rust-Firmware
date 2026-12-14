@@ -11,12 +11,12 @@ use std::{
 };
 
 const STOCK_URL: &str = "https://raw.githubusercontent.com/nicsure/RT880-FlasherX/915545ae89f4a7547f6cea37408a5ba1d48e21f6/RT-880_Upgrade_V1_16_250915.bin";
-// The guided path is pinned to the three verified R64 templates. The advanced Firmware tab
+// The guided path is pinned to the three verified R65 templates. The advanced Firmware tab
 // still handles other supported originals, custom images and recovery.
-const R64: [&str; 3] = [
-    "9a611c066bc4946ba9d81f828c4b497953f54cb07a729c033a18c17661e6ef28",
-    "2064d3a5abf9a8daa423aa921e08b82c6eead7aca23ced8c7860cbe43bc86991",
-    "dcf05c87bc1bbfa80127c6f4523ff6aae5e9a5770da087ccd2fa015050319021",
+const R65: [&str; 3] = [
+    "a2ff97d9763c17ac9802b0ca1980b38b812957030244b0f5df82cfb39dcf6545",
+    "7fe0203820ce2536ba9dc051373e9bbd2ba0562b4126d19381839203857e98e9",
+    "65137383b48e1f9ce3fbd440f3cc58a95cb84bc75518b0dc2225a64e014ad8a7",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,7 +98,7 @@ fn pick_bin() -> Option<PathBuf> {
 
 pub(crate) fn guide_url(doc: &str, lang: Language) -> String {
     format!(
-        "https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/blob/r64/docs/{doc}.{}.md",
+        "https://github.com/YaziAranea/RT880-UV98-Rust-Firmware/blob/r65/docs/{doc}.{}.md",
         lang.code()
     )
 }
@@ -109,7 +109,7 @@ fn bundled(lang: Language) -> PathBuf {
         .and_then(|p| p.parent().map(Path::to_owned))
         .unwrap_or_default()
         .join("firmware")
-        .join(format!("UV98-r64-{}.bin", lang.code()))
+        .join(format!("UV98-r65-{}.bin", lang.code()))
 }
 
 fn check_stock(path: &Path) -> Result<(), LocalizedText> {
@@ -126,22 +126,22 @@ fn original(path: &Path, lang: Language) -> Result<PreparedImage, LocalizedText>
     let image = firmware::prepare(path)?;
     if let Some(actual) = Language::ALL
         .into_iter()
-        .find(|l| image.sha256 == R64[l.index()])
+        .find(|l| image.sha256 == R65[l.index()])
     {
         if actual != lang {
             return Err(msgf!(
-                "Это шаблон R64 для языка {}. Выбран язык {}. Смените язык или выберите соответствующий BIN.",
-                "This R64 template is for {}. The selected language is {}. Change the language or choose the matching BIN.",
-                "Diese R64-Vorlage ist für {}. Ausgewählt ist {}. Sprache wechseln oder passende BIN wählen.",
+                "Это шаблон R65 для языка {}. Выбран язык {}. Смените язык или выберите соответствующий BIN.",
+                "This R65 template is for {}. The selected language is {}. Change the language or choose the matching BIN.",
+                "Diese R65-Vorlage ist für {}. Ausgewählt ist {}. Sprache wechseln oder passende BIN wählen.",
                 actual.autonym(), lang.autonym()
             ));
         }
     }
-    if image.sha256 != R64[lang.index()] || !image.is_personalization_source() {
+    if image.sha256 != R65[lang.index()] || !image.is_personalization_source() {
         return Err(msg!(
-            "SHA-256 не совпал с исходным шаблоном R64 выбранного языка. Для другого выпуска используйте его инструкции, не подменяйте BIN в мастере.",
-            "Not the pinned R64 template for this language. Follow the other release’s instructions instead of replacing the wizard BIN.",
-            "Keine geprüfte R64-Vorlage für diese Sprache. Bei einer anderen Version deren Anleitung verwenden, nicht die BIN des Assistenten ersetzen."
+            "SHA-256 не совпал с исходным шаблоном R65 выбранного языка. Для другого выпуска используйте его инструкции, не подменяйте BIN в мастере.",
+            "Not the pinned R65 template for this language. Follow the other release’s instructions instead of replacing the wizard BIN.",
+            "Keine geprüfte R65-Vorlage für diese Sprache. Bei einer anderen Version deren Anleitung verwenden, nicht die BIN des Assistenten ersetzen."
         ));
     }
     Ok(image)
@@ -399,7 +399,7 @@ impl Wizard {
                             "First installation",
                             "Erstinstallation"
                         ));
-                        ui.label(RichText::new("R64 BETA  /  RT-880  ·  UV-98 Plus").color(ACCENT));
+                        ui.label(RichText::new("R65  /  RT-880  ·  UV-98 Plus").color(ACCENT));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
                                 .add_enabled(
@@ -489,9 +489,9 @@ impl Wizard {
             "Is the radio running stock firmware?",
             "Läuft noch die Werksfirmware?"
         ));
-        ui.label(tr!(l,"Мастер только для первой установки R64 со стока. Если уже установлена Rust, закройте мастер: на вкладке «Прошивка» сохраните профиль и выберите шаблон нужного выпуска и языка.",
-            "This wizard only installs R64 from stock. Already running Rust? Close it, save your profile on the Firmware tab and select the template for the release and language you want.",
-            "Nur für die Erstinstallation von R64 ab Werksfirmware. Rust bereits installiert? Assistent schließen, unter Firmware das Profil sichern und die Vorlage der gewünschten Version und Sprache wählen."));
+        ui.label(tr!(l,"Мастер только для первой установки R65 со стока. Если уже установлена Rust, закройте мастер: на вкладке «Прошивка» сохраните профиль и выберите шаблон нужного выпуска и языка.",
+            "This wizard only installs R65 from stock. Already running Rust? Close it, save your profile on the Firmware tab and select the template for the release and language you want.",
+            "Nur für die Erstinstallation von R65 ab Werksfirmware. Rust bereits installiert? Assistent schließen, unter Firmware das Profil sichern und die Vorlage der gewünschten Version und Sprache wählen."));
         ui.colored_label(WARNING,tr!(l,"Название модели не гарантирует совместимость. Сверьте ревизию платы с производителем. Если не уверены, остановитесь. Неверный образ может вывести рацию из строя.",
             "The model name alone is insufficient. Confirm the board revision with the manufacturer. If unsure, stop. An incompatible image can disable the radio.",
             "Die Modellbezeichnung allein reicht nicht. Platinenrevision beim Hersteller prüfen. Im Zweifel abbrechen. Ein falsches Image kann das Gerät unbrauchbar machen."));
@@ -683,7 +683,7 @@ impl Wizard {
         #[cfg(test)]
         let shown = if self.annotate {
             PathBuf::from(format!(
-                "R64/firmware/UV98-r64-{}.bin",
+                "R65/firmware/UV98-r65-{}.bin",
                 self.firmware_lang.code()
             ))
         } else {
@@ -691,9 +691,9 @@ impl Wizard {
         };
         path_label(ui, &shown);
         if !self.source.is_file() {
-            ui.colored_label(WARNING,tr!(l,"Нет файла. Распакуйте полный комплект R64 или выберите исходный BIN выбранного языка.",
-                "File missing. Extract the full R64 package or choose the original BIN for this language.",
-                "Datei fehlt. R64-Komplettpaket entpacken oder die Original-BIN dieser Sprache wählen."));
+            ui.colored_label(WARNING,tr!(l,"Нет файла. Распакуйте полный комплект R65 или выберите исходный BIN выбранного языка.",
+                "File missing. Extract the full R65 package or choose the original BIN for this language.",
+                "Datei fehlt. R65-Komplettpaket entpacken oder die Original-BIN dieser Sprache wählen."));
         }
         if ui
             .button(tr!(l, "Выбрать BIN…", "Select BIN…", "BIN wählen…"))
@@ -728,9 +728,9 @@ impl Wizard {
                 "Schreiben abgeschlossen"
             ));
             ui.colored_label(ACCENT, w.message.as_str(l));
-            ui.label(tr!(l,"Дождитесь запуска. Если экран остался тёмным, выключите рацию на 3 секунды и включите без PTT. Проверьте R64 в меню и свои каналы. Сохраните обе копии.",
-                "Wait for startup. If the screen stays dark, switch off for 3 seconds and turn on without PTT. Check R64 in the menu and verify your channels. Keep both backups.",
-                "Start abwarten. Bleibt das Display dunkel, für 3 Sekunden ausschalten und ohne PTT einschalten. R64 im Menü und Kanäle prüfen. Beide Sicherungen behalten."));
+            ui.label(tr!(l,"Дождитесь запуска. Если экран остался тёмным, выключите рацию на 3 секунды и включите без PTT. Проверьте R65 в меню и свои каналы. Сохраните обе копии.",
+                "Wait for startup. If the screen stays dark, switch off for 3 seconds and turn on without PTT. Check R65 in the menu and verify your channels. Keep both backups.",
+                "Start abwarten. Bleibt das Display dunkel, für 3 Sekunden ausschalten und ohne PTT einschalten. R65 im Menü und Kanäle prüfen. Beide Sicherungen behalten."));
         } else if w.busy() {
             ui.heading(tr!(
                 l,
@@ -774,7 +774,7 @@ impl Wizard {
                 "Bootloader am selben Gerät starten"
             ));
             ui.label(format!(
-                "{}   /   R64   /   {}",
+                "{}   /   R65   /   {}",
                 w.port,
                 self.firmware_lang.autonym()
             ));
