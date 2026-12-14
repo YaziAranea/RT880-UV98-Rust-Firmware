@@ -510,15 +510,15 @@ pub(super) fn menu(row: u16, out: &mut Row<'_>, model: &Model<'_>, cache: &mut M
             text(row, out, 216, y + 8, 2, ">", ink);
         }
     } else if (283..290).contains(&row) {
-        let mut position = Text::new();
-        let _ = write!(
-            position,
-            "{} / {}",
-            model.view.menu_index + 1,
-            entries.len()
-        );
-        text(row, out, 192, 283, 1, position.as_str(), color::MUTED);
+        list_position(row, out, 192, model.view.menu_index, entries.len());
     }
+}
+
+#[inline(never)]
+fn list_position(row: u16, out: &mut Row<'_>, x: usize, index: u8, total: usize) {
+    let mut count = Text::new();
+    let _ = write!(count, "{} / {}", index + 1, total);
+    text(row, out, x, 283, 1, count.as_str(), color::MUTED);
 }
 
 pub fn shortcut_label(action: ShortcutAction) -> &'static str {
@@ -580,9 +580,7 @@ pub(super) fn shortcuts(row: u16, out: &mut Row<'_>, model: &Model<'_>) {
     }
     if model.view.notice == Notice::None && (283..290).contains(&row) {
         text(row, out, 16, 283, 1, "\x1f06B", color::MUTED);
-        let mut count = Text::new();
-        let _ = write!(count, "{} / {}", index + 1, model.view.bindings.len());
-        text(row, out, 182, 283, 1, count.as_str(), color::MUTED);
+        list_position(row, out, 182, index, model.view.bindings.len());
     }
 }
 
