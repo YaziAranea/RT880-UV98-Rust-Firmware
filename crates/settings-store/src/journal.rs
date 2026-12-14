@@ -253,7 +253,7 @@ pub fn save(storage: &mut impl Storage, settings: Settings) -> Result<(), Error>
         return Err(Error::InvalidSettings);
     }
     let (active, generation) = match latest_settings(storage)? {
-        Some((_, entry)) if settings == entry.settings => return Ok(()),
+        Some((_, entry)) if settings.same_settings(&entry.settings) => return Ok(()),
         Some((page, entry)) => (page, entry.generation.wrapping_add(1)),
         None => (Page::First, 0),
     };
