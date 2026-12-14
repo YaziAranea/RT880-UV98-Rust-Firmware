@@ -489,7 +489,9 @@ impl App {
         self.pending_form()
             || self.unsaved()
             || (matches!(action, Action::Close)
-                && (self.calibrations.unsaved() || self.firmware.has_voice_edits()))
+                && (self.calibrations.unsaved()
+                    || self.firmware.has_voice_edits()
+                    || self.firmware.has_profile_edits()))
             || matches!(action, Action::Reset)
     }
     fn request_action(&mut self, action: Action, ctx: &egui::Context) {
@@ -1437,6 +1439,14 @@ impl App {
             } else {
                 if self.pending_form() { ui.label(tr!(language, "В форме есть неприменённые правки. Они будут потеряны.", "The form has unapplied edits. They will be lost.", "Das Formular enthält nicht übernommene Änderungen. Diese gehen verloren.")); }
                 if self.unsaved() { ui.label(tr!(language, "Последние применённые изменения ещё не сохранены в отдельную копию.", "The latest applied changes have not been saved to a separate copy.", "Die letzten übernommenen Änderungen wurden noch nicht als separate Kopie gespeichert.")); }
+                if matches!(action, Action::Close) && self.firmware.has_profile_edits() {
+                    ui.label(tr!(
+                        language,
+                        "Изменения профиля рации не сохранены. Вернитесь в редактор и сохраните копию .uv98profile.",
+                        "Radio profile edits are unsaved. Go back to the editor to save a .uv98profile copy.",
+                        "Änderungen am Funkgeräteprofil sind ungespeichert. Zurück zum Editor, um eine .uv98profile-Kopie zu speichern."
+                    ));
+                }
                 if matches!(action, Action::Close) && self.firmware.has_voice_edits() { ui.label(tr!(language, "Голосовая запись или настройки кнопки ещё не сохранены в BIN.", "The voice recording or key settings have unsaved changes.", "Die Sprachaufnahme oder die Tasteneinstellungen sind noch nicht gespeichert.")); }
                 if matches!(action, Action::Close) && self.calibrations.unsaved() { ui.label(tr!(language, "Есть несохранённая рабочая копия калибровок. Сохраните её на вкладке «Калибровки» перед закрытием.", "Calibration working copy is unsaved. Save it on the Calibration tab before closing.", "Die Arbeitskopie der Kalibrierung ist ungespeichert. Vor dem Schließen im Reiter Kalibrierung speichern.")); }
                 ui.label(if matches!(action, Action::Close) { tr!(language, "Закрыть приложение без сохранения?", "Close the application without saving?", "Anwendung ohne Speichern schließen?") } else { tr!(language, "Продолжить открытие другого файла без сохранения текущих правок?", "Open another file without saving current edits?", "Andere Datei öffnen, ohne die aktuellen Änderungen zu speichern?") });
@@ -1500,6 +1510,10 @@ impl eframe::App for App {
             self.radio_ui(ui);
         } else if self.tab == Tab::Firmware {
             let other_busy = self.radio.busy();
+            // Keep the draft alive, but never stack the editor over a close prompt.
+            if self.pending_action.is_none() {
+                self.firmware.show_editor(&ctx, other_busy);
+            }
             egui::CentralPanel::default().show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .id_salt("firmware_page")

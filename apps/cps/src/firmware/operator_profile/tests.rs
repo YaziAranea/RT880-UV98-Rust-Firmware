@@ -268,3 +268,89 @@ fn sql_shortcut_wire_id_roundtrips_without_admitting_reserved_ids() {
         assert!(OperatorProfile::parse(record([0x44; 32], Some(bad))).is_err());
     }
 }
+
+// Frozen synthetic V1 produced by R62 (b6299c7), not by the code under test.
+// R62 test record with calibration placeholder [0x42; 32], display 20 s,
+// keypad off, a tone shortcut and DTMF memory "123#". No radio data.
+#[rustfmt::skip]
+const R62_LIGHTS: [u8; 156] = [
+    85, 86, 57, 56, 79, 80, 83, 69, 84, 118, 49, 0,
+    66, 66, 66, 66, 66, 66, 66, 66, 66, 66, 66, 66,
+    66, 66, 66, 66, 66, 66, 66, 66, 66, 66, 66, 66,
+    66, 66, 66, 66, 66, 66, 66, 66, 82, 48, 65, 66,
+    67, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    191, 2, 0, 0, 240, 3, 222, 0, 240, 3, 222, 0,
+    0, 0, 0, 0, 0, 0, 4, 0, 0, 4, 0, 0,
+    4, 0, 2, 1, 2, 2, 6, 0, 1, 18, 2, 3,
+    4, 5, 6, 7, 8, 9, 13, 3, 0, 2, 0, 0,
+    5, 24, 0, 0, 49, 50, 51, 35, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 4, 0, 0, 0, 11, 37, 184, 12,
+];
+
+#[test]
+fn r62_lighting_roundtrip_preserves_every_other_profile_byte() {
+    use uv98_handheld_ui_state::controller::{LightMode, LIGHT_MODES};
+    let source = OperatorProfile::parse(R62_LIGHTS).unwrap();
+    let old = source.edits().unwrap();
+    assert_eq!(old.display_light, LightMode::Seconds20);
+    assert_eq!(old.key_light, LightMode::Off);
+    assert_eq!(source.edited(old).unwrap().bytes(), &R62_LIGHTS);
+
+    for (display, display_light) in LIGHT_MODES.into_iter().enumerate() {
+        for (keys, key_light) in LIGHT_MODES.into_iter().enumerate() {
+            let changes = ProfileEdits {
+                display_light,
+                key_light,
+                ..old
+            };
+            let saved = source.edited(changes).unwrap();
+            let bytes = saved.bytes();
+            // Only the two V1 lighting fields and trailing CRC may change.
+            assert_eq!(&bytes[..84], &R62_LIGHTS[..84]);
+            assert_eq!(&bytes[84..86], &[display as u8, keys as u8]);
+            assert_eq!(&bytes[86..152], &R62_LIGHTS[86..152]);
+            let parsed = OperatorProfile::parse(*bytes).unwrap();
+            assert_eq!(parsed.edits().unwrap(), changes);
+            let mut controller = Controller::new(&[0; 128], DEFAULT_FREQUENCY_10HZ);
+            let menu = parsed.settings.menu.unwrap();
+            assert_eq!(controller.restore_menu_preferences(&menu), Some([2, 6]));
+            assert_eq!(controller.view_ref().display_light, display_light);
+            assert_eq!(controller.view_ref().key_light, key_light);
+            assert_eq!(parsed.edited(old).unwrap().bytes(), &R62_LIGHTS);
+        }
+    }
+}
+
+#[test]
+fn r62_profile_copy_reopens_with_independent_backlights_and_preserves_the_original() {
+    use uv98_handheld_ui_state::controller::LightMode;
+    let dir = std::env::temp_dir().join(format!(
+        "uv98-cps-light-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&dir).unwrap();
+    let original = dir.join("r62.uv98profile");
+    let copy = dir.join("copy.uv98profile");
+    fs::write(&original, R62_LIGHTS).unwrap();
+    let source = OperatorProfile::read(&original).unwrap();
+    let mut draft = source.edits().unwrap();
+    draft.display_light = LightMode::Seconds10;
+    draft.key_light = LightMode::Seconds30;
+    draft.trigger = 44;
+    let updated = source.edited(draft).unwrap();
+    assert!(updated.save_new(&original).is_err());
+    updated.save_new(&copy).unwrap();
+    let reopened = OperatorProfile::read(&copy).unwrap();
+    assert_eq!(reopened.edits().unwrap(), draft);
+    assert_eq!(reopened.bytes(), updated.bytes());
+    assert_eq!(fs::read(&original).unwrap(), R62_LIGHTS);
+    fs::remove_file(original).unwrap();
+    fs::remove_file(copy).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
