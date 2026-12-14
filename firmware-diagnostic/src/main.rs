@@ -11,6 +11,7 @@ mod aprs_rx;
 #[cfg(feature = "pa5-audio")]
 mod audio_capture;
 mod beacon;
+mod boot_settings;
 #[cfg(not(feature = "pa5-audio"))]
 mod operator_profile;
 #[cfg(not(feature = "pa5-audio"))]
@@ -1212,12 +1213,6 @@ fn main() -> ! {
     unsafe {
         cortex_m::interrupt::enable();
     }
-    // Load the stock name only; never write the external NOR/configuration.
-    // The isolated internal journal supersedes it after an explicit menu save.
-    let mut stock_name = [0xff; 16];
-    let mut stock_roger = [0u8; 1];
-    let _ = app.read_auxiliary_config(76, &mut stock_name);
-    let _ = app.read_auxiliary_config(166, &mut stock_roger);
     let stock_microphone_gain = app
         .radio_config()
         .map(|cfg| cfg.mic_gain)
@@ -1233,28 +1228,29 @@ fn main() -> ! {
         result => Some(checked(&mut log, result, 0xE060)),
     };
     #[cfg(not(feature = "pa5-audio"))]
-    let (mut saved_name_settings, journal_has_record) = {
+    let stored = {
         let loaded = name_store.as_mut().map_or(Ok(None), |store| store.load());
         // An ambiguous or protected journal cannot be repaired automatically.
         // Keep the radio usable, but disable all journal writes for this boot.
-        let stored = match loaded {
+        match loaded {
             Err(error @ uv98_settings_store::Error::Conflict) => {
                 event(&mut log, 0x125, [0, error as u32, 0]);
                 name_store = None;
                 None
             }
             result => checked(&mut log, result, 0xE061),
-        };
-        let settings = stored.unwrap_or(uv98_settings_store::Settings {
-            name: stock_name,
-            roger_enabled: stock_roger[0] == 3,
-            microphone_gain: Some(app.view_ref().microphone_gain),
-            positions: None,
-            voice_shortcut: None,
-            menu: None,
-        });
-        (settings, stored.is_some())
+        }
     };
+    #[cfg(feature = "pa5-audio")]
+    let (stored, mut name_store) = (None, None::<()>);
+    let initial_settings = boot_settings::resolve(
+        stored,
+        &mut name_store,
+        stock_microphone_gain,
+        |offset, bytes| app.read_auxiliary_config(offset, bytes),
+    );
+    #[cfg(not(feature = "pa5-audio"))]
+    let (mut saved_name_settings, journal_has_record) = (initial_settings, stored.is_some());
     #[cfg(not(feature = "pa5-audio"))]
     {
         apply_saved_name(
@@ -1270,8 +1266,8 @@ fn main() -> ! {
     }
     #[cfg(feature = "pa5-audio")]
     app.apply_radio_name_settings(
-        uv98_signaling::radio_name::RadioName::from_payload(stock_name),
-        stock_roger[0] == 3,
+        uv98_signaling::radio_name::RadioName::from_payload(initial_settings.name),
+        initial_settings.roger_enabled,
     );
     let mut radio = Runtime::new(uv98_radio_runtime::hardware::RadioIo::new(
         primary,
@@ -1318,11 +1314,12 @@ fn main() -> ! {
             && uv98_keys::matrix_key(sample.matrix_raw()) == Some(uv98_keys::Key::Exit)
     }) && side.sample().is_ok_and(|sample| ptt::side_idle(sample.raw))
     {
-        if journal_menu_valid
-            && name_store
-                .as_ref()
-                .is_some_and(|store| journal_has_record || store.is_erased())
-        {
+        if position_save::profile_available(
+            name_store.as_ref(),
+            journal_has_record,
+            journal_menu_valid,
+            |store| store.is_erased(),
+        ) {
             operator_profile::emit(
                 &mut log,
                 &saved_name_settings,

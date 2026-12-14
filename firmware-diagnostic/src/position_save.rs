@@ -12,6 +12,17 @@ pub enum Write {
     Ready,
 }
 
+// A missing store also covers a cold start with an unreadable stock identity.
+// Never turn that fallback into a transferable profile.
+pub fn profile_available<S>(
+    store: Option<&S>,
+    has_record: bool,
+    menu_valid: bool,
+    erased: impl FnOnce(&S) -> bool,
+) -> bool {
+    menu_valid && store.is_some_and(|s| has_record || erased(s))
+}
+
 pub fn admit_write(
     dirty: bool,
     eligible: bool,
