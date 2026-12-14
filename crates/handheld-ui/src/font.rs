@@ -2,8 +2,12 @@
 // Lowercase labels are displayed in uppercase to keep a legible small font.
 // One byte per cached character, including Cyrillic and extended symbols.
 // Indices, not pointers, keep the menu cache small on the MCU.
-const LATIN: usize = (b'Z' - b' ' + 1) as usize;
-const EXTRA: [char; 11] = ['Ё', 'Ä', 'Ö', 'Ü', 'ß', '_', '↑', '↓', '←', '→', '·'];
+// Keep the whole ASCII prefix before lowercase letters, including APRS
+// symbol-table and station markers. Lowercase still shares the uppercase atlas.
+const LATIN: usize = (b'a' - b' ') as usize;
+const EXTRA: [char; 14] = [
+    'Ё', 'Ä', 'Ö', 'Ü', 'ß', '↑', '↓', '←', '→', '·', '{', '|', '}', '~',
+];
 const COUNT: usize = LATIN + 32 + EXTRA.len();
 
 #[derive(Clone, Copy)]
@@ -16,7 +20,7 @@ impl Glyph {
     pub(super) fn new(ch: char) -> Self {
         let extra = (LATIN + 32) as u8;
         Self(match ch {
-            ' '..='Z' => ch as u8 - b' ',
+            ' '..='`' => ch as u8 - b' ',
             'a'..='z' => ch as u8 - b'a' + b'A' - b' ',
             'А'..='я' => LATIN as u8 + ((ch as u32 - 'А' as u32) % 32) as u8,
             'Ё' | 'ё' => extra,
@@ -24,12 +28,12 @@ impl Glyph {
             'Ö' | 'ö' => extra + 2,
             'Ü' | 'ü' => extra + 3,
             'ß' => extra + 4,
-            '_' => extra + 5,
-            '↑' => extra + 6,
-            '↓' => extra + 7,
-            '←' => extra + 8,
-            '→' => extra + 9,
-            '·' => extra + 10,
+            '↑' => extra + 5,
+            '↓' => extra + 6,
+            '←' => extra + 7,
+            '→' => extra + 8,
+            '·' => extra + 9,
+            '{'..='~' => extra + 10 + (ch as u8 - b'{'),
             '−' => b'-' - b' ',
             _ => b'?' - b' ',
         })
@@ -143,7 +147,21 @@ const fn bitmap(ch: char) -> [u8; 7] {
         '>' => [8, 4, 2, 1, 2, 4, 8],
         '<' => [2, 4, 8, 16, 8, 4, 2],
         '!' => [4, 4, 4, 4, 4, 0, 4],
+        '"' => [10, 10, 10, 0, 0, 0, 0],
+        '$' => [4, 15, 20, 14, 5, 30, 4],
         '%' => [25, 26, 2, 4, 8, 11, 19],
+        '&' => [12, 18, 20, 8, 21, 18, 13],
+        '\'' => [4, 4, 8, 0, 0, 0, 0],
+        '@' => [14, 17, 23, 21, 23, 16, 14],
+        '[' => [14, 8, 8, 8, 8, 8, 14],
+        '\\' => [16, 16, 8, 4, 2, 1, 1],
+        ']' => [14, 2, 2, 2, 2, 2, 14],
+        '^' => [4, 10, 17, 0, 0, 0, 0],
+        '`' => [8, 4, 2, 0, 0, 0, 0],
+        '{' => [3, 4, 4, 8, 4, 4, 3],
+        '|' => [4, 4, 4, 4, 4, 4, 4],
+        '}' => [24, 4, 4, 2, 4, 4, 24],
+        '~' => [0, 0, 8, 21, 2, 0, 0],
         '↑' => [4, 14, 21, 4, 4, 4, 4],
         '↓' => [4, 4, 4, 4, 21, 14, 4],
         '←' => [0, 4, 8, 31, 8, 4, 0],
@@ -159,13 +177,25 @@ mod tests {
 
     #[test]
     fn atlas_matches_original_bitmaps() {
-        for ch in (' '..='Z').chain('А'..='Я').chain(super::EXTRA) {
+        for ch in (' '..='`').chain('А'..='Я').chain(super::EXTRA) {
             assert_eq!(glyph(ch), super::bitmap(ch), "{ch}");
         }
         for ch in 'a'..='z' {
             assert_eq!(glyph(ch), super::bitmap(ch.to_ascii_uppercase()));
         }
         assert_eq!(glyph('☃'), super::bitmap('?'));
+    }
+
+    #[test]
+    fn every_printable_aprs_character_has_a_five_pixel_glyph() {
+        for ch in '!'..='~' {
+            let rows = glyph(ch);
+            assert_ne!(rows, glyph(' '), "{ch}");
+            assert!(rows.iter().all(|&row| row < 32), "{ch}");
+            if ch != '?' {
+                assert_ne!(rows, glyph('?'), "{ch}");
+            }
+        }
     }
 
     #[test]

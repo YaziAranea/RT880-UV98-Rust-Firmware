@@ -550,6 +550,11 @@ fn aprs_rx_page(row: u16, out: &mut Row<'_>, view: &View) {
                 color::TEXT,
             );
         }
+        // The 40-byte preview ends after eight cells on row three. Leave
+        // one cell free and use a separate colour, never replace packet data.
+        if view.aprs_rx_packet.information_truncated() {
+            text(row, out, 128, 217, 2, "...", color::ACCENT);
+        }
     }
     if view.aprs_rx_count > 1 {
         centered(row, out, 256, 1, "\x1f187", color::MUTED);
