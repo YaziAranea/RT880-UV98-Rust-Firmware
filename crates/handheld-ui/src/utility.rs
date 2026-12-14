@@ -367,6 +367,7 @@ pub(super) fn utility_page(row: u16, out: &mut Row<'_>, model: &Model<'_>) {
     match view.screen {
         Screen::AprsRx => aprs_rx_page(row, out, &view),
         Screen::Gps => {
+            let has_position = view.gps_enabled && view.gps_status.valid;
             centered(
                 row,
                 out,
@@ -379,16 +380,22 @@ pub(super) fn utility_page(row: u16, out: &mut Row<'_>, model: &Model<'_>) {
                 } else {
                     "\x1f0EB"
                 },
-                if view.gps_status.valid {
+                if has_position {
                     color::GOOD
                 } else {
                     color::MUTED
                 },
             );
             let mut line = Text::new();
-            let _ = write!(line, "\x1f128 {:02}", view.gps_status.satellites);
-            centered(row, out, 99, 2, line.as_str(), color::ACCENT);
-            if view.gps_enabled && view.gps_status.valid {
+            let satellites = match (has_position, view.gps_status.satellites) {
+                (true, Some(count)) => {
+                    let _ = write!(line, "\x1f128 {count:02}");
+                    line.as_str()
+                }
+                _ => "\x1f128 --",
+            };
+            centered(row, out, 99, 2, satellites, color::ACCENT);
+            if has_position {
                 centered(
                     row,
                     out,

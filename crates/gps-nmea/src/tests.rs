@@ -90,6 +90,46 @@ fn satellite_count_keeps_gga_age_after_rmc_and_clears_on_gga_loss() {
 }
 
 #[test]
+fn rmc_loss_ends_satellite_observation_until_a_new_gga() {
+    for body in [
+        "GPRMC,123520,V,,,,,,,230394,,,",
+        "GNRMC,123520,A,4807.038,N,01131.000,E,,,230394,,,N",
+    ] {
+        let mut parser = Parser::new();
+        accepted(&mut parser, GGA, u32::MAX - 999);
+        accepted(&mut parser, RMC, u32::MAX - 500);
+        assert_eq!(parser.satellite_snapshot(0, 5_000), Some(8));
+
+        assert!(!accepted(&mut parser, &sentence(body), 1).valid);
+        assert_eq!(parser.snapshot(1, 5_000), None);
+        assert_eq!(parser.satellite_snapshot(1, 5_000), None);
+        accepted(&mut parser, RMC, 500);
+        assert!(parser.snapshot(500, 5_000).is_some());
+        assert_eq!(parser.satellite_snapshot(500, 5_000), None);
+        accepted(&mut parser, GGA, 1_000);
+        assert_eq!(parser.satellite_snapshot(1_000, 5_000), Some(8));
+    }
+}
+
+#[test]
+fn explicit_zero_and_missing_satellite_count_are_distinct_across_wrap() {
+    let mut parser = Parser::new();
+    let zero = sentence("GNGGA,123519,4807.038,N,01131.000,E,6,00,,,,,,,");
+    let unknown = sentence("GNGGA,123520,4807.038,N,01131.000,E,1,,,,,,,,");
+    accepted(&mut parser, &zero, u32::MAX - 999);
+    for now in [0, 1_000, 2_000, 3_000, 4_000] {
+        accepted(&mut parser, RMC, now);
+        assert_eq!(parser.satellite_snapshot(now, 5_000), Some(0));
+    }
+    assert!(parser.snapshot(4_001, 5_000).is_some());
+    assert_eq!(parser.satellite_snapshot(4_001, 5_000), None);
+    accepted(&mut parser, GGA, 4_002);
+    assert_eq!(parser.satellite_snapshot(4_002, 5_000), Some(8));
+    assert!(accepted(&mut parser, &unknown, 4_003).valid);
+    assert_eq!(parser.satellite_snapshot(4_003, 5_000), None);
+}
+
+#[test]
 fn motion_keeps_the_exact_rmc_position_and_age_across_valid_gga() {
     let mut parser = Parser::new();
     let rmc_at = u32::MAX - 100;

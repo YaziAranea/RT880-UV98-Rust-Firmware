@@ -943,7 +943,8 @@ pub struct GpsStatus {
     pub valid: bool,
     pub latitude_e7: i32,
     pub longitude_e7: i32,
-    pub satellites: u8,
+    /// Fresh GGA count. Missing or expired is not the same as a reported 00.
+    pub satellites: Option<u8>,
     pub age_seconds: u32,
 }
 

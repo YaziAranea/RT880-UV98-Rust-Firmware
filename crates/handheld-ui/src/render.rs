@@ -4357,6 +4357,45 @@ mod tests {
     }
 
     #[test]
+    fn gps_satellite_row_distinguishes_unknown_zero_and_fresh_counts() {
+        for language in [Language::Russian, Language::English, Language::German] {
+            let mut page = model(Screen::Gps);
+            page.view.language = language;
+            for (enabled, valid, count, label) in [
+                (true, true, Some(8), "\x1f128 08"),
+                (true, true, None, "\x1f128 --"),
+                (true, true, Some(0), "\x1f128 00"),
+                (true, false, Some(8), "\x1f128 --"),
+                (false, true, Some(8), "\x1f128 --"),
+            ] {
+                let prior = page;
+                page.view.gps_enabled = enabled;
+                page.view.gps_status.valid = valid;
+                page.view.gps_status.satellites = count;
+                assert!(localized_width(label, 2, language) <= WIDTH);
+                for y in 99..113 {
+                    let mut actual = [0; WIDTH];
+                    render_row(y, &mut actual, &page).unwrap();
+                    let mut expected = [color::BACKGROUND; WIDTH];
+                    centered(
+                        y,
+                        &mut Row {
+                            pixels: &mut expected,
+                            language,
+                        },
+                        99,
+                        2,
+                        label,
+                        color::ACCENT,
+                    );
+                    assert_eq!(actual, expected, "{language:?} {label} {y}");
+                }
+                compare_incremental(prior, page);
+            }
+        }
+    }
+
+    #[test]
     fn aprs_auto_status_renders_incrementally_in_each_language() {
         for language in [Language::Russian, Language::English, Language::German] {
             let mut off = model(Screen::Aprs);

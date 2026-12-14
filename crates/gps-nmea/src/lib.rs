@@ -166,8 +166,8 @@ impl Parser {
         (max_age_ms < HALF_CLOCK && age <= max_age_ms).then_some(fix)
     }
 
-    /// Satellites in use from the latest GGA with a fix. RMC provides no
-    /// satellite count and cannot replace or refresh this observation.
+    /// Satellites in use from the latest GGA with a fix. A valid RMC cannot
+    /// refresh this observation. Any accepted no-fix report ends it.
     pub fn satellite_snapshot(&self, now_ms: u32, max_age_ms: u32) -> Option<u8> {
         let (at, count) = self.gga_satellites?;
         (max_age_ms < HALF_CLOCK && now_ms.wrapping_sub(at) <= max_age_ms).then_some(count)
@@ -207,7 +207,7 @@ impl Parser {
                         if report.kind == Kind::Rmc || !report.valid {
                             self.motion = motion;
                         }
-                        if report.kind == Kind::Gga {
+                        if report.kind == Kind::Gga || !report.valid {
                             self.gga_satellites = report
                                 .satellites
                                 .filter(|_| report.valid)

@@ -2719,7 +2719,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         valid: true,
         latitude_e7: 490_583_333,
         longitude_e7: -720_291_667,
-        satellites: 11,
+        satellites: Some(11),
         age_seconds: 1,
     })
     .unwrap();
