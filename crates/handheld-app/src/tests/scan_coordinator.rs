@@ -39,7 +39,11 @@ fn start_scan_rejects_forced_open_audio_before_any_tune() {
         app.start(0).unwrap();
         let mut scanner = Scanner::new();
         app.apply_radio_squelch(sql).unwrap();
-        app.set_radio_view(RadioView { monitor, ..RadioView::OFF }).unwrap();
+        app.set_radio_view(RadioView {
+            monitor,
+            ..RadioView::OFF
+        })
+        .unwrap();
         assert!(!start(&mut app, &mut scanner, 0));
         assert_eq!(app.view_ref().scan, ScanState::Stopped);
         assert_eq!(app.view_ref().notice, Notice::RadioUnavailable);

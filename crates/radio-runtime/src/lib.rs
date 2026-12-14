@@ -998,7 +998,10 @@ impl<I: Io> Runtime<I> {
     pub fn take_rx_signaling_counts(&mut self) -> Option<[u32; 2]> {
         (self.rx_trace != [0; 8]).then(|| {
             let [a, b, c, d, e, f, g, h] = core::mem::take(&mut self.rx_trace);
-            [u32::from_le_bytes([a, b, c, d]), u32::from_le_bytes([e, f, g, h])]
+            [
+                u32::from_le_bytes([a, b, c, d]),
+                u32::from_le_bytes([e, f, g, h]),
+            ]
         })
     }
 
@@ -1152,7 +1155,11 @@ impl<I: Io> Runtime<I> {
                                 && (audio.squelch == 0 || audio.monitor)
                                 && result.audio_open))
                             && sequence::tone_matches(
-                                if edge { symbol.status_before_ack & !1 } else { status },
+                                if edge {
+                                    symbol.status_before_ack & !1
+                                } else {
+                                    status
+                                },
                                 raw_tone,
                             )
                     };

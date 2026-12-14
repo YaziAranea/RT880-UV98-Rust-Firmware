@@ -535,8 +535,7 @@ pub fn render(
 mod tests {
     use super::*;
     use uv98_calibration_edit::{ChannelWidth, GeneralField, WidthField};
-    const ORIGINAL: &[u8] =
-        include_bytes!("../../../crates/calibration/tests/fixtures/uv98-plus-stock-1.16.bin");
+    const ORIGINAL: &[u8] = &crate::calibration_io::TEST_BLOCK;
 
     #[test]
     fn report_uses_actual_hashes_and_signed_or_masked_values_without_changing_bytes() {

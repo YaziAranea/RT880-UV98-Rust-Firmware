@@ -603,8 +603,14 @@ fn dtmf_validated_edge_accepts_real_hardware_events_without_bypassing_css() {
         r.observe_dtmf(audio, raw_tone).unwrap();
         assert_eq!(r.received_dtmf(now), expected);
     };
-    let unlocked = Audio { squelch: 0, ..audio() };
-    let monitor = Audio { monitor: true, ..audio() };
+    let unlocked = Audio {
+        squelch: 0,
+        ..audio()
+    };
+    let monitor = Audio {
+        monitor: true,
+        ..audio()
+    };
     let dtmf = dtmf_rx::DTMF_IRQ;
     run(audio(), 0, 1, 0x1700, dtmf, false, "");
     run(unlocked, 0, 1, 0x0700, dtmf, false, "");
