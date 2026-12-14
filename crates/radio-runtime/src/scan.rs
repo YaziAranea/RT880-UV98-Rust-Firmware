@@ -244,10 +244,13 @@ impl Scheduler {
     /// Emits exactly one first tuning request. A stopped session never restarts
     /// from tick/PTT release; this method is an explicit new operator command.
     pub fn start(&mut self, target: Target, now: u32) -> Result<Action, Error> {
-        self.advance(now)?;
         if self.active() {
+            self.advance(now)?;
             return Err(self.fail(Error::Busy));
         }
+        // No deadline survives a stopped scan. A new operator command may
+        // follow more than half a clock range without any scheduler ticks.
+        self.last_now = Some(now);
         if let Target::Vfo { low, high, step } = target {
             // The normal +/-500 kHz VFO window at the smallest step has
             // at most 401 points. Bound the grid by the shared skip bitmap.
@@ -932,6 +935,46 @@ mod tests {
         );
         assert_ne!(scan.status().ticket, Some(old));
         assert_eq!(scan.tune_ack(old, 1_000_002, State::Receiving), Ok(false));
+    }
+
+    #[test]
+    fn explicit_restart_reanchors_time_without_accepting_old_tickets() {
+        for (then, idle) in [
+            (0_u32, (1 << 31) - 1),
+            (0, 1 << 31),
+            (u32::MAX - 20, (1 << 31) + 1),
+            (0, u32::MAX - 25),
+        ] {
+            let mut scan = Scheduler::new();
+            scan.start(Target::Channels, then).unwrap();
+            let old = scan.status().ticket.unwrap();
+            assert_eq!(scan.cancel(), Action::Stop);
+            let now = then.wrapping_add(idle);
+            assert_eq!(scan.tick(now, true), Ok(Action::None));
+            assert_eq!(scan.start(Target::Channels, now), Ok(Action::NextChannel));
+            assert_ne!(scan.status().ticket, Some(old));
+            assert_eq!(scan.tune_ack(old, then, State::Receiving), Ok(false));
+            ack(&mut scan, now);
+            assert_eq!(
+                scan.tick(now.wrapping_add(DWELL_MS - 1), false),
+                Ok(Action::None)
+            );
+            assert_eq!(
+                scan.tick(now.wrapping_add(DWELL_MS), false),
+                Ok(Action::NextChannel)
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_start_still_checks_the_live_clock_before_busy() {
+        for invalid in [99, 100 + (1 << 31)] {
+            let mut scan = Scheduler::new();
+            scan.start(Target::Channels, 100).unwrap();
+            assert_eq!(scan.start(Target::Channels, invalid), Err(Error::Clock));
+            assert_eq!(scan.status().phase, Phase::Stopped);
+            assert_eq!(scan.status().ticket, None);
+        }
     }
 
     #[test]
