@@ -52,6 +52,25 @@ def unique(matches, label):
     return matches[0]
 
 
+def gain_continuation(decoded):
+    """Recognize the complete R65 radio_config → initial mic gain block.
+
+    R65 does not unconditionally fill the old stock profile. Pin all operands,
+    stack slots, predicates, and the final store, not just the initial load.
+    The IRQ emulator stops *before* this block, as it did for the old fills.
+    """
+    return decoded[:17] == [
+        ("ldr.w", "r0, [sp, #0x4dc]"), ("movs", "r3, #0x10"),
+        ("ldrd", "r0, r1, [r0]"), ("ubfx", "r2, r1, #0x10, #8"),
+        ("cmp", "r2, #0x20"), ("mov.w", "r2, #0x10"),
+        ("it", "lo"), ("lsrlo", "r2, r1, #0x10"),
+        ("lsls", "r0, r0, #0x1f"), ("it", "eq"), ("moveq", "r2, r3"),
+        ("ldr.w", "r1, [sp, #0x4f8]"), ("ldrb.w", "r0, [r1, #0xa9e]"),
+        ("cmp", "r0, #1"), ("it", "ne"), ("movne", "r2, r3"),
+        ("strb.w", "r2, [r1, #0x1a9]"),
+    ]
+
+
 def startup_sites(image, symbols):
     decoder = capstone.Cs(capstone.CS_ARCH_ARM,
                           capstone.CS_MODE_THUMB | capstone.CS_MODE_MCLASS)
@@ -109,7 +128,7 @@ def startup_sites(image, symbols):
     if late is not None:
         continuation += 1
     require(not (early and late), "global IRQ enable appears both before and after WDT")
-    # Normal initialization starts by filling an object on the main stack.
+    # Older layouts start by filling an object on the main stack.
     # Its offset changes with the size of the application state.
     stack_fill = (ops[continuation].mnemonic in ("add", "add.w", "addw")
             and re.fullmatch(r"r1, sp, #(?:0x[0-9a-f]+|[0-9]+)",
@@ -126,7 +145,7 @@ def startup_sites(image, symbols):
         == [("str.w", f"r0, [sb, #{first + 4 * index:#x}]") for index in range(count)]
         for first, count in ((0x61C, 3), (0x62C, 4))
     ))
-    require(stack_fill or saved_fill,
+    require(stack_fill or saved_fill or gain_continuation(decoded[continuation:continuation + 17]),
             "unrecognized normal startup continuation")
     fatal = int(ops[check + 2].op_str.removeprefix("#"), 0)
     require(any(fatal <= i.address < fatal + 0x20
