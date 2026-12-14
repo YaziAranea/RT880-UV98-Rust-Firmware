@@ -42,6 +42,15 @@ pub struct Settings {
     pub menu: Option<MenuBytes>,
 }
 
+impl Settings {
+    /// Share the derived comparison between the foreground and the journal
+    /// instead of inlining two copies into the flash-constrained image.
+    #[cfg_attr(target_arch = "arm", inline(never))]
+    pub fn same_settings(&self, other: &Self) -> bool {
+        self == other
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
     Layout,

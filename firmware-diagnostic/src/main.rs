@@ -2269,7 +2269,7 @@ fn main() -> ! {
                     .voice_shortcut_overridden
                     .then_some(view.voice_shortcut);
             }
-            let explicit = desired != saved_name_settings;
+            let explicit = !desired.same_settings(&saved_name_settings);
             // Hardware thresholds still run at SQL 0. The speaker can be open
             // on noise in this mode or in monitor, so use the actual carrier.
             let forced_open = current.is_some_and(|p| p.audio.monitor || p.audio.squelch == 0);
