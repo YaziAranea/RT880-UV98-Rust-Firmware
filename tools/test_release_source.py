@@ -30,6 +30,7 @@ class TestReleaseIdentity(unittest.TestCase):
             with self.assertRaises(ValueError):
                 identity(sha, root / "subdir")
             extra = root / "unexpected"
+            git("config", "status.showUntrackedFiles", "no")
             extra.write_bytes(b"extra")
             with self.assertRaises(ValueError):
                 identity(sha, root)

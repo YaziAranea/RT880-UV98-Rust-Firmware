@@ -15,7 +15,7 @@ def identity(commit, root=ROOT):
         raise ValueError("expected a full source commit")
     if Path(git("rev-parse", "--show-toplevel")).resolve() != root.resolve():
         raise ValueError("unexpected Git worktree")
-    if git("rev-parse", "HEAD") != commit or git("status", "--porcelain"):
+    if git("rev-parse", "HEAD") != commit or git("status", "--porcelain", "--untracked-files=all"):
         raise ValueError("source checkout is not clean at the selected commit")
     return {"source_commit": commit, "source_tree": git("rev-parse", "HEAD^{tree}")}
 
