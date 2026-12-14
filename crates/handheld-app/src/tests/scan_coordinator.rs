@@ -48,6 +48,56 @@ fn start_scan_rejects_forced_open_audio_before_any_tune() {
 }
 
 #[test]
+fn monitor_shortcut_ends_scan_before_forced_audio_and_needs_explicit_restart() {
+    for open in [None, Some(false), Some(true)] {
+        let mut memory = Memory::new();
+        add_channel(&mut memory, 2, 43_350_000);
+        let mut app = app(memory, PRESERVED_CALIBRATION_SHA256);
+        app.start(0).unwrap();
+        let mut scanner = Scanner::new();
+        assert!(start(&mut app, &mut scanner, 0));
+        if let Some(open) = open {
+            assert!(!tick(&mut app, &mut scanner, 1, RadioState::Receiving, open));
+            assert_eq!(scanner.paused(), open);
+        }
+        let channel = app.view_ref().channel;
+        assert_eq!(channel, Some(2));
+        let monitor = event(&mut app, InputEvent::Hold(Key::Digit2));
+        assert_eq!(monitor.request, Some(Request::ToggleMonitor));
+        assert!(!monitor.cancel_temporary);
+        scanner
+            .before_request(&mut app, monitor.request.unwrap())
+            .unwrap();
+        assert!(!scanner.active());
+        assert_eq!(app.view_ref().scan, ScanState::Stopped);
+
+        // The monitor setting is applied by the foreground, not by the scan.
+        app.set_radio_view(RadioView {
+            monitor: true,
+            ..RadioView::OFF
+        })
+        .unwrap();
+        assert!(!start(&mut app, &mut scanner, 10));
+        assert_eq!(app.view_ref().notice, Notice::RadioUnavailable);
+        assert_eq!(app.view_ref().channel, channel);
+
+        let off = event(&mut app, InputEvent::Hold(Key::Digit2));
+        assert_eq!(off.request, Some(Request::ToggleMonitor));
+        scanner
+            .before_request(&mut app, off.request.unwrap())
+            .unwrap();
+        app.set_radio_view(RadioView::OFF).unwrap();
+        assert_eq!(app.view_ref().scan, ScanState::Stopped);
+        assert!(!scanner.active());
+        assert_eq!(app.view_ref().channel, channel);
+        assert!(start(&mut app, &mut scanner, 20));
+        assert_eq!(app.view_ref().channel, Some(0));
+        assert!(!tick(&mut app, &mut scanner, 21, RadioState::Receiving, false));
+        assert_eq!(app.view_ref().scan, ScanState::Running);
+    }
+}
+
+#[test]
 fn manual_fine_vfo_keys_reach_the_rx_plan_but_not_the_scan_grid() {
     use controller::{Mode, STEP_10HZ, VFO_FINE_100, VFO_FINE_50};
     use uv98_radio_runtime::policy;

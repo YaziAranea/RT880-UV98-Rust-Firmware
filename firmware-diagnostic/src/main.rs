@@ -2538,18 +2538,7 @@ fn main() -> ! {
             None
         };
         if let Some(request) = update.request.or(auto_fix.map(|_| Request::SendAprs)) {
-            if matches!(
-                request,
-                Request::SetPower(_)
-                    | Request::SetMonitor(_)
-                    | Request::SetSquelch(_)
-                    | Request::SetModulation { .. }
-                    | Request::StartSpectrum
-                    | Request::RestartSpectrum
-            ) && scanner.active()
-            {
-                checked(&mut log, scanner.cancel(&mut app), 0xE032);
-            }
+            checked(&mut log, scanner.before_request(&mut app, request), 0xE032);
             match request {
                 #[cfg(feature = "voice-keyer")]
                 Request::VoiceCall(_) => {}

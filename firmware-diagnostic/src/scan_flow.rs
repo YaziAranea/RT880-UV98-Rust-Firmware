@@ -109,6 +109,30 @@ impl Scanner {
         app.reject_radio_request(Request::StartScan)
     }
 
+    /// Apply the same scan cancellation before a setting is changed, whether
+    /// it came from a menu or a monitor shortcut. Forced audio is not a signal.
+    pub fn before_request<N: Bus, L: DisplayBus, D: Delay>(
+        &mut self,
+        app: &mut App<N, L, D>,
+        request: Request,
+    ) -> Result<(), UiError<N, L>> {
+        if self.active()
+            && matches!(
+                request,
+                Request::SetPower(_)
+                    | Request::SetMonitor(_)
+                    | Request::ToggleMonitor
+                    | Request::SetSquelch(_)
+                    | Request::SetModulation { .. }
+                    | Request::StartSpectrum
+                    | Request::RestartSpectrum
+            )
+        {
+            self.cancel(app)?;
+        }
+        Ok(())
+    }
+
     /// Cancel on raw side input before honoring skip. Sample the scan clock only if a
     /// paused session actually reaches the skip path.
     #[inline(never)]
