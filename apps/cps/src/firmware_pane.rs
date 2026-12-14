@@ -626,7 +626,7 @@ impl FirmwarePane {
                     self.voice_controls(ui);
                 }
                 if ui.add_enabled(!self.preview && !self.has_voice_edits(), egui::Button::new(tr!(lang,
-                    "Спектр и долгие нажатия…", "Spectrum and long presses…", "Spektrum und Langdruck…"
+                    "Спектр, клавиши, подсветка…", "Spectrum, keys, backlight…", "Spektrum, Tasten, Beleuchtung…"
                 ))).clicked() {
                     self.open_editor();
                 }

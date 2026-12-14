@@ -1386,7 +1386,7 @@ pub const VERSION: &str = "0.1.8-r54";
 #[cfg(feature = "pa5-audio")]
 pub const VERSION: &str = "R55-CT";
 #[cfg(all(feature = "voice-keyer", not(feature = "pa5-audio")))]
-pub const VERSION: &str = "R64";
+pub const VERSION: &str = "R65";
 /// Header has a fixed 42 px slot; About shows the full string.
 #[cfg(not(any(feature = "pa5-audio", feature = "voice-keyer")))]
 pub const VERSION_SHORT: &str = "R54";
@@ -7379,6 +7379,8 @@ mod tests {
         );
         #[cfg(not(any(feature = "pa5-audio", feature = "voice-keyer")))]
         assert_eq!(VERSION.rsplit_once("-r").unwrap().1, &VERSION_SHORT[1..]);
+        #[cfg(all(feature = "voice-keyer", not(feature = "pa5-audio")))]
+        assert_eq!((VERSION, VERSION_SHORT), ("R65", "R65"));
         assert!(VERSION_X + text_width(VERSION_SHORT, 1) <= WIDTH - 10);
         assert!(16 + text_width("ВЕРСИЯ ", 2) + text_width(VERSION, 2) <= WIDTH - 8);
         let mut old = model(Screen::Shortcuts);
