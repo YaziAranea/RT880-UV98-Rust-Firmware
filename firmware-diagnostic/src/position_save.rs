@@ -40,6 +40,25 @@ pub fn admit_write(
     }
 }
 
+/// A position-only write cannot change the effective name, microphone gain
+/// or menu. Do not reload their raw legacy encodings or restart light timers.
+/// Always reconcile positions: even a failed readback can follow a commit.
+#[inline(always)]
+pub fn reconcile(
+    saved: &mut uv98_settings_store::Settings,
+    stored: &uv98_settings_store::Settings,
+    explicit: bool,
+    restore_menu: impl FnOnce(&uv98_settings_store::MenuBytes) -> bool,
+) {
+    if explicit {
+        let previous = saved.menu;
+        *saved = *stored;
+        saved.menu = stored.menu.filter(restore_menu).or(previous);
+    } else {
+        saved.positions = stored.positions;
+    }
+}
+
 pub struct PositionSave {
     saved: [u32; 2],
     pending: Option<[u32; 2]>,

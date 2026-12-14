@@ -2341,14 +2341,12 @@ fn main() -> ! {
                     // A failing final readback may follow a durable commit.
                     // Reconcile from the journal but never report a confirmed save.
                     if let Some(Ok(Some(stored))) = name_store.as_mut().map(|store| store.load()) {
-                        let previous = saved_name_settings.menu;
-                        saved_name_settings = stored;
-                        saved_name_settings.menu = stored
-                            .menu
-                            .filter(|bytes| {
-                                restore_menu(&mut app, bytes, &mut settings, &mut lights, now)
-                            })
-                            .or(previous);
+                        position_save::reconcile(
+                            &mut saved_name_settings,
+                            &stored,
+                            explicit,
+                            |bytes| restore_menu(&mut app, bytes, &mut settings, &mut lights, now),
+                        );
                     }
                     if matches!(saved, Some(Err(uv98_settings_store::Error::Protection))) {
                         name_store = None;
