@@ -1339,7 +1339,7 @@ pub struct Controller {
     request: Option<Request>,
     ptt_tx_requested: bool,
     ptt_suppressed_until_release: bool,
-    /// True when the Step page was opened from Home rather than from MENU.
+    /// Return route for pages that can be opened either directly or via MENU.
     opened_from_home: bool,
     contexts: [Context; 2],
     cb_before: Option<Context>,
@@ -2335,6 +2335,7 @@ impl Controller {
     }
 
     fn open_zones(&mut self) {
+        self.opened_from_home = self.view.screen == Screen::Home;
         self.view.zone_cursor = self.view.zone;
         self.view.screen = Screen::Zones;
     }
@@ -3901,6 +3902,7 @@ impl Controller {
     }
 
     fn open_channels(&mut self, bitmap: &[u8; 128]) {
+        self.opened_from_home = self.view.screen == Screen::Home;
         self.view.list_channel = self
             .view
             .channel
@@ -4291,11 +4293,12 @@ impl Controller {
             | Screen::Cb
             | Screen::Mdc
             | Screen::RadioName => {}
-            Screen::ChannelDetails
-            | Screen::Calibration
-            | Screen::Keys
-            | Screen::Help
-            | Screen::About => self.view.screen = Screen::Menu,
+            // The key diagnostic has no menu entry; both BACK keys
+            // return to the Home screen that owns the long-digit binding.
+            Screen::Keys => self.view.screen = Screen::Home,
+            Screen::ChannelDetails | Screen::Calibration | Screen::Help | Screen::About => {
+                self.view.screen = Screen::Menu
+            }
         }
     }
 
@@ -4327,7 +4330,8 @@ impl Controller {
                     .unwrap_or(0) as u8;
                 Screen::Menu
             }
-            Screen::Menu => Screen::Home,
+            Screen::Menu | Screen::Keys => Screen::Home,
+            Screen::Channels | Screen::Zones => self.return_screen(),
             Screen::Setting => {
                 self.view.setting = None;
                 self.return_screen()
@@ -4674,6 +4678,85 @@ mod tests {
         assert!(!ui.view.locked);
         press(&mut ui, Key::Down, &bitmap);
         assert_eq!(ui.view.channel, Some(1));
+    }
+
+    #[test]
+    fn list_exit_follows_the_entry_route_without_committing_either_slot() {
+        let bitmap = catalog(&[0, 10, 99]);
+        for slot in [Slot::A, Slot::B] {
+            let mut ui = Controller::new(&bitmap, DEFAULT_FREQUENCY_10HZ);
+            ui.set_zone_catalog(&[1; 32]);
+            ui.select_slot(slot.other());
+            press(&mut ui, Key::Down, &bitmap);
+            ui.select_slot(slot);
+            assert!(ui.set_binding(0, ShortcutAction::Zones));
+            let a = ui.context(Slot::A);
+            let b = ui.context(Slot::B);
+            assert_ne!(a.channel, b.channel);
+            let stored = ui.menu_preferences([0, 0]);
+            for (item, key, screen) in [
+                (MenuItem::Channels, Key::Digit7, Screen::Channels),
+                (MenuItem::Zones, Key::Digit0, Screen::Zones),
+            ] {
+                // Confirm the unchanged other list to leave an unrelated
+                // submenu in the cursor, then use the Home shortcut.
+                let other = if item == MenuItem::Channels {
+                    MenuItem::Zones
+                } else {
+                    MenuItem::Channels
+                };
+                choose_menu_from_home(&mut ui, other, &bitmap);
+                press(&mut ui, Key::Menu, &bitmap);
+                assert_eq!(ui.view.screen, Screen::Home);
+                assert_eq!(ui.handle(InputEvent::Hold(key), &bitmap).request, None);
+                assert_eq!(ui.view.screen, screen);
+                press(&mut ui, Key::Down, &bitmap);
+                match screen {
+                    Screen::Channels => assert_eq!(ui.view.list_channel, Some(10)),
+                    Screen::Zones => assert_eq!(ui.view.zone_cursor, Some(0)),
+                    _ => unreachable!(),
+                }
+                let cancel = press(&mut ui, Key::Exit, &bitmap);
+                assert_eq!(cancel.request, None);
+                assert!(!cancel.channel_changed && !cancel.zone_changed && !cancel.slot_changed);
+                assert_eq!(ui.view.screen, Screen::Home, "{slot:?} {screen:?}");
+
+                ui.handle(InputEvent::Hold(key), &bitmap);
+                press(&mut ui, Key::Down, &bitmap);
+                ui.handle(InputEvent::Hold(Key::Exit), &bitmap);
+                assert_eq!(ui.view.screen, Screen::Home);
+
+                // A shortcut followed by normal MENU navigation must not
+                // leave the return flag pointing to Home.
+                choose_menu_from_home(&mut ui, item, &bitmap);
+                press(&mut ui, Key::Down, &bitmap);
+                press(&mut ui, Key::Exit, &bitmap);
+                assert_eq!(ui.view.screen, Screen::Menu);
+                assert_eq!(
+                    (ui.view.menu_group, ui.view.menu_index),
+                    menu_location(item)
+                );
+                press(&mut ui, Key::Menu, &bitmap);
+                assert_eq!(ui.view.screen, screen);
+                ui.handle(InputEvent::Hold(Key::Exit), &bitmap);
+                assert_eq!(ui.view.screen, Screen::Home);
+                assert_eq!(ui.view.active_slot, slot);
+                assert_eq!((ui.context(Slot::A), ui.context(Slot::B)), (a, b));
+                assert_eq!(ui.menu_preferences([0, 0]), stored);
+            }
+        }
+    }
+
+    #[test]
+    fn key_diagnostic_returns_to_its_home_shortcut_on_both_back_keys() {
+        let bitmap = catalog(&[0]);
+        for back in [Key::Exit, Key::Menu] {
+            let mut ui = Controller::new(&bitmap, DEFAULT_FREQUENCY_10HZ);
+            ui.handle(InputEvent::Hold(Key::Digit8), &bitmap);
+            assert_eq!(ui.view.screen, Screen::Keys);
+            assert_eq!(press(&mut ui, back, &bitmap).request, None);
+            assert_eq!(ui.view.screen, Screen::Home, "{back:?}");
+        }
     }
 
     #[test]
