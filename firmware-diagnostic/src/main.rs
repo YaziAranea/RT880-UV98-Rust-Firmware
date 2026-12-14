@@ -1549,28 +1549,26 @@ fn main() -> ! {
             last_signal = None;
         }
         let physical_source_held = ptt_guard.observe(raw_ptt, tx_context_blocked);
-        if gps_configuration != (view.gps_enabled, view.gps_baud) {
+        let gps_changed = gps_configuration != (view.gps_enabled, view.gps_baud);
+        if gps_changed {
             gps.configure(view.gps_enabled, view.gps_baud);
             gps_configuration = (view.gps_enabled, view.gps_baud);
         }
         gps.poll(input_at, 96);
-        if input_at.wrapping_sub(gps_ui_at) >= 500 {
+        if gps_changed || input_at.wrapping_sub(gps_ui_at) >= 500 {
             gps_ui_at = input_at;
-            let fix = gps.fix(input_at);
-            let report = gps.last_report();
-            let position = fix.map(|fix| fix.position);
-            checked(
-                &mut log,
-                app.set_gps_status(uv98_handheld_ui::controller::GpsStatus {
-                    valid: position.is_some(),
-                    latitude_e7: position.map_or(0, |p| p.latitude_e7),
-                    longitude_e7: position.map_or(0, |p| p.longitude_e7),
-                    satellites: gps.satellites(input_at).unwrap_or(0),
-                    age_seconds: report
-                        .map_or(0, |r| input_at.wrapping_sub(r.received_at_ms) / 1000),
-                }),
-                0xE032,
-            );
+            let status = match gps.fix(input_at) {
+                Some(fix) => uv98_handheld_ui::controller::GpsStatus {
+                    valid: true,
+                    latitude_e7: fix.position.latitude_e7,
+                    longitude_e7: fix.position.longitude_e7,
+                    satellites: gps.satellites(input_at),
+                    age_seconds: input_at.wrapping_sub(fix.report.received_at_ms) / 1000,
+                },
+                // Don't repaint the no-fix screen every second for an invisible age.
+                None => uv98_handheld_ui::controller::GpsStatus::default(),
+            };
+            checked(&mut log, app.set_gps_status(status), 0xE032);
         }
         let guarded_target = if cfg!(feature = "channel-tx") {
             profile_for_slot(&app, &settings, tx_slot.unwrap_or(view.active_slot)).ok()

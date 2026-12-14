@@ -4357,6 +4357,114 @@ mod tests {
     }
 
     #[test]
+    fn gps_satellite_row_distinguishes_unknown_zero_and_fresh_counts() {
+        for language in [Language::Russian, Language::English, Language::German] {
+            let mut page = model(Screen::Gps);
+            page.view.language = language;
+            for (enabled, valid, count, label) in [
+                (true, true, Some(8), "\x1f128 08"),
+                (true, true, None, "\x1f128 --"),
+                (true, true, Some(0), "\x1f128 00"),
+                (true, false, Some(8), "\x1f128 --"),
+                (false, true, Some(8), "\x1f128 --"),
+            ] {
+                let prior = page;
+                page.view.gps_enabled = enabled;
+                page.view.gps_status.valid = valid;
+                page.view.gps_status.satellites = count;
+                assert!(localized_width(label, 2, language) <= WIDTH);
+                for y in 99..113 {
+                    let mut actual = [0; WIDTH];
+                    render_row(y, &mut actual, &page).unwrap();
+                    let mut expected = [color::BACKGROUND; WIDTH];
+                    centered(
+                        y,
+                        &mut Row {
+                            pixels: &mut expected,
+                            language,
+                        },
+                        99,
+                        2,
+                        label,
+                        color::ACCENT,
+                    );
+                    assert_eq!(actual, expected, "{language:?} {label} {y}");
+                }
+                compare_incremental(prior, page);
+            }
+        }
+    }
+
+    #[test]
+    fn aprs_rx_preview_marks_long_packets_and_clears_on_browse() {
+        use crate::controller::{menu_location, Controller, DEFAULT_FREQUENCY_10HZ};
+        use crate::input::InputEvent;
+
+        let bitmap = [0; 128];
+        let mut ui = Controller::new(&bitmap, DEFAULT_FREQUENCY_10HZ);
+        let mut press = |key| {
+            let change = ui.handle(InputEvent::Short(key), &bitmap);
+            assert!(change.request.is_none() && !change.ptt_tx_requested);
+        };
+        press(Key::Menu);
+        let (group, item) = menu_location(MenuItem::AprsRx);
+        let system = menu_entries(None)
+            .iter()
+            .position(|e| *e == MenuEntry::Group(group.unwrap()))
+            .unwrap();
+        for _ in 0..system {
+            press(Key::Down);
+        }
+        press(Key::Menu);
+        for _ in 0..item {
+            press(Key::Down);
+        }
+        press(Key::Menu);
+        assert_eq!(ui.view().screen, Screen::AprsRx);
+        ui.set_aprs_rx_available(true);
+        let data = b">[GPS] @ 12:00 \\ STATION {1} RADIO STATUS UPDATE";
+        ui.push_aprs_packet(b"N0ABC-12", &data[..40]);
+        let mut exact = model(Screen::AprsRx);
+        exact.view = ui.view();
+        ui.push_aprs_packet(b"N0ABC-12", data);
+        let mut long = exact;
+        long.view = ui.view();
+        ui.handle(InputEvent::Short(Key::Down), &bitmap);
+        let mut previous = long;
+        previous.view = ui.view();
+        assert_eq!(previous.view.aprs_rx_packet, exact.view.aprs_rx_packet);
+        assert_eq!(
+            long.view.aprs_rx_packet.information().as_bytes(),
+            &data[..40]
+        );
+        for language in [Language::Russian, Language::English, Language::German] {
+            exact.view.language = language;
+            long.view.language = language;
+            previous.view.language = language;
+            let mut marker = false;
+            for row in 177..231 {
+                let mut full = [0; WIDTH];
+                let mut clipped = [0; WIDTH];
+                render_row(row, &mut full, &exact).unwrap();
+                render_row(row, &mut clipped, &long).unwrap();
+                if row < 217 {
+                    assert_eq!(full, clipped);
+                } else {
+                    assert_eq!(&full[..128], &clipped[..128]);
+                    assert_eq!(&full[164..], &clipped[164..]);
+                    assert!(full[128..164].iter().all(|&p| p == color::PANEL));
+                    marker |= clipped[128..164].contains(&color::ACCENT);
+                }
+                assert!(!clipped[..20].contains(&color::TEXT));
+                assert!(!clipped[212..].contains(&color::TEXT));
+            }
+            assert!(marker);
+            compare_incremental(exact, long);
+            compare_incremental(long, previous);
+        }
+    }
+
+    #[test]
     fn aprs_auto_status_renders_incrementally_in_each_language() {
         for language in [Language::Russian, Language::English, Language::German] {
             let mut off = model(Screen::Aprs);

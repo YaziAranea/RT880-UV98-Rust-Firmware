@@ -943,7 +943,8 @@ pub struct GpsStatus {
     pub valid: bool,
     pub latitude_e7: i32,
     pub longitude_e7: i32,
-    pub satellites: u8,
+    /// Fresh GGA count. Missing or expired is not the same as a reported 00.
+    pub satellites: Option<u8>,
     pub age_seconds: u32,
 }
 
@@ -973,6 +974,8 @@ pub struct AprsPacket {
     source: [u8; 9],
     information: [u8; 40],
     source_len: u8,
+    // Preview length, or capacity + 1 for longer packets. Keep the four-entry
+    // history and each copy of View the same size.
     information_len: u8,
 }
 
@@ -1000,6 +1003,7 @@ impl AprsPacket {
         let mut packet = Self::EMPTY;
         packet.source_len = copy_printable(&mut packet.source, source);
         packet.information_len = copy_printable(&mut packet.information, information);
+        packet.information_len += u8::from(information.len() > packet.information.len());
         packet
     }
 
@@ -1008,7 +1012,12 @@ impl AprsPacket {
     }
 
     pub fn information(&self) -> &str {
-        core::str::from_utf8(&self.information[..usize::from(self.information_len)]).unwrap_or("")
+        let len = usize::from(self.information_len).min(self.information.len());
+        core::str::from_utf8(&self.information[..len]).unwrap_or("")
+    }
+
+    pub fn information_truncated(&self) -> bool {
+        usize::from(self.information_len) > self.information.len()
     }
 }
 
@@ -5150,6 +5159,17 @@ mod tests {
         ui.handle(InputEvent::Hold(Key::Exit), &bitmap);
         assert_eq!(ui.view.screen, Screen::Home);
         assert!(!ui.view.aprs_auto_armed);
+    }
+
+    #[test]
+    fn aprs_rx_marks_only_truncated_packets_without_growing_the_history() {
+        assert_eq!(core::mem::size_of::<AprsPacket>(), 51);
+        let data = [b'A'; 256];
+        for len in 0..=data.len() {
+            let packet = AprsPacket::new(b"N0ABC-12", &data[..len]);
+            assert_eq!(packet.information().as_bytes(), &data[..len.min(40)]);
+            assert_eq!(packet.information_truncated(), len > 40);
+        }
     }
 
     #[test]
