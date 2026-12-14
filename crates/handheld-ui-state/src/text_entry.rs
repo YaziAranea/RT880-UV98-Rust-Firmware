@@ -40,12 +40,7 @@ impl<const N: usize> TextValue<N> {
     }
 
     fn append(&mut self, character: char) -> bool {
-        if self.len == N {
-            return false;
-        }
-        self.chars[self.len] = character;
-        self.len += 1;
-        true
+        append_char(&mut self.chars, &mut self.len, character)
     }
 
     fn delete(&mut self) {
@@ -166,35 +161,66 @@ impl<const N: usize> Editor<N> {
     }
 
     pub fn digit(&mut self, digit: u8, held: bool) -> bool {
-        if digit > 9 {
-            return false;
-        }
-        if self.mode == InputMode::Hex {
-            let character = if held && (1..=6).contains(&digit) {
-                char::from(b'A' + digit - 1)
-            } else {
-                char::from(b'0' + digit)
-            };
-            return self.value.append(character);
-        }
-        if held {
-            self.commit_character();
-            return self.value.append(char::from(b'0' + digit));
-        }
-        let choices = self.mode.choices(digit);
-        if let Some((key, index)) = self.pending.filter(|(key, _)| *key == digit) {
-            let next = (index + 1) % choices.chars().count() as u8;
-            self.value.chars[self.value.len - 1] = choices.chars().nth(usize::from(next)).unwrap();
-            self.pending = Some((key, next));
-            return true;
-        }
-        if self.value.append(choices.chars().next().unwrap()) {
-            self.pending = Some((digit, 0));
-            true
-        } else {
-            false
-        }
+        edit_digit(
+            &mut self.value.chars,
+            &mut self.value.len,
+            &mut self.pending,
+            self.mode,
+            digit,
+            held,
+        )
     }
+}
+
+// Borrow the existing buffer: the short ID and the longer station name can
+// share the same key handling without padding, copying or changing capacity.
+#[cfg_attr(target_arch = "arm", inline(never))]
+fn edit_digit(
+    chars: &mut [char],
+    len: &mut usize,
+    pending: &mut Option<(u8, u8)>,
+    mode: InputMode,
+    digit: u8,
+    held: bool,
+) -> bool {
+    if digit > 9 {
+        return false;
+    }
+    if mode == InputMode::Hex {
+        let character = if held && (1..=6).contains(&digit) {
+            char::from(b'A' + digit - 1)
+        } else {
+            char::from(b'0' + digit)
+        };
+        return append_char(chars, len, character);
+    }
+    if held {
+        *pending = None;
+        return append_char(chars, len, char::from(b'0' + digit));
+    }
+    let choices = mode.choices(digit);
+    if let Some((key, index)) = pending.filter(|(key, _)| *key == digit) {
+        let next = (index + 1) % choices.chars().count() as u8;
+        chars[*len - 1] = choices.chars().nth(usize::from(next)).unwrap();
+        *pending = Some((key, next));
+        return true;
+    }
+    if append_char(chars, len, choices.chars().next().unwrap()) {
+        *pending = Some((digit, 0));
+        true
+    } else {
+        false
+    }
+}
+
+#[cfg_attr(target_arch = "arm", inline(never))]
+fn append_char(chars: &mut [char], len: &mut usize, character: char) -> bool {
+    if *len == chars.len() {
+        return false;
+    }
+    chars[*len] = character;
+    *len += 1;
+    true
 }
 
 #[cfg(test)]
